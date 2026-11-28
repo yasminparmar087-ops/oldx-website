@@ -1,5 +1,7 @@
 # BAJUTO Step05 H2AP STOP — confirmed invalid 66-hex H2AO frozen H2AM-summary pin; source-only H2AQ continuation
 
+> ADDITIVE H2AQ source implementation completed at 0ec653408dcd661af00a60df9b66dcefdb48bf63. See [actual H2AQ receipt](OLDX_STEP05_H2AQ_ADDITIVE_HASH_CORRECTION_SOURCE_RECEIPT_2026-11-29.md):13 distinct NEW offline cases have passing evidence; original frozen AP/AO unchanged, corrected64 pin and new isolated namespaces/guards added. No live execution; NEW owner consent required. Original fault/owner evidence below retained as history; only source implementation status superseded.
+
 **2026-11-29 ~01:40 IST, owner WSL root actual screenshot.** Branch `security-hardening-review`. This is a **source transcription error**, NOT evidence of an H2AM receipt mutation. Do not re-run consumed attempts or delete old receipts/markers.
 
 ## Screenshot-grounded facts

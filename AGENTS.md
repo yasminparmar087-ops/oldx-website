@@ -1,5 +1,16 @@
 # OLDX Agent Instructions
 
+## 29 Nov 2026 — H2AQ additive64-hex receipt-pin correction implemented;13 NEW distinct offline cases PASS
+
+Source `0ec653408dcd661af00a60df9b66dcefdb48bf63`; corrected runtime pinned at `fbec48006b7bf19748b4a4e2046c2a9a730fdd61`; baseline `f3c2c31c9dbaff147cd67189398369b44b5bca09`. Read [H2AQ actual receipt / ONE future approval packet+command](docs/OLDX_STEP05_H2AQ_ADDITIVE_HASH_CORRECTION_SOURCE_RECEIPT_2026-11-29.md) first. Original H2AO66-hex pin was impossible; NEW separately versioned runtime requires exact owner-verified64 `99a455c5bedd435c0f72b0c9aadcb96d8949db9cb1d2bff518416ca1b18e958f` and rejects invalid hash format before IO. Original frozen AP/AO/AM/AN and every old receipt/marker remain untouched.
+
+NEW default-OFF H2AQ wrapper loads frozen AP only as hash-verified library, never old cli; reuses unchanged cached-token helper. Corrected runtime exact new Git blob pinned, fresh AQ proof/runtime/evidence namespaces, BOTH legacy and new replay barriers. All other runtime/security gates preserved byte-for-byte apart from namespace and explicit added parent/hash guards. Exact269-byte canonical AP prewrite-failure receipt and no old role attempt required; do not blindly trust earlier unreconciled AP checksum or edit evidence.
+
+13 distinct NEW test methods have passing evidence via initial12PASS/one test pathname error, fixed affected case PASS; bash -n syntax-only PASS. Exact commands/results in receipt. Production pin regression is UNPATCHED, checks64 vs66 directly; semantic fixture hash doubles disclosed, not live evidence. No old21/26/19 cases, SDK/auth, registry, Docker, scanner, Cloud or live execution. Owner dirty Handoff/.firebaserc preserved.
+
+NEXT ONE NEW action-specific owner approval: verified H2AQ bootstrap/history/cached-token load + up to4 pinned child GETs + only-after-proof new corrected AQ runtime (Mediator runtime only, no57-finding rescan; conditional3 scans/runtime). Previous AP approval does not authorize new path. No refresh/login, marker reset/replay, pull/build/push, Cloud/IAM/KMS/Firebase/Billing, CVE acceptance or production. Actual old-byte/marker/token/proof/runtime/scan readiness UNKNOWN; cache expiry may STOP before marker. Mediator57 matches/18HIGH/0Critical HOLD; Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence preserved.
+
+
 ## 29 Nov 2026 — H2AP FOUR-proof source acquisition + unchanged H2AO handoff implemented;21 NEW distinct offline cases PASS
 
 Source `1b643487824739290839124269195c32fa7c850d`, baseline `a89f3589476d32fc573366307af60577eae38ca9`. Read [H2AP actual receipt, ONE combined approval packet and hash-verified WSL command](docs/OLDX_STEP05_H2AP_FOUR_PROOF_SOURCE_RECEIPT_2026-11-29.md) first. NEW default-OFF wrapper/helper obtains at most one exact raw child-manifest GET per role, verifies raw SHA/OCI descriptor/media/headers, pins Mediator original report SHA/base64 config digest+32372 bytes, saves private durable per-role receipts, independently rehashes ALL4 proofs and frozen source before ONE separately approved UNCHANGED H2AO call. No H2AO optional GET/token FD. Old H2AM/H2AN/H2AJ/H2AK and all markers/code/image/SA/app pins untouched.

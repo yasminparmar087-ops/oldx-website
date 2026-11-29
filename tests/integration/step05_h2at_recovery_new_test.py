@@ -224,4 +224,16 @@ class H2AT(unittest.TestCase):
             self.assertFalse(any("CLOUDSDK" in k or "TOKEN" in k for k in env))
             self.assertNotIn(TOKEN,json.dumps([command,env,value]))
             self.assertEqual(value["outcome"],"UNKNOWN")
+
+    def test_20_valid_token_packet_requires_successful_reader_exit_without_live_child(self):
+        proc=Mock();proc.wait.return_value=1;proc.poll.return_value=1
+        def spawn(*args,**kw):
+            os.write(kw["pass_fds"][0],json.dumps({"protocol":"H2AT_TOKEN_V1","token":TOKEN,"checkedAt":time.time()}).encode())
+            return proc
+        with patch.object(d,"native",return_value=Path("/unit/python")),patch.object(d.subprocess,"Popen",side_effect=spawn) as pop:
+            with self.assertRaisesRegex(d.Stop,"EXIT_NOT_SUCCESS"):d.read_token("a"*32)
+            self.assertEqual(pop.call_count,1)
+        proc.wait.return_value=0
+        with patch.object(d,"native",return_value=Path("/unit/python")),patch.object(d.subprocess,"Popen",side_effect=spawn):
+            self.assertEqual(d.read_token("b"*32)["token"],TOKEN)
 if __name__=="__main__":unittest.main()

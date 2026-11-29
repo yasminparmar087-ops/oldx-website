@@ -207,7 +207,9 @@ def read_token(attempt):
                 if not part:break
                 raw+=part
         need(raw,"H2AT_READER_TIMEOUT_OR_EMPTY_STOP")
-        return packet(raw)
+        value=packet(raw)
+        need(p.wait(timeout=2)==0,"H2AT_READER_EXIT_NOT_SUCCESS")
+        return value
     except Stop:raise
     except BaseException:raise Stop("H2AT_READER_UNKNOWN_STOP") from None
     finally:

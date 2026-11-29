@@ -1,5 +1,14 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 29 Nov 2026 — H2AV retained-proof runtime-only SOURCE ready;17 NEW distinct offline cases PASS
+
+LATEST owner H2AU milestone: FOUR immutable manifest proofs COMPLETE/HTTP200/saved; parent909c7006e83f37a2ceca009f6d673de829c4a5673b356a914e2801b846f0f9e1. Runtime preflight failed EXISTING_DB/-9/timedOut=True at old30s default, main runtime/scans NOT_ATTEMPTED. Old truncated=True also reflects timeout, not proven byte overflow. NEVER rerun H2AU/auth/GETs/preflight or reset old markers; Mediator57/18HIGH/0Critical scan NEVER repeated.
+
+Source 5aa26edd01b6076577c79c1c64e8dea3e1d64826. Read [H2AV actual runtime-only receipt / ONE separately approved WSL command](OLDX_STEP05_H2AV_RETAINED_PROOF_RUNTIME_SOURCE_RECEIPT_2026-11-29.md). New default-OFF no-auth/no-registry runtime-only gate independently verifies pinned parent->log->child summary, exact old DB timeout/consumed preflight/no-runtime state, all4 retained receipts/raw SHA/config and historic Mediator config binding. Explicit DB status180s ONCE, hash/age120h validation ON/no updates/network sources; timeout, true byte overflow and incomplete capture separate. Conditional Mediator OFF-runtime then3 scans/runtimes only after valid DB/current local identity gates. Old code/images/history unchanged; source/private cold-boot pins verified, no SDK/token capability.
+
+17 DISTINCT NEW offline cases have passing evidence via16/16 + NEW isolated-source boot1/1; future command bash -n PASS only. No old tests/live Grype/Docker/SDK/registry/Cloud executed. Actual DB readiness/time budget/current local images and runtime/three scans remain UNVERIFIED; delay cause UNKNOWN. ONE next NEW owner approval: H2AV local runtime-only retained-proof/DB180s + conditional OFF-runtime/3 scans (existing local images/DB,>=4GiB,4200s watchdog). No new auth, registry GET/pull/build/update/push, Cloud writes, CVE acceptance or approval inferred now. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence preserved. Owner dirty Handoff/.firebaserc untouched.
+
+
 ## 29 Nov 2026 — H2AU preflight snapshot-bound bug fixed;13 NEW distinct offline cases PASS
 
 Latest owner H2AT result is PREFLIGHT/H2AT_UNKNOWN_STOP; auth/proofs/runtime NOT_ATTEMPTED, exact summary d168c8d6637a6abffa03eab3be7a482391fb59c420dd0613f969b84af0f45347. H2AT human-consumed despite absent auth marker; NEVER rerun/reset. This supersedes older next-H2AT execution pointers.

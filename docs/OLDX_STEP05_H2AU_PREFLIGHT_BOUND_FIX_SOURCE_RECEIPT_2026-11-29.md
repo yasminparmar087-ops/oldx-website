@@ -1,5 +1,7 @@
 # BAJUTO Step05 H2AU — typed historical snapshot bounds and private preflight failure receipt
 
+> 29 Nov 2026 actual status: H2AU was owner-executed; four pinned manifests COMPLETE, then EXISTING_DB30s timeout before main runtime/scans. H2AU attempt CONSUMED: DO NOT repeat historical auth/GET/runtime command below. Read [H2AV retained-proof runtime-only packet](OLDX_STEP05_H2AV_RETAINED_PROOF_RUNTIME_SOURCE_RECEIPT_2026-11-29.md). Earlier source-only statements below are preserved historical evidence.
+
 29 Nov 2026 IST; security-hardening-review ONLY.
 Baseline `04bf5a1de8d2c2d06195d048efc7032c60d3f338`; source `52a61e8e372fc11d800260c23e649413c07aa48a`.
 SOURCE IMPLEMENTED / DEFAULT OFF. NO live execution or renewed operational approval.

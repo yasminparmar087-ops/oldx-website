@@ -1,5 +1,14 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 29 Nov 2026 — H2AW minimal v6 schema source correction;NEW focused10/10 PASS
+
+LATEST H2AV actual STOP EXISTING_DB_SCHEMA_UNSUPPORTED, summary adcf288c9c5a8808f72025b6ac6e51079386b9dfce73801c016dda1d7de5f70f; attempt consumed, NEVER rerun/reset. Source bug: bare6.x.y regex mismatches official v6.x.y output. Command valid=true/no-error was reached, but later age/path/full validation and old main marker absence were not established; require checks, do not infer runtime completion.
+
+Source 78635d07a8825b6365925d027268c924bdbbb2fd. Read [H2AW narrow source receipt / ONE new runtime-only approval + hash-verified WSL command](OLDX_STEP05_H2AW_V6_SCHEMA_RUNTIME_SOURCE_RECEIPT_2026-11-29.md). New support adds only v to full-match schema policy; all hash/UTC120h/path/mode/identity/180s/offline checks byte-identical. New AW scope reuses frozen AU4-proof verifier and exact old AV schema STOP/source/consumed-preflight/no-main/no-scan guard. No new diagnostic loop. Conditional Mediator OFF-runtime with historic57 scan NEVER repeated, then3 missing scans/runtimes; old Acceptance controls unchanged apart from namespace.
+
+NEW focused group10/10PASS,exit0/1.726s; bash -n future command PASS only. No old17 tests/builds/scans/SDK/Grype/Docker/registry/Cloud executed. Four H2AU saved proofs remain COMPLETE; actual full DB validation/local image/runtime/3 scans pending. ONE next NEW H2AW runtime-only approval: pinned source + old proof/STOP checks, one fresh offline DB180s/current local identity check, conditional OFF-runtime/3 scans; existing images/DB only,>=4GiB/4200s watchdog, no auth/registry/pull/build/update/Cloud/risk acceptance. No approval inferred now. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence and owner dirty work preserved.
+
+
 ## 29 Nov 2026 — H2AV retained-proof runtime-only SOURCE ready;17 NEW distinct offline cases PASS
 
 LATEST owner H2AU milestone: FOUR immutable manifest proofs COMPLETE/HTTP200/saved; parent909c7006e83f37a2ceca009f6d673de829c4a5673b356a914e2801b846f0f9e1. Runtime preflight failed EXISTING_DB/-9/timedOut=True at old30s default, main runtime/scans NOT_ATTEMPTED. Old truncated=True also reflects timeout, not proven byte overflow. NEVER rerun H2AU/auth/GETs/preflight or reset old markers; Mediator57/18HIGH/0Critical scan NEVER repeated.

@@ -1,5 +1,7 @@
 # BAJUTO Step05 H2AV — retained-proof runtime-only source receipt
 
+> 29 Nov 2026 actual update: H2AV was owner-executed and stopped EXISTING_DB_SCHEMA_UNSUPPORTED because its regex omitted the official v prefix. Attempt CONSUMED; DO NOT repeat the historical command below. Read [H2AW minimal correction and fresh approval packet](OLDX_STEP05_H2AW_V6_SCHEMA_RUNTIME_SOURCE_RECEIPT_2026-11-29.md). Earlier source-only statements remain preserved historical evidence.
+
 29 Nov 2026 IST; security-hardening-review ONLY.
 Baseline `2ecfdfa3c5a86f1cb6af947b70fac17a6ebd28b5`; source `5aa26edd01b6076577c79c1c64e8dea3e1d64826`.
 SOURCE IMPLEMENTED / DEFAULT OFF. NO live H2AV Grype/Docker/SDK/registry/Cloud operations.

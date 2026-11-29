@@ -1,5 +1,16 @@
 # OLDX Agent Instructions
 
+## 29 Nov 2026 — H2AR name-only audit diagnostic source implemented;18 NEW distinct offline cases PASS
+
+Source `013a5b4f650a189562bdf9f63d27751c74f0e54c`, baseline `5b22a9fff826f99d816d6fbb8a4b8bcaa224fb6b`. Read [H2AR actual source/tests / ONE separately approved diagnostic command](docs/OLDX_STEP05_H2AR_NAME_ONLY_DIAGNOSTIC_SOURCE_RECEIPT_2026-11-29.md) first. Actual H2AQ stopped before GETs on generic OWNER_TOKEN_SDK_NETWORK_OR_MUTATION_FORBIDDEN; first event/origin/token validity still UNKNOWN. Do not infer network, benign mkdir or expiry, and do NOT rerun old H2AQ despite no marker.
+
+NEW default-OFF H2AR parent/child reuses exact frozen helper5922b9ca1b33d2a70bdc66cdf2c45ff3e9f2c163. Original denial/immutable-SQLite guard remains active; observer records ONLY first hard-coded safe event name, rethrows original denial, terminal-latches later events, canary-checks registration. Unknown name -> DENIED_EVENT_UNKNOWN. Dedicated bounded anonymous IPC; all SDK stdout/stderr discarded. No args, tokens, SDK exception contents, traces, observed private paths or Config captured/printed/stored. Parent outputs fixed result/name/checksum only, no evidence path.
+
+18 distinct NEW tests have passing evidence via16 initial PASS + one affected/two new methods3/3PASS; bash -n syntax-only PASS. Real CPython synthetic event/default-OFF subprocess tests did NOT run SDK or mutate SDK resources. No old groups/probes/SDK/registry/Docker/scan/Cloud/live execution. Old source/markers/receipts/image pins and owner dirty Handoff/.firebaserc preserved.
+
+NEXT ONE fresh diagnostic approval only: hash-verified source bootstrap + root/local scope/receipt checks + ONE bounded cached-SDK observation under unchanged audit, new H2AR parent/child markers,15s response/2s own-child reap, safe event classification only. No token export/refresh/login, registry GETs, H2AQ runtime, Docker/Grype, Cloud/IAM/KMS/Firebase/Billing/production or CVE acceptance. CPython hooks are not an OS sandbox; unknown guard behavior STOPs, no loosening. Actual event remains UNKNOWN until separately approved diagnostic; safe alternate cache reader not yet validated. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence preserved.
+
+
 ## 29 Nov 2026 — H2AQ additive64-hex receipt-pin correction implemented;13 NEW distinct offline cases PASS
 
 Source `0ec653408dcd661af00a60df9b66dcefdb48bf63`; corrected runtime pinned at `fbec48006b7bf19748b4a4e2046c2a9a730fdd61`; baseline `f3c2c31c9dbaff147cd67189398369b44b5bca09`. Read [H2AQ actual receipt / ONE future approval packet+command](docs/OLDX_STEP05_H2AQ_ADDITIVE_HASH_CORRECTION_SOURCE_RECEIPT_2026-11-29.md) first. Original H2AO66-hex pin was impossible; NEW separately versioned runtime requires exact owner-verified64 `99a455c5bedd435c0f72b0c9aadcb96d8949db9cb1d2bff518416ca1b18e958f` and rejects invalid hash format before IO. Original frozen AP/AO/AM/AN and every old receipt/marker remain untouched.

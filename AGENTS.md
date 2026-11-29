@@ -1,5 +1,14 @@
 # OLDX Agent Instructions
 
+## 29 Nov 2026 — H2AT supported auth + guarded reader + four proofs + conditional OFF SOURCE ready
+
+LATEST actual H2AS result CACHE_EXPIRED_OR_INSUFFICIENT, receipt95dff1c8844ad758d8bc4b085f8ea91e6d7e1477ea447b2cfc45055eafaeeb56; exact expired/insufficient/format cause UNKNOWN. H2AS/H2AR/H2AQ and all older consumed attempts MUST NEVER rerun/reset. This supersedes older cache-availability-unknown/next-H2AS pointers.
+
+Source 9f315cbef18d809ecf95a63fd5e1755095f330ce. Read [H2AT actual source/test receipt and ONE future A+B+C approval/WSL command](docs/OLDX_STEP05_H2AT_SUPPORTED_AUTH_PROOF_RECOVERY_SOURCE_RECEIPT_2026-11-29.md). Default-OFF consolidated recovery: separate explicitly approved supported native SDK USER auth (network/cache writes, no login/ADC); then unchanged hard-deny SDK-free freshness/Owner/type/schema validation with memory-only IPC; then <=4 exact immutable proofs; only after complete proofs conditional new OFF runtime, Mediator historical57 scan NEVER repeated and <=3 remaining scans. All old source/image pins/markers/evidence retained. New AT runtime corrects two container-label emissions to match strict ownership checks; all other controls preserved by exact delta regression.
+
+20 DISTINCT NEW offline cases have passing evidence across targeted runs, no old tests/builds/scans/live SDK/credentials/registry/Docker/Cloud executed. Future command bash -n PASS only. Actual supported auth/cache freshness/registry proof/local runtime readiness remains UNVERIFIED. ONE next owner decision: explicitly approve ALL THREE named scopes A supported USER auth/cache update, B four pinned GETs, C conditional OFF runtime/three scans, exactly as receipt. No live approval inferred from source implementation; reauth/browser/OTP/unknown => STOP, no auto login/retry. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence preserved. Owner dirty Handoff/.firebaserc untouched.
+
+
 ## 29 Nov 2026 — H2AS SDK-free cached USER assessment SOURCE implemented; 17 NEW distinct offline tests PASS
 
 Latest checkpoint supersedes older first-event UNKNOWN statements: actual H2AR first denied event is socket.__new__, receipt b9aeff3479198572e896c30190a318aa550afcb45700610c08233954bddc7886; exact callsite remains UNKNOWN. Do NOT rerun H2AR/H2AQ/H2AP or remove consumed markers.

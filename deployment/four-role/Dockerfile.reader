@@ -1,6 +1,7 @@
 FROM --platform=linux/amd64 gcr.io/distroless/nodejs24-debian13:nonroot@sha256:49559f4ee6632a11a13a7e198183efee1226de7a8f437df83c180b01bd8253ec
 WORKDIR /app
 ENV NODE_ENV=production
+ENV OLDX_H2AH_ENABLED=false
 COPY --chown=65532:65532 --chmod=0444 ["deployment/four-role/reader/package.json", "/app/package.json"]
 COPY --chown=65532:65532 --chmod=0444 ["deployment/four-role/reader/package-lock.json", "/app/package-lock.json"]
 COPY --chown=65532:65532 --chmod=0444 ["features/chat/message-text.mjs", "/app/features/chat/message-text.mjs"]
@@ -88,7 +89,12 @@ COPY --chown=65532:65532 --chmod=0444 ["scripts/staging-media-provider-runtime.m
 COPY --chown=65532:65532 --chmod=0444 ["scripts/staging-public-query-sdk.mjs", "/app/scripts/staging-public-query-sdk.mjs"]
 COPY --chown=65532:65532 --chmod=0444 ["scripts/verified-operation.mjs", "/app/scripts/verified-operation.mjs"]
 COPY --chown=65532:65532 --chmod=0444 ["deployment/four-role/source-provenance.json", "/app/deployment/four-role/source-provenance.json"]
+COPY --chown=65532:65532 --chmod=0444 ["scripts/step05-four-role-image-import-check.mjs","/app/scripts/step05-four-role-image-import-check.mjs"]
+COPY --chown=65532:65532 --chmod=0444 ["scripts/step05-four-role-package-policy.mjs","/app/scripts/step05-four-role-package-policy.mjs"]
+COPY --chown=65532:65532 --chmod=0444 ["deployment/four-role/reader/copy-closure.json","/app/deployment/four-role/reader/copy-closure.json"]
+COPY --chown=65532:65532 --chmod=0444 ["scripts/step05-four-role-package-tree.mjs","/app/scripts/step05-four-role-package-tree.mjs"]
 USER 65532:65532
+RUN --network=none ["/nodejs/bin/node", "scripts/step05-four-role-image-import-check.mjs", "reader"]
 EXPOSE 8080
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["/nodejs/bin/node"]

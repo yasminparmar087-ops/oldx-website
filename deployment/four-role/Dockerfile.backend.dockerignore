@@ -102,3 +102,7 @@
 !deployment/four-role/backend/package-lock.json
 !deployment/four-role/Dockerfile.backend
 !deployment/four-role/Dockerfile.backend.dockerignore
+!scripts/step05-four-role-image-import-check.mjs
+!scripts/step05-four-role-package-policy.mjs
+!deployment/four-role/backend/copy-closure.json
+!scripts/step05-four-role-package-tree.mjs

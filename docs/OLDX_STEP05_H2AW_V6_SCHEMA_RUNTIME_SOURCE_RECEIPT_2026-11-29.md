@@ -73,3 +73,8 @@ PINS
   /usr/bin/python3 -I -B "$task_dir/scripts/step05_h2aw_runtime_only_once_20261129.py" --owner-approved-h2aw-runtime-only-once
 H2AW
 ```
+
+
+## Consolidated engineering supersession — 29 Nov 2026
+
+H2AW has now actually been CONSUMED: Mediator main exit1/OOMKilled=false, OFF-probe137, cleanup REMOVED; do not use the historical future command above. See [four-role implementation receipt](OLDX_STEP05_CONSOLIDATED_FOUR_ROLE_SOURCE_RECEIPT_2026-11-29.md) for38 NEW source cases, unchanged historic evidence, remaining actual-image blockers and ONE new candidate-only approval. This additive note preserves every earlier byte/receipt; it does not authorize execution or alter security HOLD.

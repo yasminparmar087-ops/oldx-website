@@ -1,5 +1,14 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 29 Nov 2026 — Consolidated FOUR-role repair; 38 NEW distinct offline cases PASS
+
+This supersedes the older next-H2AW/H2AX operational pointers below. H2AW is CONSUMED: Mediator main exit1/OOMKilled=false, OFF-probe137, cleanup REMOVED; exact historic missing module still UNKNOWN. All old images, four H2AU immutable proofs and Mediator57/18HIGH/0Critical scan remain historical evidence only; never rerun/reset old attempts.
+
+Read [consolidated four-role source receipt](OLDX_STEP05_CONSOLIDATED_FOUR_ROLE_SOURCE_RECEIPT_2026-11-29.md). Shared server now requires literal independent isBound()===true for both health/dispatch and bounds HTTP+native cleanup together. All four pinned Dockerfiles add default-OFF, nonroot/network-none build-time Node24 import/production-tree guards; aggregate V8/source/COPY/ignore/lock checks replace count-only confidence. Four-role actual Node24 packaged-source imports/health200-OFF/Product503/SIGTERM PASS; source84 each, SDK2/0/5/0, installed production63/0/178/0. NEW distinct tests38=21 consolidated +12 safety +1 actual hard-OFF CLI +4 retained-proof/DB boundary cases; no historical suites repeated.
+
+Actual candidate IMAGE startup/nonroot/isolation remains NOT_VERIFIED (no independent Docker executable here; owner's WSL images untouched). All four image inputs changed, so each corrected image needs a NEW digest and fresh image-specific security evidence; old scan/proofs cannot certify new candidates. ONE next owner decision: local candidate-only four-role build+OFF-smoke, explicit public pinned-base/locked-npm reads, isolated credential-free Docker client, >=24GiB admission floor, one build/smoke per role, no push/scans/Cloud/auth. Runner remains hard-OFF; SHA-pinned future command and minimum subsequent permission stages in receipt/Issue17. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO; 15-step sequence preserved. Owner dirty Handoff/.firebaserc preserved.
+
+
 ## 29 Nov 2026 — H2AW minimal v6 schema source correction;NEW focused10/10 PASS
 
 LATEST H2AV actual STOP EXISTING_DB_SCHEMA_UNSUPPORTED, summary adcf288c9c5a8808f72025b6ac6e51079386b9dfce73801c016dda1d7de5f70f; attempt consumed, NEVER rerun/reset. Source bug: bare6.x.y regex mismatches official v6.x.y output. Command valid=true/no-error was reached, but later age/path/full validation and old main marker absence were not established; require checks, do not infer runtime completion.

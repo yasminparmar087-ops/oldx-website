@@ -1,5 +1,14 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 29 Nov 2026 — H2AS SDK-free cached USER assessment SOURCE implemented; 17 NEW distinct offline tests PASS
+
+Latest checkpoint supersedes older first-event UNKNOWN statements: actual H2AR first denied event is socket.__new__, receipt b9aeff3479198572e896c30190a318aa550afcb45700610c08233954bddc7886; exact callsite remains UNKNOWN. Do NOT rerun H2AR/H2AQ/H2AP or remove consumed markers.
+
+Source commit c687664d646ba03334534ed8ed8a509fe5dd14c4. Read [H2AS source receipt and ONE separately approved local read-only assessment packet](OLDX_STEP05_H2AS_SDK_FREE_USER_CACHE_SOURCE_RECEIPT_2026-11-29.md). Passive installed SDK594.0.1 source confirms immutable USER cache schema and a conditional import-time urllib3 IPv6 socket site; it does not prove actual H2AR callsite. New default-OFF SDK-free child uses exact frozen deny/immutable-SQLite guard, exact Owner/user/schema/expiry/source checks, rejects WAL/SHM/journal, and exports status ONLY. No actual credentials/config/database opened, no SDK/registry/Docker/Cloud executed. 17 distinct NEW methods have passing evidence across targeted runs; intermediate SQL/fixture failures and exact results retained in receipt. No old tests repeated.
+
+Actual cache presence/compatibility/expiry remains UNVERIFIED. ONE next approval: local pinned-source H2AS read-only cache assessment ONLY, not refresh/token export/manifest requests/H2AO/hosted execution. No new live authorization granted. Existing Mediator57/18HIGH/0Critical scan preserved; never rescan. Step05 ACTIVE; security/G2/G4/G8/hosted HOLD; production OFF/NO-GO; 15-step sequence unchanged. Owner dirty worktree preserved.
+
+
 ## 29 Nov 2026 — H2AR name-only audit diagnostic source implemented;18 NEW distinct offline cases PASS
 
 Source `013a5b4f650a189562bdf9f63d27751c74f0e54c`, baseline `5b22a9fff826f99d816d6fbb8a4b8bcaa224fb6b`. Read [H2AR actual source/tests / ONE separately approved diagnostic command](OLDX_STEP05_H2AR_NAME_ONLY_DIAGNOSTIC_SOURCE_RECEIPT_2026-11-29.md) first. Actual H2AQ stopped before GETs on generic OWNER_TOKEN_SDK_NETWORK_OR_MUTATION_FORBIDDEN; first event/origin/token validity still UNKNOWN. Do not infer network, benign mkdir or expiry, and do NOT rerun old H2AQ despite no marker.

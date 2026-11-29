@@ -1,5 +1,16 @@
 # OLDX Agent Instructions
 
+## 29 Nov 2026 — A2 readonly COMPLETE; distinct A2C source ready /36 NEW offline cases PASS
+
+Latest owner A2 read-only result: ALL4 STRUCTURED_GATE_REPORT_NOT_RETAINED, node=null/codes=[], summaryVerified=true. Exact historical Stage A root cause is unrecoverable from those quiet logs; stop stale diagnostics. Stage A consumed/all4 builds failed; A2 remains A2_EXECUTION_RELEASED=false, unchanged. Old markers/proofs/scans remain immutable. This supersedes older next-A2-readonly/build pointers below.
+
+Read [A2C canary source receipt](docs/OLDX_STEP05_STAGE_A2C_CANARY_SOURCE_RECEIPT_2026-11-29.md). NEW default-OFF A2C requires separate full explicit owner consent. Before any build: clean review-source/approved-code ancestry, pinned Node+full npm byte identity, physical D: plus native-ext4/Docker same-device capacity, saved4-proof hashes, all4 contexts/provenance, both exact CACHED base identities/Node24>=12 nonroot probes, isolated locked npm materialization, all4 readonly/network-none source-import checks. Missing base cache or invalid version/proof/storage STOP; no automatic pull/registry GET/retry.
+
+Mediator build FIRST with bounded plain PRIVATE logs. Only actual image config/startup, health200/OFF/Product503, UID65532, isolation, SIGTERM exit0/OOM=false and confirmed owned cleanup can release Gateway->Backend->Reader, each STOP-on-failure. Distinct global/per-build/per-container markers, durable primary evidence, no unrelated deletion, Docker verb denylist,100min command admission budget/20min build cap+cleanup reserve. New contexts/snapshots normalize traversable readonly permissions inside private scope; canonical RepoDigest names preserve exact SHA.
+
+NEW A2C suites36/36 PASS,exit0,9.792s:24 policy/admission/privacy cases+12 real-session state-machine cases with synthetic Docker transport; no Docker/npm install/registry/SDK/Cloud execution. Existing Node/npm public installation was read/hash-pinned only. No old35/38 tests repeated. Actual base cache/version, fresh D: free, source-container preflight and canary images/runtime remain UNVERIFIED/NOT_RUN. ONE next packet/immutable hash-verified command in receipt/Issue17:2 cached-base probes+2 isolated locked npm ci+4 source checks+Mediator build/OFF runtime, then conditional3, all local, no push/scan/Cloud/risk acceptance. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence and owner dirty files preserved.
+
+
 ## 29 Nov 2026 — Stage A CONSUMED / A2 source corrections; 35 NEW offline cases PASS
 
 Latest actual owner evidence: all4 Stage A builds exit1, timeout=false/overflow=false, no image/OFF runtime. Parent summary SHA123a70082077ceda4ee37b4c02f2333e7d62dd311b283f6d5f1317d345fb181c; source e1df69f822f98b45666628a6c1a13ed3e33a5e21. BUILD_IMPORT_GATE keywords are not an exact cause. NEVER rerun consumed A/old H2A operations or delete markers. This supersedes older next-Stage-A build instructions below.

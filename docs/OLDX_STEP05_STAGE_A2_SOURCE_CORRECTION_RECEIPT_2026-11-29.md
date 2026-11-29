@@ -81,3 +81,8 @@ Classifier LF SHA256: fafd0e60ffb3766afe54841ad1f81a479023cb1a708f8761e42030c86b
 Current source work incurred no Cloud charges or paid operations. Read-only packet uses existing local tools/storage and GitHub source read only. Previous verified D:-backed WSL and60GiB physical free are historical observations, not rechecked. The disabled eventual build path retains24GiB admission floor and20min per-build bounds; no prune/migration/install/push/scan/deploy/risk acceptance authorized. If/when evidence establishes a safe correction, A2 builds require separate explicit owner consent; new image-specific proof/security evidence and later hosted Seller→Buyer acceptance remain distinct gates.
 
 Step05 ACTIVE; security/G2/G4/G8/hosted HOLD; production OFF/NO-GO;15-step sequence preserved.
+
+
+## Distinct A2C SOURCE checkpoint — 29 Nov 2026
+
+Owner readonly classification is COMPLETE; do not repeat stale receipts or toggle A2. See [A2C actual source receipt](OLDX_STEP05_STAGE_A2C_CANARY_SOURCE_RECEIPT_2026-11-29.md):36 NEW offline cases PASS, distinct default-OFF canary+conditional3 runner, all preflight before build and complete Mediator cleanup before later role release. No canary/Cloud/registry/scan executed. ONE next full A2C owner packet/command only; actual cached Node/base/storage/runtime inputs remain unverified. Production OFF/security HOLD.

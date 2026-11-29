@@ -27,3 +27,8 @@ Within **one Codex source-only engineering item** on `security-hardening-review`
 **Do NOT** ask owner for repeated read-only old logs or start blocked A2 existing script via toggling `A2_EXECUTION_RELEASED` without explaining, validating and taking new express consent. Once canary failure evidence is available, diagnose that specific, privacy-safe first failure; if canary PASS, continue other roles as guarded. No promise of full success from 35 source-only PASS cases.
 
 Step05 ACTIVE; security/G2/G4/G8/hosted HOLD; production OFF/NO-GO. This checkpoint records completed read-only diagnostic, not fresh permission for builds.
+
+
+## Distinct A2C SOURCE checkpoint — 29 Nov 2026
+
+Owner readonly classification is COMPLETE; do not repeat stale receipts or toggle A2. See [A2C actual source receipt](OLDX_STEP05_STAGE_A2C_CANARY_SOURCE_RECEIPT_2026-11-29.md):36 NEW offline cases PASS, distinct default-OFF canary+conditional3 runner, all preflight before build and complete Mediator cleanup before later role release. No canary/Cloud/registry/scan executed. ONE next full A2C owner packet/command only; actual cached Node/base/storage/runtime inputs remain unverified. Production OFF/security HOLD.

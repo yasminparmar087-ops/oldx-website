@@ -1,5 +1,16 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 29 Nov 2026 — Stage A CONSUMED / A2 source corrections; 35 NEW offline cases PASS
+
+Latest actual owner evidence: all4 Stage A builds exit1, timeout=false/overflow=false, no image/OFF runtime. Parent summary SHA123a70082077ceda4ee37b4c02f2333e7d62dd311b283f6d5f1317d345fb181c; source e1df69f822f98b45666628a6c1a13ed3e33a5e21. BUILD_IMPORT_GATE keywords are not an exact cause. NEVER rerun consumed A/old H2A operations or delete markers. This supersedes older next-Stage-A build instructions below.
+
+Read [A2 source execution receipt](OLDX_STEP05_STAGE_A2_SOURCE_CORRECTION_RECEIPT_2026-11-29.md). Four proven package-validator defects corrected: Node conditional branch selection, exact ESM exports without legacy extension fallback, invalid-array fallback with all-invalid rejection, and corrupt optional metadata fail-closed. Actual Node24 package imports agree with NEW fixtures. Shared checker now emits safe stage/version/code, checks copied provenance and exact image root, denies JS import-side effects; all4 Dockerfiles retain pinned bases/USER65532/network-none/OFF and include the guard. No package/lock/base version upgrade.
+
+NEW distinct35 cases PASS across focused runs: import path15 (10 negatives +4 corrected CRLF assertion positives +1 missing-SDK), package exports5, receipt/privacy/A2 safety13, final production tree2. Real Node24.22.3 checker CLI as UID65532 PASS all4 (source84 each; SDK2/0/5/0; prod63/0/178/0; COPY92); final array fix checked on both exact installed trees. Previous38 cases NOT rerun, remain historical. No Docker/build/registry/Grype/Google Cloud SDK/Cloud calls or reads of private Stage A receipts.
+
+Exact common Stage A build cause and pinned runtime's actual Node minor remain UNKNOWN. Gateway/Reader have no npm deps, so do NOT claim package fixes explain all4 builds. Distinct A2 marker/namespace/plain-log runner prepared but A2_EXECUTION_RELEASED=false: even execute flags STOP before any IO/Docker/marker. ONE next approval/command is A2 READ-ONLY classification of existing4 private build receipts, parent-SHA/root-mode/bounds checks, safe enums/counts/version only. If old catch/quiet output lost details, report exact evidence limitation; do not infer a fix or enable builds. All image/security/hosted gates HOLD, Step05 ACTIVE, production OFF/NO-GO;15-step order and dirty owner files preserved.
+
+
 ## 29 Nov 2026 — Consolidated FOUR-role repair; 38 NEW distinct offline cases PASS
 
 This supersedes the older next-H2AW/H2AX operational pointers below. H2AW is CONSUMED: Mediator main exit1/OOMKilled=false, OFF-probe137, cleanup REMOVED; exact historic missing module still UNKNOWN. All old images, four H2AU immutable proofs and Mediator57/18HIGH/0Critical scan remain historical evidence only; never rerun/reset old attempts.

@@ -106,3 +106,4 @@
 !scripts/step05-four-role-package-policy.mjs
 !deployment/four-role/backend/copy-closure.json
 !scripts/step05-four-role-package-tree.mjs
+!scripts/step05-four-role-build-guard.mjs

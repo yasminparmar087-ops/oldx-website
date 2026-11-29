@@ -93,6 +93,7 @@ COPY --chown=65532:65532 --chmod=0444 ["scripts/step05-four-role-image-import-ch
 COPY --chown=65532:65532 --chmod=0444 ["scripts/step05-four-role-package-policy.mjs","/app/scripts/step05-four-role-package-policy.mjs"]
 COPY --chown=65532:65532 --chmod=0444 ["deployment/four-role/reader/copy-closure.json","/app/deployment/four-role/reader/copy-closure.json"]
 COPY --chown=65532:65532 --chmod=0444 ["scripts/step05-four-role-package-tree.mjs","/app/scripts/step05-four-role-package-tree.mjs"]
+COPY --chown=65532:65532 --chmod=0444 ["scripts/step05-four-role-build-guard.mjs","/app/scripts/step05-four-role-build-guard.mjs"]
 USER 65532:65532
 RUN --network=none ["/nodejs/bin/node", "scripts/step05-four-role-image-import-check.mjs", "reader"]
 EXPOSE 8080

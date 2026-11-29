@@ -1,0 +1,14 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {resolve} from 'node:path';
+import {auditProductionTree} from './step05-four-role-package-tree.mjs';
+import {execFile} from 'node:child_process';import {promisify} from 'node:util';
+async function nodeImports(root){await writeFile(resolve(root,'probe.mjs'),"import 'p';");try{await promisify(execFile)(process.execPath,[resolve(root,'probe.mjs')],{cwd:root,timeout:3000});return true;}catch{return false;}}
+async function fixture(exports,files){const root=await mkdtemp(resolve(tmpdir(),'oldx-a2-export-'));await mkdir(resolve(root,'node_modules/p'),{recursive:true});
+ await writeFile(resolve(root,'package-lock.json'),JSON.stringify({packages:{'':{dependencies:{p:'1.0.0'}},'node_modules/p':{version:'1.0.0'}}}));
+ await writeFile(resolve(root,'node_modules/p/package.json'),JSON.stringify({version:'1.0.0',exports}));
+ for(const file of files)await writeFile(resolve(root,'node_modules/p',file),'export const ok=true;');return root;}
+test('Node conditional exports select node before an inactive default',async()=>{const root=await fixture({'.':{node:'./ok.mjs',default:'./absent.mjs'}},['ok.mjs']);try{assert.equal(await nodeImports(root),true);assert.equal((await auditProductionTree({root})).passed,true);}finally{await rm(root,{recursive:true});}});
+test('explicit ESM export does not get legacy main extension fallback',async()=>{const root=await fixture('./entry',['entry.js']);try{assert.equal(await nodeImports(root),false);assert.equal((await auditProductionTree({root})).passed,false);}finally{await rm(root,{recursive:true});}});
+test('Node export arrays skip an invalid target and select the next valid mapping',async()=>{const root=await fixture(['../invalid.mjs','./ok.mjs'],['ok.mjs']);try{assert.equal(await nodeImports(root),true);assert.equal((await auditProductionTree({root})).passed,true);}finally{await rm(root,{recursive:true});}});
+test('an array containing only invalid export targets still fails closed',async()=>{const root=await fixture(['../invalid.mjs'],[]);try{assert.equal(await nodeImports(root),false);assert.equal((await auditProductionTree({root})).passed,false);}finally{await rm(root,{recursive:true});}});
+test('an optional installed package with corrupt JSON must fail, not be treated absent',async()=>{const root=await fixture('./ok.mjs',['ok.mjs']);try{const lock=JSON.parse(await (await import('node:fs/promises')).readFile(resolve(root,'package-lock.json'),'utf8'));lock.packages[''].dependencies={};await writeFile(resolve(root,'package-lock.json'),JSON.stringify(lock));await writeFile(resolve(root,'node_modules/p/package.json'),'{invalid');assert.equal((await auditProductionTree({root})).passed,false);}finally{await rm(root,{recursive:true});}});

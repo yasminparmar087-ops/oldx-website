@@ -24,22 +24,31 @@ export async function auditProductionTree({root}={}){
   }
   let pkg;
   try{pkg=JSON.parse(await readFile(resolve(root,path,'package.json'),'utf8'));}
-  catch{if(!required.has(path)){optionalAbsent++;continue;}errors.push({code:'PRODUCTION_PACKAGE_MISSING',path});continue;}
+  catch(error){if(error.code==='ENOENT'&&!required.has(path)){optionalAbsent++;continue;}errors.push({code:error.code==='ENOENT'?'PRODUCTION_PACKAGE_MISSING':'PRODUCTION_PACKAGE_METADATA_INVALID',path});continue;}
   checked++;
   if(pkg.version!==entry.version)errors.push({code:'PRODUCTION_VERSION_MISMATCH',path});
-  const targets=[];
-  const visit=value=>{
-   if(typeof value==='string'){if(!value.includes('*')&&!value.endsWith('/'))targets.push(value);return;}
-   if(Array.isArray(value)){value.forEach(visit);return;}
-   if(value&&typeof value==='object')for(const [key,target]of Object.entries(value))
-    if(key.startsWith('.')||['node','import','require','default'].includes(key))visit(target);
+  const targets=[],invalid=Symbol('invalid-export-target');
+  const select=(value,conditions)=>{
+   if(typeof value==='string'||value===null)return value;
+   if(Array.isArray(value)){let rejected=false;for(const item of value){const target=select(item,conditions);
+    if(target===invalid||typeof target==='string'&&(!target.startsWith('./')||target.split('/').slice(1).some(x=>x==='..'||x==='node_modules'))){rejected=true;continue;}
+    if(target!==undefined)return target;}return rejected?invalid:undefined;}
+   if(value&&typeof value==='object')for(const [key,target]of Object.entries(value))if(conditions.has(key)){const selected=select(target,conditions);if(selected!==undefined)return selected;}
   };
-  if(pkg.exports)visit(pkg.exports); // Excludes browser/types and wildcard substitutions.
+  const visit=value=>{
+   if(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).some(k=>k.startsWith('.'))){for(const target of Object.values(value))visit(target);return;}
+   for(const mode of ['import','require']){
+    const conditions=new Set(['node','node-addons',mode,'default',...(process.features.require_module?['module-sync']:[])]);
+    const target=select(value,conditions);if(target===invalid)errors.push({code:'PACKAGE_EXPORT_SCOPE',path});else if(typeof target==='string'&&!target.includes('*')&&!target.endsWith('/'))targets.push(target);
+   }
+  };
+  const exactExports=Object.hasOwn(pkg,'exports');
+  if(exactExports)visit(pkg.exports);
   else if(pkg.main)targets.push(pkg.main);
   for(const target of new Set(targets)){
    if(target.includes('..')||target.startsWith('/')){errors.push({code:'PACKAGE_EXPORT_SCOPE',path});continue;}
    let exists=false;
-   for(const suffix of ['', '.js','.json','/index.js'])try{if((await lstat(resolve(root,path,target+suffix))).isFile())exists=true;}catch{}
+   for(const suffix of exactExports?['']:['', '.js','.json','/index.js'])try{if((await lstat(resolve(root,path,target+suffix))).isFile())exists=true;}catch{}
    if(!exists)errors.push({code:'PACKAGE_EXPORT_TARGET_MISSING',path,target});
   }
  }

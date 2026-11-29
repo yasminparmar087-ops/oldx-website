@@ -36,3 +36,8 @@ READ_ONLY=COMPLETE_NO_DOCKER_NO_NETWORK_NO_WRITES
 6. Push to `security-hardening-review`; update AGENTS, Handoff, receipt, Issue#17; verify final SHA; return a single grouped root-cause table for four roles, NEW tests, exact remaining unknowns, and ONE next execution packet. If no evidence can disambiguate cause, provide only that one read-only structured receipt parser before speculating.
 
 **Observed state:** 4/4 local candidate image builds failed exit1 with no timeout/overflow, no OFF smoke test, candidates NOT_BUILT, no new Grype/SBOM/registry proof/Cloud work. Old historical Mediator scan and previous H2AU 4 manifest proofs are preserved. Step05 ACTIVE, security G2/G4/G8/hosted HOLD, production OFF/NO-GO. This document does not approve any new executable action.
+
+
+## A2 source checkpoint — 29 Nov 2026
+
+See [actual A2 source receipt](OLDX_STEP05_STAGE_A2_SOURCE_CORRECTION_RECEIPT_2026-11-29.md):35 NEW distinct offline cases have passing evidence, four-role actual Node24 UID65532 checker PASS; old Stage A consumed/all4 builds FAILED. Package-validator and diagnostic defects fixed without base/lock/version changes. Exact common old build cause remains UNKNOWN; A2 builds hard-blocked, ONE next read-only structured4-receipt classification only. Never rerun the historical future Stage A command above or infer image/security PASS. Production OFF; security HOLD.

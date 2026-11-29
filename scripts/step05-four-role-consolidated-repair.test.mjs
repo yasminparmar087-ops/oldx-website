@@ -7,7 +7,7 @@ import {auditFourRoles,collectModuleGraph,dynamicImports} from './step05-four-ro
 import {prepareCandidateContext,materializeApp} from './step05-four-role-packaging.mjs';
 import {auditProductionTree} from './step05-four-role-package-tree.mjs';
 import {createFourRoleServer,closeFourRoleServer} from '../functions/staging-marketplace/four-role/server.mjs';
-import {ROLES,entrypoint} from './step05-four-role-package-policy.mjs';
+import {ROLES,BUILD_CHECKS,entrypoint} from './step05-four-role-package-policy.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),run=promisify(execFile);
 const temp=await mkdtemp(resolve(tmpdir(),'bajuto-four-role-test-'));
 const guard=resolve(root,'scripts/step05-four-role-offline-guard.mjs');
@@ -19,7 +19,7 @@ const call=(port,path,method='GET')=>new Promise((resolve,reject)=>{
 });
 test('four-role actual V8 graph + exact COPY/ignore/lock/image policy',async()=>{
  const report=await auditFourRoles({root});assert.equal(report.passed,true,JSON.stringify(report.matrix.map(x=>[x.role,x.errors])));
- for(const role of report.matrix){assert.equal(role.sourceImports,84);assert.equal(role.copyInputs,91);}
+ for(const role of report.matrix){assert.equal(role.sourceImports,84);assert.equal(role.copyInputs,87+BUILD_CHECKS.length+1);}
 });
 test('aggregate every missing relative import, side effect and re-export',async()=>{
  const fixture=resolve(temp,'missing');const file=resolve(fixture,entrypoint('mediator'));await mkdir(dirname(file),{recursive:true});

@@ -61,3 +61,8 @@ APPROVED_SHA='<VERIFIED_FINAL_REVIEW_SHA_FROM_ISSUE_17>'; work=$(mktemp -d /root
 ~~~
 
 No candidate build/push/scan/runtime was executed here. The script is a future controlled path, not proof it has passed Docker acceptance. No extra H2AX/H2AY diagnostic operation is created.
+
+
+## A2 source checkpoint — 29 Nov 2026
+
+See [actual A2 source receipt](OLDX_STEP05_STAGE_A2_SOURCE_CORRECTION_RECEIPT_2026-11-29.md):35 NEW distinct offline cases have passing evidence, four-role actual Node24 UID65532 checker PASS; old Stage A consumed/all4 builds FAILED. Package-validator and diagnostic defects fixed without base/lock/version changes. Exact common old build cause remains UNKNOWN; A2 builds hard-blocked, ONE next read-only structured4-receipt classification only. Never rerun the historical future Stage A command above or infer image/security PASS. Production OFF; security HOLD.

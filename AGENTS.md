@@ -1,5 +1,14 @@
 # OLDX Agent Instructions
 
+## 29 Nov 2026 — H2AU preflight snapshot-bound bug fixed;13 NEW distinct offline cases PASS
+
+Latest owner H2AT result is PREFLIGHT/H2AT_UNKNOWN_STOP; auth/proofs/runtime NOT_ATTEMPTED, exact summary d168c8d6637a6abffa03eab3be7a482391fb59c420dd0613f969b84af0f45347. H2AT human-consumed despite absent auth marker; NEVER rerun/reset. This supersedes older next-H2AT execution pointers.
+
+Source 52a61e8e372fc11d800260c23e649413c07aa48a. Read [H2AU actual receipt, proven source fault, safe classifier and ONE future A+B+C/WSL packet](docs/OLDX_STEP05_H2AU_PREFLIGHT_BOUND_FIX_SOURCE_RECEIPT_2026-11-29.md). Proven defect: H2AT snapshots historical Mediator Grype JSON via64MiB report reader, then rechecks it with H2AR default8KiB reader; plain Stop becomes UNKNOWN before auth. Established32372-byte decoded config alone cannot fit8KiB. Actual owner FIRST exception remains unrecorded/UNKNOWN; earlier faults cannot be excluded. New AU closed per-path bounds retain all SHA/mode checks, small config/receipt caps and unchanged audit. Actual bundle/import/history/preflight core passes synthetic private fixtures; first failure classified by hard-coded safe stage/type, no exception contents/paths/tokens/tracebacks. New AU one-shot/receipt and old AT exact-summary/no-stage barriers, frozen old code/images/Mediator57 scan unchanged.
+
+13 DISTINCT NEW cases have passing evidence across targeted runs; initial missing fixture source error corrected, exact commands/results in receipt. No old tests/SDK checks/auth/registry/Docker/scans/builds/Cloud executed. Future command bash -n PASS only. ONE next owner packet requires NEW explicit A supported Owner auth/cache writes, B conditional4 pinned GETs, C proof-gated OFF-runtime/3 scans; no approval inferred now or borrowed from H2AT. Actual local preflight/cache/proofs/runtime remain UNVERIFIED; any failure STOP/no retry. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence preserved. Owner dirty Handoff/.firebaserc untouched.
+
+
 ## 29 Nov 2026 — H2AT supported auth + guarded reader + four proofs + conditional OFF SOURCE ready
 
 LATEST actual H2AS result CACHE_EXPIRED_OR_INSUFFICIENT, receipt95dff1c8844ad758d8bc4b085f8ea91e6d7e1477ea447b2cfc45055eafaeeb56; exact expired/insufficient/format cause UNKNOWN. H2AS/H2AR/H2AQ and all older consumed attempts MUST NEVER rerun/reset. This supersedes older cache-availability-unknown/next-H2AS pointers.

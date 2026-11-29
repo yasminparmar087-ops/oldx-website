@@ -60,3 +60,8 @@ Work only `security-hardening-review`. Read AGENTS.md/latest Handoff, this check
 6. Commit/push new source/receipt, minimal AGENTS.md/Handoff/Issue #17; verify SHA, return exact remaining blocker and ONE future hash-verified WSL command/approval packet. No live execution or credential files touched in Codex source-only task.
 
 This checkpoint records *diagnostic source plan only*, not a new owner live approval, and does not certify H2AU/Step05 DONE. All G2/G4/G8/security/hosted HOLD; production OFF/NO-GO.
+
+
+## H2AU source result — 29 Nov 2026
+
+Implemented in 52a61e8e372fc11d800260c23e649413c07aa48a. [H2AU canonical receipt / ONE future fresh approval and hash-verified command](OLDX_STEP05_H2AU_PREFLIGHT_BOUND_FIX_SOURCE_RECEIPT_2026-11-29.md). Proven H2AT historical-report64MiB-to8KiB snapshot recheck fault fixed using closed per-path limits; exact owner's FIRST exception still unrecorded, so safe stage/type classifier added.13 distinct NEW offline cases have passing evidence through real prepared dependency/history/core logic with synthetic files. No old entrypoint/SDK/auth/registry/Docker/scan/Cloud executed; old evidence/markers untouched. No new operational approval assumed; all HOLD/NO-GO retained.

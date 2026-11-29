@@ -1,5 +1,7 @@
 # BAJUTO Step05 H2AT — supported auth / guarded reader / four proofs / OFF runtime
 
+> 29 Nov 2026 status update: H2AT was owner-executed and stopped in PREFLIGHT/H2AT_UNKNOWN_STOP before auth/proofs/runtime; its attempt is consumed. DO NOT run the historical command below. Read [H2AU bounded source fix and NEW approval packet](OLDX_STEP05_H2AU_PREFLIGHT_BOUND_FIX_SOURCE_RECEIPT_2026-11-29.md). Earlier source-only statements below are historical evidence, preserved unchanged.
+
 29 Nov 2026 IST. Branch security-hardening-review ONLY.
 Baseline `c4ac8bd66e4f40b2ac257d6ec9e1fc5d828d59bf`; source `9f315cbef18d809ecf95a63fd5e1755095f330ce`.
 SOURCE IMPLEMENTED / DEFAULT OFF. NO operational execution or fresh operational approval assumed.

@@ -32,7 +32,7 @@ function absent(result,ref){
   'Error response from daemon: No such image: '+ref,'Error: No such image: '+ref
  ].includes(result.stderr.trim());
 }
-function verifiedImage(result,key){
+export function verifiedImage(result,key){
  validateProcessCompletion(result,{limit:1048576});
  // Native parse FIRST prevents wrapper syntax from accepting trailing object members.
  let rows;try{rows=JSON.parse(result.stdout);}catch{must(false,'A2D_IMAGE_JSON_INVALID');}

@@ -73,3 +73,7 @@ Source hashes (LF), all additionally bound by approved Git source freeze:
 - scripts/step05-stage-a2c-evidence.mjs: c7060b0771e34c42c79fdb0c8b9648306c24e7ec3d4f490bcced28a5eb762b7d
 
 Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO.15-step sequence, features and previous evidence preserved.
+
+## 30 Nov 2026 — A2E source implementation checkpoint
+
+A2D consumed; do not rerun/reset old command/marker. Distinct default-OFF A2E implemented with exact saved-target discriminator, finite aliases, independent cache/ID/platform proof and Builder-only conditional pull; no runtime re-pull.71 NEW offline cases PASS/exit0; no live Docker/npm/build/registry/scan/Cloud. Exact files, proof limitations, source hashes and ONE future approval/command in [A2E source receipt](OLDX_STEP05_STAGE_A2E_SOURCE_EXECUTION_RECEIPT_2026-11-30.md); final commit/substituted command in Issue17. Actual missing target remains UNKNOWN here; unresolved saved alias must STOP. Historical evidence preserved. Step05 ACTIVE/security HOLD/production OFF.

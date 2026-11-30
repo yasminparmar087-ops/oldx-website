@@ -40,3 +40,7 @@ Official Docker reference:
 8. Push source+AGENTS/Handoff/one receipt/Issue17; verify one SHA and produce ONE new hash-verified future owner command. **NO live Docker image pull/build/run, npm install, scan, registry, Cloud, production or risk consent** in this source-only task. If source-only evidence cannot disambiguate legitimate no-such-image alias, produce a single safe local read-only exact reference-shape discriminator as a gated optional action rather than guessing; do not ask for raw private logs or an open-ended chain.
 
 Step05 ACTIVE/security G2/G4/G8/hosted HOLD; production OFF/NO-GO. This is NOT a new owner execution approval.
+
+## 30 Nov 2026 — A2E source implementation checkpoint
+
+A2D consumed; do not rerun/reset old command/marker. Distinct default-OFF A2E implemented with exact saved-target discriminator, finite aliases, independent cache/ID/platform proof and Builder-only conditional pull; no runtime re-pull.71 NEW offline cases PASS/exit0; no live Docker/npm/build/registry/scan/Cloud. Exact files, proof limitations, source hashes and ONE future approval/command in [A2E source receipt](OLDX_STEP05_STAGE_A2E_SOURCE_EXECUTION_RECEIPT_2026-11-30.md); final commit/substituted command in Issue17. Actual missing target remains UNKNOWN here; unresolved saved alias must STOP. Historical evidence preserved. Step05 ACTIVE/security HOLD/production OFF.

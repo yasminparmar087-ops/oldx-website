@@ -1,5 +1,16 @@
 # OLDX Agent Instructions
 
+## 30 Nov 2026 — A2D CONSUMED / distinct A2E source ready;71 NEW offline cases PASS
+
+Owner actual A2D runtime pinned download/identity PASS; Builder inspect exit1/no timeout/overflow/empty stdout, safe MISSING_OTHER_REFERENCE, Builder pull NOT_ATTEMPTED. A2D consumed, no candidate builds/runtime. Exact missing object's identity remains UNKNOWN; do not infer benign normalization or rerun/reset A2D/A2C.
+
+Read [A2E source receipt](docs/OLDX_STEP05_STAGE_A2E_SOURCE_EXECUTION_RECEIPT_2026-11-30.md). NEW default-OFF A2E uses strict finite pinned aliases plus saved-A2D raw receipt discriminator, complete local --all JSON inventory and independent by-ID RepoDigest/platform checks. If saved target unresolved STOP pre-marker/no Docker; runtime must freshly match prior immutable identity, NEVER re-pull runtime. At most ONE conditional exact Builder pull on all absence/source/storage/proof/API checks, then reused Node24/npm/all4 source checks and Mediator-first conditional3. Unknown/wrong-platform/unrelated object/auth/daemon/contradiction never authorizes pull. Distinct marker /root/.oldx-step05-stage-a2e-once-20261130, private scope/oldx-a2e names; all old records/hash snapshots/markers/images/scans untouched.
+
+71/71 NEW focused offline PASS,exit0,10782.523835ms, first run; synthetic Docker transport/real temp private files/markers and reused scoped controller/barriers. Node7 syntax/diff PASS. No historical suites/commands or actual Docker/npm/pull/build/registry/scan/SDK/Cloud. App/Dockerfiles/locks/base pins/deploy settings and blocked A2 unchanged. Owner dirty Handoff/.firebaserc preserved.
+
+ONE NEW owner approval packet and exact final SHA/hash-verified A2E WSL command in receipt/Issue17. Current actual alias/cache/API/Node, new candidate/security/provenance and hosted acceptance remain unverified; no image/security PASS or CVE waiver. Local disk/CPU/internet only,24GiB admission floor and10min pull/20min build/100min admission remain; daemon internal retries/cancellation not guaranteed. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence preserved.
+
+
 ## 30 Nov 2026 — A2C CONSUMED / distinct A2D source ready;40 NEW offline cases PASS
 
 Owner actual A2C storage succeeded, then exact runtime base inspect EXIT_NONZERO before any Node/npm/build. A2C marker EXISTS/consumed. Latest owner read-only cache: BOTH required named repos NOT_LISTED, no pinned RepoDigest verified. This is not proof all layers absent or remote availability. NEVER rerun A2C/delete its marker. No candidate image/runtime PASS.

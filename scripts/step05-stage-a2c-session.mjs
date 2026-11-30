@@ -48,13 +48,13 @@ export class A2CSession{
   const lookup=containerLookup({expectedImageId:image,dockerLookupRef,kind,role});
   await claimOnce(this.directory+'/'+key+'-runtime.marker',{scope:this.scope,attempt:this.attempt});
   const name=this.prefix+'-'+key+'-'+this.attempt,receipt={kind,status:'ATTEMPTED',primaryFailure:null,cleanup:'NOT_CREATED'},expected={image,role,nodePath,args,mount};
-  let state=null,id,created=false,logs=null;
+  let state=null,id,created=false,logs=null,startFailed=false,startEvidencePending=false;
   const save=()=>this.persist(key+'-runtime',receipt);
   try{
    if(mount&&this.profile==='A2F')await verifySourceRoot(mount);
    const options=['create','--pull=never',...(dockerLookupRef?['--platform','linux/amd64']:[]),'--name',name,'--label','oldx.repair.attempt='+this.attempt,'--label','oldx.repair.role='+role,
     '--label','oldx.a2c.scope='+this.scope,'--label','oldx.a2c.source='+this.revision,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
-    '--pids-limit','128','--memory','768m','--memory-swap','768m','--cpus','1','--restart=no','--log-driver=local','--log-opt','max-size=1m','--log-opt','max-file=1',
+    '--pids-limit','128','--memory','768m','--memory-swap','768m','--cpus','1','--restart=no','--log-driver=local','--log-opt','max-size=1m','--log-opt','max-file=1','--log-opt','compress=false',
     '--user','65532:65532','-e','OLDX_H2AH_ENABLED=false'];
    if(mount)options.push('--volume',mount+':/app:ro');
    if(nodePath)options.push('--entrypoint',nodePath);
@@ -63,13 +63,21 @@ export class A2CSession{
    id=(await this.need(options,key+'-CREATE')).trim();must(/^[a-f0-9]{64}$/.test(id),'A2C_CREATE_ID_UNKNOWN');expected.id=id;
    state=await this.inspect(name,key,expected);must(state!==null,'A2C_CREATED_CONTAINER_MISSING');
    receipt.containerId=id;receipt.imageId=image;if(dockerLookupRef)receipt.dockerLookupRef=dockerLookupRef;
-   await this.need(['start',id],key+'-START');
+   const startStage=key+'-START';
+   startEvidencePending=true;
+   const start=await this.call(['start',id],startStage);
+   startEvidencePending=false;
+   const startFailure=commandFailure(start,startStage);
+   if(startFailure){
+    startFailed=true;
+    must(false,'A2C_'+startFailure.toUpperCase().replaceAll('-','_'));
+   }
    if(kind==='runtime'){
     state=await this.inspect(name,key,expected);must(state?.State?.Running===true,'A2C_MAIN_EXIT_BEFORE_PROBE');
     const response=await this.call(['exec',id,'/nodejs/bin/node','--input-type=module','-e',PROBE,role],key+'-OFF-PROBE',{timeout:18000});
     receipt.probeProcess={exitCode:response.code,timedOut:response.timedOut,overflow:response.overflow};
     must(!commandFailure(response,key+'-OFF-PROBE'),'A2C_'+(commandFailure(response,key+'-OFF-PROBE')??'PROBE').toUpperCase().replaceAll('-','_'));
-    const probe=JSON.parse(response.stdout);verifyOffProbe(probe,role);receipt.probe=probe;
+    const probe=strictJSONObject(response.stdout);verifyOffProbe(probe,role);receipt.probe=probe;
    }else{
     const exit=(await this.need(['wait',id],key+'-WAIT',{timeout:45000})).trim();
     logs=await this.call(['logs','--tail','1000',id],key+'-LOGS',{limit:1048576});must(!commandFailure(logs,key+'-LOGS'),'A2C_PREFLIGHT_LOGS_UNKNOWN');
@@ -78,24 +86,37 @@ export class A2CSession{
     if(kind==='node'){const observed=strictJSONObject(logs.stdout);receipt.nodeObserved=nodePolicy(observed.node).node;receipt.result=validateNodeProbe(observed);}
     else receipt.result=acceptGateReport(logs.stdout,role,files,node);
    }
-   receipt.status='PASS';
   }catch(error){receipt.primaryFailure=safeCode(error);receipt.status='FAILED';}
   // Primary evidence must be durable before diagnostics, stop or removal.
   try{await save();}catch{return {...receipt,status:'FAILED',primaryFailure:receipt.primaryFailure??'A2C_EVIDENCE_PERSIST_FAILED',cleanup:'UNKNOWN'};}
+  if(startEvidencePending){receipt.cleanup='UNKNOWN';await save();return receipt;}
   if(created)try{
    state=await this.inspect(name,key,expected);
    if(!state){receipt.cleanup='CONFIRMED_ABSENT';receipt.primaryFailure??='A2C_CONTAINER_DISAPPEARED';}
    else{
-    id=state.Id;expected.id=id;receipt.containerId=id;receipt.imageId=image;receipt.main={running:state.State.Running,exit:state.State.ExitCode,oom:state.State.OOMKilled};
-    logs??=await this.call(['logs','--tail','1000',id],key+'-LOGS',{limit:1048576});must(!commandFailure(logs,key+'-LOGS'),'A2C_DIAGNOSTIC_LOGS_INCOMPLETE');
-    if(receipt.primaryFailure)receipt.failureEvidence={...classifyPlainFailure({...logs,code:state.State.ExitCode},ROLES.includes(role)?role:'mediator'),phase:kind};
+    must(expected.id===state.Id,'A2C_CLEANUP_CREATE_ID_UNVERIFIED');
+    receipt.containerId=id;receipt.imageId=image;receipt.main={running:state.State.Running,exit:state.State.ExitCode,oom:state.State.OOMKilled};
+    try{
+     logs??=await this.call(['logs','--tail','1000',id],key+'-LOGS',{limit:1048576});
+     must(!commandFailure(logs,key+'-LOGS'),'A2C_DIAGNOSTIC_LOGS_INCOMPLETE');
+     validateProcessCompletion(logs,{limit:1048576});
+     if(receipt.primaryFailure)receipt.failureEvidence={...classifyPlainFailure({...logs,code:state.State.ExitCode},ROLES.includes(role)?role:'mediator'),phase:kind};
+    }catch(error){
+     receipt.diagnosticFailure=safeCode(error);
+     if(!startFailed)throw error;
+    }
     if(state.State.OOMKilled!==false)receipt.primaryFailure??='A2C_OOM_TRUE_OR_UNKNOWN';
     await save();
-    if(state.State.Running)await this.need(['stop','--time','6',id],key+'-SIGTERM',{timeout:15000});
-    state=await this.inspect(name,key,expected);must(state?.State?.Running===false,'A2C_STOP_NOT_CONFIRMED');
+    if(!startFailed&&state.State.Running===true)await this.need(['stop','--time','6',id],key+'-SIGTERM',{timeout:15000});
+    state=await this.inspect(name,key,expected);const stopped=state?.State;
+    must(stopped?.Running===false&&stopped.Paused===false&&stopped.Restarting===false&&stopped.Dead===false&&
+     stopped.OOMKilled===false&&Number.isInteger(stopped.ExitCode)&&['created','exited'].includes(stopped.Status),'A2C_STOP_NOT_CONFIRMED');
     receipt.shutdown={exit:state.State.ExitCode,oom:state.State.OOMKilled};
     if(state.State.ExitCode!==0||state.State.OOMKilled!==false)receipt.primaryFailure??='A2C_MAIN_EXIT_OR_SIGTERM_FAILED';
-    await save();must((await this.need(['rm',id],key+'-REMOVE')).trim()===id,'A2C_REMOVE_ACK_UNKNOWN');
+    await save();
+    const removed=await this.call(['rm',id],key+'-REMOVE');
+    validateProcessCompletion(removed,{limit:1048576});
+    must(removed.stdout.trim()===id,'A2C_REMOVE_ACK_UNKNOWN');
     const absent=await this.call(['inspect',id],key+'-ABSENT-INSPECT');must(confirmedContainerAbsent(absent,id),'A2C_REMOVAL_ABSENCE_UNVERIFIED');receipt.cleanup='REMOVED';
    }
   }catch(error){receipt.cleanup='UNKNOWN';receipt.cleanupFailure=safeCode(error);receipt.primaryFailure??='A2C_CLEANUP_UNKNOWN';}

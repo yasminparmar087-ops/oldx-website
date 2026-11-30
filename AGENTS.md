@@ -1,5 +1,13 @@
 # OLDX Agent Instructions
 
+## 1 Dec 2026 — A2F START root cause proven and fixed in source
+
+The owner SHA-verified the private START receipt. Docker refused local logging because compression was enabled with max-file=1. The first runtime-base probe never ran Node. The A2F marker is consumed and the retained container's cleanup is unconfirmed. See the [source repair receipt](docs/OLDX_STEP05_A2F_LOGGING_START_SOURCE_FIX_RECEIPT_2026-12-01.md) and [Issue #17 owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7291343865).
+
+Shared create and inspect now require local logging with max-size=1m, max-file=1, and compress=false. Failed START retains its primary evidence and records unavailable logs separately. Non-force cleanup requires the exact acknowledged, verified stopped ID, a full-ID removal acknowledgment, and exact absence proof. A failed START stays failed. The historical A2E cleanup verifier still checks its original inspection contract.
+
+36 new offline cases passed, exit 0. No historical tests or live operations ran. Preserve the retained A2F container, consumed marker and all prior evidence. Two separate owner approvals remain: exact retained-container cleanup and then a newly scoped, source-pinned execution after cleanup proof. Real runtime remains unverified. Step 05 ACTIVE, G2/G4/G8/security/hosted HOLD, production OFF/NO-GO.
+
 ## 1 Dec 2026 — full pinned-reference/expected-ID correction;30 NEW offline cases PASS
 
 Owner exact pinned Builder ref linux/amd64 PASS with historical saved ID/RepoDigest, while bare saved-ID lookup NOT_FOUND. Internal resolver cause unknown; no pull needed. A2F marker owner-observed ABSENT; prior exact A2E cleanup actually REMOVED_ABSENCE_CONFIRMED per Issue17. No new host diagnostic or old operation repeated. Read [pinned-reference receipt](docs/OLDX_STEP05_A2F_PINNED_REFERENCE_SOURCE_RECEIPT_2026-12-01.md).

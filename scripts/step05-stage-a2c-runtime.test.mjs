@@ -22,8 +22,8 @@ async function fixture(options={}){
    const mount=args.includes('--volume')?args[args.indexOf('--volume')+1]:null,nodePath=args.includes('--entrypoint')?args[args.indexOf('--entrypoint')+1]:null;
    const source=mount?.slice(0,-8),cid=(++serial).toString(16).padStart(64,'0');
    const state={Id:cid,Name:'/'+args[args.indexOf('--name')+1],Image:image,Config:{...base,User:'65532:65532',Env:['OLDX_H2AH_ENABLED=false'],Labels:labels,Entrypoint:nodePath?[nodePath]:base.Entrypoint,Cmd:nodePath?args.slice(args.indexOf(image)+1):base.Cmd},
-    HostConfig:{NetworkMode:'none',ReadonlyRootfs:true,PortBindings:null,Binds:mount?[mount]:null,PidsLimit:128,Memory:805306368,MemorySwap:805306368,NanoCpus:1000000000,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],RestartPolicy:{Name:'no'},LogConfig:{Type:'local',Config:{'max-size':'1m','max-file':'1'}}},
-    Mounts:mount?[{Type:'bind',Source:source,Destination:'/app',RW:options.badMount??false}]:[],State:{Running:false,ExitCode:0,OOMKilled:false},role:actualRole,short:!!nodePath,sourceCheck:args.includes('scripts/step05-four-role-image-import-check.mjs')};
+    HostConfig:{NetworkMode:'none',ReadonlyRootfs:true,PortBindings:null,Binds:mount?[mount]:null,PidsLimit:128,Memory:805306368,MemorySwap:805306368,NanoCpus:1000000000,CapDrop:['ALL'],SecurityOpt:['no-new-privileges:true'],RestartPolicy:{Name:'no'},LogConfig:{Type:'local',Config:{'max-size':'1m','max-file':'1',compress:'false'}}},
+    Mounts:mount?[{Type:'bind',Source:source,Destination:'/app',RW:options.badMount??false}]:[],State:{Status:'exited',Running:false,Paused:false,Restarting:false,Dead:false,ExitCode:0,OOMKilled:false},role:actualRole,short:!!nodePath,sourceCheck:args.includes('scripts/step05-four-role-image-import-check.mjs')};
    states.set(cid,state);return ok(cid+'\n');
   }
   const state=get(['logs','stop'].includes(verb)?args.at(-1):args[1]);
@@ -33,10 +33,10 @@ async function fixture(options={}){
    if(options.ownershipDrift)value.Image=id('9');return ok(JSON.stringify([value]));
   }
   assert.ok(state,'only owned synthetic container');
-  if(verb==='start'){state.State.Running=!state.short;return ok(state.Id);}
+  if(verb==='start'){state.State.Running=!state.short;state.State.Status=state.short?'exited':'running';return ok(state.Id);}
   if(verb==='wait')return ok('0\n');
   if(verb==='exec'){
-   if(options.probeFail){state.State.Running=false;state.State.ExitCode=1;return {code:137,timedOut:false,overflow:false,stdout:'',stderr:''};}
+   if(options.probeFail){state.State.Running=false;state.State.Status='exited';state.State.ExitCode=1;return {code:137,timedOut:false,overflow:false,stdout:'',stderr:''};}
    return ok(JSON.stringify({role:state.role,health:200,product:503,state:'OFF',uid:65532,node:24}));
   }
   if(verb==='logs'){
@@ -45,7 +45,7 @@ async function fixture(options={}){
    if(state.short)return ok(JSON.stringify({schema:'oldx.a2c.node.v1',node:options.oldNode?'24.11.1':'24.22.3',uid:65532,gid:65532}));
    return ok(options.probeFail?"code: 'MODULE_NOT_FOUND',\nNode.js v24.22.3\n/root/SECRET_PRIVATE":'');
   }
-  if(verb==='stop'){const target=get(args.at(-1));target.State.Running=false;target.State.ExitCode=0;return ok(target.Id);}
+  if(verb==='stop'){const target=get(args.at(-1));target.State.Running=false;target.State.Status='exited';target.State.ExitCode=0;return ok(target.Id);}
   if(verb==='rm'){if(options.removeFail)return {code:1,timedOut:false,overflow:false,stdout:'',stderr:'SECRET_REMOVE_ERROR'};states.delete(state.Id);return ok(state.Id+'\n');}
   throw Error('UNEXPECTED_SYNTHETIC_COMMAND');
  };

@@ -1,7 +1,7 @@
 // Source-only prepared controls. All host/Docker access requires an explicit caller.
 import {readFile,lstat,stat,statfs,realpath} from 'node:fs/promises';import {resolve,dirname} from 'node:path';
 import * as vm from 'node:vm';
-import {boundedCommand,must,plainMap,emptyMap,verifyContainer,verifySessionPolicy,confirmedContainerAbsent} from './step05-four-role-candidate-support.mjs';
+import {boundedCommand,must,plainMap,emptyMap,verifyContainer,verifyHistoricalA2EContainerPolicy,confirmedContainerAbsent} from './step05-four-role-candidate-support.mjs';
 import {strictJSONObject,validateProcessCompletion} from './step05-stage-a2c-subprocess-contract.mjs';
 import {TOOL_PINS,hashFile,hashToolTree,sha,claimOnce,resolveLocalDocker,requireAbsentMarker,verifySavedProofs,preserveSnapshots,validateStorage} from './step05-stage-a2c-preflight.mjs';
 import {readWindowsStorage} from './step05-stage-a2c-windows-storage.mjs';
@@ -53,7 +53,7 @@ export async function localDaemon(call){const r=await call(['context','inspect']
 export function verifyStoppedCleanupTarget(state){
  must(state?.Name===CLEANUP_TARGET.name,'A2F_CLEANUP_NAME_DRIFT');
  verifyContainer(state,{id:CLEANUP_TARGET.containerId,image:CLEANUP_TARGET.image,attempt:CLEANUP_TARGET.attempt,role:CLEANUP_TARGET.role});
- verifySessionPolicy(state,{scope:CLEANUP_TARGET.scope,source:CLEANUP_TARGET.sourceRevision,nodePath:'/nodejs/bin/node',args:NODE_ARGS});
+ verifyHistoricalA2EContainerPolicy(state,{scope:CLEANUP_TARGET.scope,source:CLEANUP_TARGET.sourceRevision,nodePath:'/nodejs/bin/node',args:NODE_ARGS});
  must(state.State?.Running===false&&state.State.Paused===false&&state.State.Restarting===false&&state.State.Dead===false&&state.State.OOMKilled===false&&state.State.ExitCode===0&&['created','exited'].includes(state.State.Status),'A2F_CLEANUP_NOT_SAFE_STOPPED');return state;
 }
 export function inspectOne(result){validateProcessCompletion(result,{limit:1048576});const rows=JSON.parse(result.stdout);must(Array.isArray(rows)&&rows.length===1,'A2F_INSPECT_ROWS');strictJSONObject('{"rows":'+result.stdout+'}');return rows[0];}

@@ -36,11 +36,19 @@ export function verifyMounts(state,mount){
  const parts=typeof h.Binds[0]==='string'?h.Binds[0].split(':'):[];
  must(parts.length===3&&safeMountPath(parts[0])===expected&&parts[1]==='/app'&&readOnlyOptions(parts[2]),'A2C_SOURCE_MOUNT_DRIFT');
 }
-export function verifySessionPolicy(state,{scope,source,nodePath,args}={}){
+function verifySessionPolicyWithLogOptions(state,{scope,source,nodePath,args},compression){
  const h=state.HostConfig,log=h.LogConfig,config=log?.Config;
  must(state.Config.Labels['oldx.a2c.scope']===scope&&state.Config.Labels['oldx.a2c.source']===source&&h.RestartPolicy?.Name==='no'&&[undefined,null,0].includes(h.RestartPolicy.MaximumRetryCount)&&
-  log?.Type==='local'&&plainMap(config)&&Object.keys(config).every(k=>['max-size','max-file'].includes(k))&&['1m','1M','1048576','1024k','1024K'].includes(config['max-size'])&&config['max-file']==='1','A2C_CONTAINER_POLICY_DRIFT');
+  log?.Type==='local'&&plainMap(config)&&Object.keys(config).length===(compression===undefined?2:3)&&Object.hasOwn(config,'max-size')&&Object.hasOwn(config,'max-file')&&
+  (compression===undefined?!Object.hasOwn(config,'compress'):Object.hasOwn(config,'compress')&&config.compress===compression)&&['1m','1M','1048576','1024k','1024K'].includes(config['max-size'])&&config['max-file']==='1','A2C_CONTAINER_POLICY_DRIFT');
  if(nodePath)must(JSON.stringify(state.Config.Entrypoint)===JSON.stringify([nodePath])&&JSON.stringify(state.Config.Cmd)===JSON.stringify(args),'A2C_PROBE_COMMAND_DRIFT');
+}
+export function verifySessionPolicy(state,expected={}){
+ return verifySessionPolicyWithLogOptions(state,expected,'false');
+}
+// The separately authorized historical A2E cleanup validates its original inspect shape.
+export function verifyHistoricalA2EContainerPolicy(state,expected){
+ return verifySessionPolicyWithLogOptions(state,expected,undefined);
 }
 export function verifyContainer(state,{id,image,attempt,role,mount}){
  must(plainMap(state)&&state.Id===id&&state.Image===image&&state.Config?.Labels?.['oldx.repair.attempt']===attempt&&state.Config?.Labels?.['oldx.repair.role']===role,'OWNERSHIP_OR_IMAGE_UNKNOWN');

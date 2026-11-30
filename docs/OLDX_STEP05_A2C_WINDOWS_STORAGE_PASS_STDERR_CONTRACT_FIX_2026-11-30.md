@@ -34,3 +34,7 @@ Codex or engineer should make **one versioned, fail-closed storage subprocess va
 **Separate worry:** local Linux/Docker virtual filesystem capacity and immutable bases remain not yet verified; Windows physical capacity PASS does not prove actual candidate build. Exact old Stage A cause still UNKNOWN. A2C source 36 offline tests were simulated transport and do not establish actual candidate acceptance. Security HOLD, Step05 ACTIVE, production OFF/NO-GO.
 
 Source baseline branch HEAD (before this docs checkpoint): `bd6823660a995fc86c3458fddf817fe8ae5ea7b5`.
+
+## 30 Nov 2026 — implementation checkpoint
+
+Consolidated source correction implemented;72 NEW offline cases PASS/exit0, PowerShell parse-only PASS and Node7 syntax PASS. Full file-by-file corrections, proof limits, remaining blockers and newly pinned owner approval packet are appended to [existing A2C receipt](OLDX_STEP05_STAGE_A2C_CANARY_SOURCE_RECEIPT_2026-11-29.md). No live storage probe/build/scan/Cloud or old test repeated. Same A2C markers and historical evidence preserved; new operational consent required. Step05 ACTIVE/security HOLD/production OFF. Final commit and fully substituted command in Issue17.

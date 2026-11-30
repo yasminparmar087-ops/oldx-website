@@ -1,6 +1,7 @@
 import {classifyBuildReceipt} from './step05-stage-a-build-receipts.mjs';
 import {must} from './step05-four-role-candidate-support.mjs';
 import {SDK_IMPORTS,packageName} from './step05-four-role-package-policy.mjs';
+import {strictJSONObject} from './step05-stage-a2c-subprocess-contract.mjs';
 export function classifyPlainFailure(result,role){
  const clean=(result.stdout+'\n'+result.stderr).replace(/\x1b\[[0-9;]*[A-Za-z]/g,'');
  let lastObservedStep=null,dockerfileLine=null,node=null,nodeError=null;const errors=new Set(),gates=new Set();let wrongFile=false;
@@ -23,7 +24,7 @@ export function classifyPlainFailure(result,role){
 }
 export function acceptGateReport(text,role,expectedFiles,node){
  // Source-import stdout contains exactly one complete checker JSON object.
- const value=JSON.parse(text);
+ const value=strictJSONObject(text);
  must(value.schema==='oldx.image-import-gate.v2'&&value.role===role&&value.passed===true&&value.code==='PASS'&&value.stage==='COMPLETE'&&
   value.sourceImports===expectedFiles&&Array.isArray(value.failures)&&value.failures.length===0&&Array.isArray(value.dependencyFailures)&&value.dependencyFailures.length===0&&
   value.packageImports===SDK_IMPORTS[role].length&&Number.isSafeInteger(value.productionPackages)&&value.productionPackages>=new Set(SDK_IMPORTS[role].map(packageName)).size&&value.productionPackages<=20000&&

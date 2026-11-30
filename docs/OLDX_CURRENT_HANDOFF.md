@@ -1,5 +1,14 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 30 Nov 2026 — A2C Windows storage/stderr contract fixed;72 NEW offline tests PASS
+
+Latest source-only checkpoint supersedes older A2C execution SHA/commands below. Read [updated A2C receipt](OLDX_STEP05_STAGE_A2C_CANARY_SOURCE_RECEIPT_2026-11-29.md). Proven blanket stderr veto fixed in actual Windows child admission and related cached-base/source short-container logs. Strict versioned exact-key PASS JSON, unique named distro/D-ready identity, integer physical bytes>=24GiB, exit0/no-timeout/no-overflow, duplicate/partial/conflicting/fatal rejection preserved. Unknown stderr retained as boolean/hash/class, never claimed harmless. Owner separate probe D:59/92GiB PASS+stderr is time-specific; exact original failure cause remains unproven. No live repro or marker check performed.
+
+72/72 NEW focused offline cases PASS,exit0,2288.2745ms in WSL Node24.22.3; PowerShell syntax-only0 errors, Node7 syntax PASS, diff check PASS. Real Windows transport is injected and related actual session/cleanup state machine uses synthetic Docker transport. No old tests/one-shots/Docker/npm install/build/scan/registry/SDK/Cloud execution. Owner dirty files, consumed markers,4 historical proofs and Mediator scan untouched. Original blocked A2 remains false; Node24/cache/provenance/storage/network-none/nonroot/OFF/Mediator-first/cleanup unchanged.
+
+ONE next owner gate: NEW explicit corrected-source A2C local canary + conditional3 approval, exact commit/hash-verified fresh-clone command in Issue17 and receipt. SAME A2C marker: if exists STOP, never reset. Corrected runner LF SHA256 9db592f05cc2fae38361e88b1005a2618e9eb3125b5394d119f7ca2d10af99e4. Fresh ext4/Docker/cache, source checks and candidate images/runtime still UNVERIFIED/NOT_RUN; security/image evidence and hosted acceptance outstanding. G2/G4/G8/security/hosted HOLD; Step05 ACTIVE; production OFF/NO-GO;15-step sequence preserved.
+
+
 ## 29 Nov 2026 — A2 readonly COMPLETE; distinct A2C source ready /36 NEW offline cases PASS
 
 Latest owner A2 read-only result: ALL4 STRUCTURED_GATE_REPORT_NOT_RETAINED, node=null/codes=[], summaryVerified=true. Exact historical Stage A root cause is unrecoverable from those quiet logs; stop stale diagnostics. Stage A consumed/all4 builds failed; A2 remains A2_EXECUTION_RELEASED=false, unchanged. Old markers/proofs/scans remain immutable. This supersedes older next-A2-readonly/build pointers below.

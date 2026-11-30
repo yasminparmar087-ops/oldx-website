@@ -4,6 +4,7 @@ import {must,commandFailure,verifyContainer,verifyOffProbe,PROBE} from './step05
 import {claimOnce,SCOPE,validateNodeProbe,syncDirectory,OLD_PINS} from './step05-stage-a2c-preflight.mjs';
 import {classifyPlainFailure,acceptGateReport,safeCode} from './step05-stage-a2c-evidence.mjs';
 import {nodePolicy} from './step05-four-role-image-import-check.mjs';
+import {validateProcessCompletion,strictJSONObject} from './step05-stage-a2c-subprocess-contract.mjs';
 export class A2CSession{
  constructor({directory,attempt,revision,command,save,clock=()=>performance.now(),budgetMs=100*60*1000}={}){this.directory=directory;this.attempt=attempt;this.revision=revision;this.transport=command;this.persist=save;this.sequence=0;this.clock=clock;this.started=clock();this.budgetMs=budgetMs;this.matrix=Object.fromEntries(ROLES.map(r=>[r,{status:'NOT_ATTEMPTED',imageId:null,runtime:{status:'NOT_RUN',cleanup:'NOT_CREATED'}}]));}
  budget(){const remaining=this.budgetMs-(this.clock()-this.started);must(remaining>0,'A2C_TOTAL_TIME_BUDGET');return remaining;}
@@ -76,8 +77,8 @@ export class A2CSession{
     const exit=(await this.need(['wait',id],key+'-WAIT',{timeout:45000})).trim();
     logs=await this.call(['logs','--tail','1000',id],key+'-LOGS',{limit:1048576});must(!commandFailure(logs,key+'-LOGS'),'A2C_PREFLIGHT_LOGS_UNKNOWN');
     state=await this.inspect(name,key,expected);must(exit==='0'&&state?.State?.ExitCode===0&&state.State.OOMKilled===false,'A2C_PREFLIGHT_PROCESS_FAILED');
-    must(logs.stderr.trim()==='','A2C_PREFLIGHT_STDERR_UNEXPECTED');
-    if(kind==='node'){const observed=JSON.parse(logs.stdout);receipt.nodeObserved=nodePolicy(observed.node).node;receipt.result=validateNodeProbe(observed);}
+    receipt.subprocessDiagnostic=validateProcessCompletion(logs,{limit:1048576});
+    if(kind==='node'){const observed=strictJSONObject(logs.stdout);receipt.nodeObserved=nodePolicy(observed.node).node;receipt.result=validateNodeProbe(observed);}
     else receipt.result=acceptGateReport(logs.stdout,role,files,node);
    }
    receipt.status='PASS';

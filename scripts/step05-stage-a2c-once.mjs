@@ -7,8 +7,9 @@ import {prepareCandidateContext,materializeApp} from './step05-four-role-packagi
 import {boundedCommand,must,commandFailure} from './step05-four-role-candidate-support.mjs';
 import {A2CSession,privateStore} from './step05-stage-a2c-session.mjs';
 import {safeCode,npmFailure} from './step05-stage-a2c-evidence.mjs';
+import {readWindowsStorage} from './step05-stage-a2c-windows-storage.mjs';
 import {SCOPE,MARKER,MIN_FREE,BASES,TOOL_PINS,sha,hashFile,hashToolTree,validateStorage,validateBase,validateProvenance,
- verifySavedProofs,preserveSnapshots,claimOnce,WINDOWS_STORAGE_SCRIPT,resolveLocalDocker,requireAbsentMarker} from './step05-stage-a2c-preflight.mjs';
+ verifySavedProofs,preserveSnapshots,claimOnce,resolveLocalDocker,requireAbsentMarker} from './step05-stage-a2c-preflight.mjs';
 export function parseApproval(args){
  must(args.length===5&&args[0]==='--execute-a2c-once'&&args[1]==='--approve-two-base-probes-and-four-source-checks'&&
   args[2]==='--approve-anonymous-locked-npm-and-pinned-build-reads'&&args[3]==='--approved-source-sha'&&/^[a-f0-9]{40}$/.test(args[4]),'A2C_DEFAULT_OFF_NEW_OWNER_APPROVAL_REQUIRED');return args[4];
@@ -36,16 +37,12 @@ export async function main(args){
  const npmRoot=resolve(dirname(process.execPath),'../lib/node_modules/npm'),tree=await hashToolTree(npmRoot);
  must(tree.sha256===TOOL_PINS.npmTreeSha256&&tree.files===TOOL_PINS.npmFiles,'A2C_NPM_TOOL_TREE_SHA');
  const docker=await resolveLocalDocker();
- const windows=async()=>{
-  const result=await boundedCommand('/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(WINDOWS_STORAGE_SCRIPT,'utf16le').toString('base64')],
-   {timeout:12000,limit:8192,env:{PATH:process.env.PATH,WSL_INTEROP:process.env.WSL_INTEROP??'',WSL_DISTRO_NAME:'OLDX-Ubuntu-24.04'}});
-  must(!commandFailure(result,'WINDOWS_STORAGE')&&!result.stderr.trim(),'A2C_WINDOWS_STORAGE_UNVERIFIED');return JSON.parse(result.stdout);
- };
+ const windows=()=>readWindowsStorage();
  const free=async path=>{const s=await statfs(path);must(s.type===0xef53,'A2C_NATIVE_EXT4_REQUIRED');return Number(s.bavail)*Number(s.bsize);};
  const physical=await windows();validateStorage(physical,await free('/root'),await free('/root'));
  must((await stat(root)).dev===(await stat('/root')).dev,'A2C_SOURCE_NOT_ON_VERIFIED_VHD');
  const proofs=await verifySavedProofs(),attempt=randomBytes(12).toString('hex'),directory='/root/oldx-stage-a2c-'+attempt;
- const save=await privateStore(directory),summary={scope:SCOPE,approvedCodeRevision:approved,sourceRevision:revision,phase:'SOURCE_CONTEXTS',status:'PREFLIGHT',production:'OFF',security:'HOLD',roles:{},preflight:{}};
+ const save=await privateStore(directory),summary={scope:SCOPE,approvedCodeRevision:approved,sourceRevision:revision,phase:'SOURCE_CONTEXTS',status:'PREFLIGHT',production:'OFF',security:'HOLD',roles:{},preflight:{windowsStorageDiagnostic:physical.diagnostic}};
  await claimOnce(MARKER,{scope:SCOPE,attempt,approvedCodeRevision:approved,sourceRevision:revision});
  const contexts={},apps={},env={PATH:process.env.PATH,HOME:directory,NODE_ENV:'production',CI:'true'};
  let session;
@@ -64,7 +61,7 @@ export async function main(args){
   must(info.OSType==='linux'&&['amd64','x86_64'].includes(info.Architecture)&&typeof info.DockerRootDir==='string'&&info.DockerRootDir.startsWith('/'),'A2C_NATIVE_DOCKER_ENGINE_REQUIRED');
   const dockerRoot=await realpath(info.DockerRootDir),diskState=await stat(dockerRoot);
   must(diskState.isDirectory()&&diskState.uid===0&&!(diskState.mode&0o022),'A2C_DOCKER_DATA_OWNER_MODE');
-  const storage=async()=>validateStorage(await windows(),await free('/root'),await free(dockerRoot),(await stat('/root')).dev===(await stat(dockerRoot)).dev);
+  const storage=async()=>{const result=await windows();return {...validateStorage(result,await free('/root'),await free(dockerRoot),(await stat('/root')).dev===(await stat(dockerRoot)).dev),diagnostic:result.diagnostic};};
   summary.preflight.storage=await storage();
   const bases={};summary.phase='PINNED_CACHED_BASES';summary.preflight.baseProbes={};session.reservedIds=new Set(proofs.reservedIds);
   for(const [name,base]of Object.entries(BASES)){

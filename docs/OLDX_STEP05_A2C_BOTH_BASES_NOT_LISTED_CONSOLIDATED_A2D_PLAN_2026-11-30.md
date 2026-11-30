@@ -44,3 +44,7 @@ Make a **new distinct fail-closed default-OFF Stage A2D local-only workflow** on
 **User permissions:** owner approved prior A2C with *metadata* and anonymous npm reads only; this document does NOT authorize Docker pull/build or any new A2D. Require explicit future approval of exactly two pinned public pulls and A2D batch. No production, registry push/Grype/SBOM, Firebase/IAM/Cloud/billing, or CVE risk waiver.
 
 Current Step05 ACTIVE, security G2/G4/G8/hosted HOLD, production OFF/NO-GO. Evidence status beyond source and cache check: actual Docker candidates/build/runtime remain NOT_RUN after A2C.
+
+## 30 Nov 2026 — A2D source implementation checkpoint
+
+A2C is CONSUMED, do not rerun old approval command or remove markers. Distinct default-OFF A2D source implemented;40 distinct NEW offline cases passed (initial38, affected31 incl2 added), no live Docker/npm/registry/build/scan/Cloud. Exact implementation, proof limits, source hashes and ONE future approval packet/command in [A2D source receipt](OLDX_STEP05_STAGE_A2D_SOURCE_EXECUTION_RECEIPT_2026-11-30.md). Final verified commit/fully substituted command in Issue17. All historical evidence retained. Step05 ACTIVE/security HOLD/production OFF.

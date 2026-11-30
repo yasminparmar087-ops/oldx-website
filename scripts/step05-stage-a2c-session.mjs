@@ -6,7 +6,7 @@ import {classifyPlainFailure,acceptGateReport,safeCode} from './step05-stage-a2c
 import {nodePolicy} from './step05-four-role-image-import-check.mjs';
 import {validateProcessCompletion,strictJSONObject} from './step05-stage-a2c-subprocess-contract.mjs';
 export class A2CSession{
- constructor({directory,attempt,revision,command,save,clock=()=>performance.now(),budgetMs=100*60*1000}={}){this.directory=directory;this.attempt=attempt;this.revision=revision;this.transport=command;this.persist=save;this.sequence=0;this.clock=clock;this.started=clock();this.budgetMs=budgetMs;this.matrix=Object.fromEntries(ROLES.map(r=>[r,{status:'NOT_ATTEMPTED',imageId:null,runtime:{status:'NOT_RUN',cleanup:'NOT_CREATED'}}]));}
+ constructor({directory,attempt,revision,command,save,clock=()=>performance.now(),budgetMs=100*60*1000,profile='A2C'}={}){must(['A2C','A2D'].includes(profile),'A2C_SESSION_PROFILE');this.scope=profile==='A2D'?'oldx.stage-a2d.pinned-bases.mediator-first.v1':SCOPE;this.prefix=profile==='A2D'?'oldx-a2d':'oldx-a2c';this.directory=directory;this.attempt=attempt;this.revision=revision;this.transport=command;this.persist=save;this.sequence=0;this.clock=clock;this.started=clock();this.budgetMs=budgetMs;this.matrix=Object.fromEntries(ROLES.map(r=>[r,{status:'NOT_ATTEMPTED',imageId:null,runtime:{status:'NOT_RUN',cleanup:'NOT_CREATED'}}]));}
  budget(){const remaining=this.budgetMs-(this.clock()-this.started);must(remaining>0,'A2C_TOTAL_TIME_BUDGET');return remaining;}
  authorizeCandidates({sourceRevision,contexts,bases,sourceChecks,storage,dependencies,proofs}){
   this.preflightAuthorized=false;this.permitContexts=null;
@@ -36,27 +36,27 @@ export class A2CSession{
   ].includes(r.stderr.trim()))return null;
   must(!commandFailure(r,key+'-INSPECT'),'A2C_CONTAINER_INSPECT_UNKNOWN');
   const rows=JSON.parse(r.stdout);must(Array.isArray(rows)&&rows.length===1,'A2C_CONTAINER_STATE_SCHEMA');const s=rows[0];
-  must(/^\/?oldx-a2c-[a-z0-9-]+$/.test(s.Name??'')&&s.Name.replace(/^\//,'')===name&&/^[a-f0-9]{64}$/.test(s.Id??''),'A2C_CONTAINER_IDENTITY');
+  must(new RegExp('^/?'+this.prefix+'-[a-z0-9-]+$').test(s.Name??'')&&s.Name.replace(/^\//,'')===name&&/^[a-f0-9]{64}$/.test(s.Id??''),'A2C_CONTAINER_IDENTITY');
   if(expected.id)must(s.Id===expected.id,'A2C_CONTAINER_ID_DRIFT');
   if(expected.mount){
    must(s.Mounts?.length===1&&s.Mounts[0].Type==='bind'&&s.Mounts[0].Source===expected.mount&&s.Mounts[0].Destination==='/app'&&s.Mounts[0].RW===false&&
     JSON.stringify(s.HostConfig.Binds)===JSON.stringify([expected.mount+':/app:ro']),'A2C_SOURCE_MOUNT_DRIFT');
    verifyContainer({...s,Mounts:[],HostConfig:{...s.HostConfig,Binds:null}},{id:s.Id,image:expected.image,attempt:this.attempt,role:expected.role});
   }else verifyContainer(s,{id:s.Id,image:expected.image,attempt:this.attempt,role:expected.role});
-  must(s.Config.Labels['oldx.a2c.scope']===SCOPE&&s.Config.Labels['oldx.a2c.source']===this.revision&&s.HostConfig.RestartPolicy?.Name==='no'&&
+  must(s.Config.Labels['oldx.a2c.scope']===this.scope&&s.Config.Labels['oldx.a2c.source']===this.revision&&s.HostConfig.RestartPolicy?.Name==='no'&&
    s.HostConfig.LogConfig?.Type==='local'&&s.HostConfig.LogConfig.Config?.['max-size']==='1m'&&s.HostConfig.LogConfig.Config?.['max-file']==='1','A2C_CONTAINER_POLICY_DRIFT');
   if(expected.nodePath)must(JSON.stringify(s.Config.Entrypoint)===JSON.stringify([expected.nodePath])&&JSON.stringify(s.Config.Cmd)===JSON.stringify(expected.args),'A2C_PROBE_COMMAND_DRIFT');
   return s;
  }
  async container({key,image,role,nodePath,args=[],mount,kind,node,files}){
   must(/^[a-z0-9-]+$/.test(key)&&/^sha256:[a-f0-9]{64}$/.test(image),'A2C_CONTAINER_SCOPE');
-  await claimOnce(this.directory+'/'+key+'-runtime.marker',{scope:SCOPE,attempt:this.attempt});
-  const name='oldx-a2c-'+key+'-'+this.attempt,receipt={kind,status:'ATTEMPTED',primaryFailure:null,cleanup:'NOT_CREATED'},expected={image,role,nodePath,args,mount};
+  await claimOnce(this.directory+'/'+key+'-runtime.marker',{scope:this.scope,attempt:this.attempt});
+  const name=this.prefix+'-'+key+'-'+this.attempt,receipt={kind,status:'ATTEMPTED',primaryFailure:null,cleanup:'NOT_CREATED'},expected={image,role,nodePath,args,mount};
   let state=null,id,created=false,logs=null;
   const save=()=>this.persist(key+'-runtime',receipt);
   try{
    const options=['create','--pull=never','--name',name,'--label','oldx.repair.attempt='+this.attempt,'--label','oldx.repair.role='+role,
-    '--label','oldx.a2c.scope='+SCOPE,'--label','oldx.a2c.source='+this.revision,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
+    '--label','oldx.a2c.scope='+this.scope,'--label','oldx.a2c.source='+this.revision,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
     '--pids-limit','128','--memory','768m','--memory-swap','768m','--cpus','1','--restart=no','--log-driver=local','--log-opt','max-size=1m','--log-opt','max-file=1',
     '--user','65532:65532','-e','OLDX_H2AH_ENABLED=false'];
    if(mount)options.push('--volume',mount+':/app:ro');
@@ -106,10 +106,10 @@ export class A2CSession{
  async buildAndRuntime(role,context){
   must(ROLES.includes(role)&&this.activeBuildRole===role&&this.preflightAuthorized===true&&this.permitContexts[role]===context,'A2C_BUILD_NOT_AUTHORIZED');
   must(this.budget()>=1260000,'A2C_INSUFFICIENT_REMAINING_BUILD_BUDGET');
-  await claimOnce(this.directory+'/'+role+'-build.marker',{scope:SCOPE,attempt:this.attempt});
-  const tag='oldx-a2c-'+role+':'+this.attempt;
+  await claimOnce(this.directory+'/'+role+'-build.marker',{scope:this.scope,attempt:this.attempt});
+  const tag=this.prefix+'-'+role+':'+this.attempt;
   const result=await this.call(['build','--progress=plain','--pull=false','--platform','linux/amd64','--label','oldx.repair.attempt='+this.attempt,
-   '--label','oldx.repair.role='+role,'--label','oldx.a2c.scope='+SCOPE,'--label','oldx.a2c.source='+this.revision,
+   '--label','oldx.repair.role='+role,'--label','oldx.a2c.scope='+this.scope,'--label','oldx.a2c.source='+this.revision,
    '-f','deployment/four-role/Dockerfile.'+role,'-t',tag,'.'],role+'-BUILD',{cwd:context.context,timeout:1200000,limit:8*1024*1024});
   const receipt={status:'FAILED',imageId:null,runtime:{status:'NOT_RUN',cleanup:'NOT_CREATED'},buildExit:result.code,provenanceSha256:context.provenanceSha256};this.matrix[role]=receipt;
   if(commandFailure(result,'BUILD')){receipt.failure=classifyPlainFailure(result,role);await this.persist(role+'-result',receipt);return receipt;}

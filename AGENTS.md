@@ -1,5 +1,16 @@
 # OLDX Agent Instructions
 
+## 30 Nov 2026 — A2C CONSUMED / distinct A2D source ready;40 NEW offline cases PASS
+
+Owner actual A2C storage succeeded, then exact runtime base inspect EXIT_NONZERO before any Node/npm/build. A2C marker EXISTS/consumed. Latest owner read-only cache: BOTH required named repos NOT_LISTED, no pinned RepoDigest verified. This is not proof all layers absent or remote availability. NEVER rerun A2C/delete its marker. No candidate image/runtime PASS.
+
+Read [A2D source receipt](docs/OLDX_STEP05_STAGE_A2D_SOURCE_EXECUTION_RECEIPT_2026-11-30.md). New default-OFF A2D marker/scope and exact six-flag approval contract reuse shared A2C source/provenance/npm/import/runtime/cleanup pipeline. Before any build: approved source/tool/proof/D/ext4/local Docker checks, strict API>=1.49/platform preflight; at most2 anonymous EXACT pinned public digest pulls ONLY on explicit known missing-image result, never arbitrary inspect failure. Verify exact pull Digest/RepoDigest/amd64/local ID separately from index/child/config; actual isolated Node24>=12 probes required before npm/build. Unknown/error/timeout/overflow/unsupported Node stops once, preserves safe stage/private evidence. No mutable fallback, scan, publication, risk acceptance or Cloud permission.
+
+40 distinct NEW offline cases passed across initial38/38 and affected31/31 (2 added),exit0; synthetic Docker transport/real marker/evidence and shared session gates, NOT image acceptance. Node6 syntax/diff PASS. No old72/36/35/38 suites or consumed operations repeated; no live Docker/npm/pull/build/scan/registry/SDK/Cloud. Owner dirty Handoff/.firebaserc untouched. All old markers/proofs/Mediator scan preserved. Shared defaults remain A2C, new A2D namespace only; blocked A2 remains false. Original app/Dockerfiles/locks/pins unchanged.
+
+ONE next approval: NEW immutable-source A2D batch, max2 exact pinned public pulls+2 version+2 npm+4 source checks+Mediator-first build/OFF runtime, conditional3 only after PASS+cleanup. New marker /root/.oldx-step05-stage-a2d-once-20261130; if present STOP, never reset. Exact final SHA/hash-verified fresh-clone WSL command in Issue17/receipt. Fresh API/storage/cache/Node, new-image/runtime/security and hosted evidence remain UNVERIFIED. Source task no infrastructure charges; future local disk/CPU/download usage,100min admission/10min pull/20min build limits; daemon internal retries/cancellation not controlled. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence preserved.
+
+
 ## 30 Nov 2026 — A2C Windows storage/stderr contract fixed;72 NEW offline tests PASS
 
 Latest source-only checkpoint supersedes older A2C execution SHA/commands below. Read [updated A2C receipt](docs/OLDX_STEP05_STAGE_A2C_CANARY_SOURCE_RECEIPT_2026-11-29.md). Proven blanket stderr veto fixed in actual Windows child admission and related cached-base/source short-container logs. Strict versioned exact-key PASS JSON, unique named distro/D-ready identity, integer physical bytes>=24GiB, exit0/no-timeout/no-overflow, duplicate/partial/conflicting/fatal rejection preserved. Unknown stderr retained as boolean/hash/class, never claimed harmless. Owner separate probe D:59/92GiB PASS+stderr is time-specific; exact original failure cause remains unproven. No live repro or marker check performed.

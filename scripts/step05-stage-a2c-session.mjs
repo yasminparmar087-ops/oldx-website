@@ -5,6 +5,7 @@ import {claimOnce,SCOPE,validateNodeProbe,syncDirectory,OLD_PINS} from './step05
 import {classifyPlainFailure,acceptGateReport,safeCode} from './step05-stage-a2c-evidence.mjs';
 import {nodePolicy} from './step05-four-role-image-import-check.mjs';
 import {validateProcessCompletion,strictJSONObject} from './step05-stage-a2c-subprocess-contract.mjs';
+import {containerLookup} from './step05-pinned-base-reference.mjs';
 export async function verifySourceRoot(path){const s=await lstat(path);must(s.isDirectory()&&!s.isSymbolicLink()&&s.uid===0&&!(s.mode&0o222)&&(s.mode&0o555)===0o555&&await realpath(path)===resolve(path),'A2C_SOURCE_ROOT_OWNER_OR_MODE');return path;}
 export class A2CSession{
  constructor({directory,attempt,revision,command,save,clock=()=>performance.now(),budgetMs=100*60*1000,profile='A2C'}={}){must(['A2C','A2D','A2E','A2F'].includes(profile),'A2C_SESSION_PROFILE');this.profile=profile;this.scope=profile==='A2F'?'oldx.stage-a2f.cached-bases.mediator-first.v1':profile==='A2E'?'oldx.stage-a2e.builder-only.mediator-first.v1':profile==='A2D'?'oldx.stage-a2d.pinned-bases.mediator-first.v1':SCOPE;this.prefix='oldx-'+profile.toLowerCase();this.directory=directory;this.attempt=attempt;this.revision=revision;this.transport=command;this.persist=save;this.sequence=0;this.clock=clock;this.started=clock();this.budgetMs=budgetMs;this.matrix=Object.fromEntries(ROLES.map(r=>[r,{status:'NOT_ATTEMPTED',imageId:null,runtime:{status:'NOT_RUN',cleanup:'NOT_CREATED'}}]));}
@@ -42,25 +43,26 @@ export class A2CSession{
   verifySessionPolicy(s,{scope:this.scope,source:this.revision,nodePath:expected.nodePath,args:expected.args});
   return s;
  }
- async container({key,image,role,nodePath,args=[],mount,kind,node,files}){
+ async container({key,image,dockerLookupRef,role,nodePath,args=[],mount,kind,node,files}){
   must(/^[a-z0-9-]+$/.test(key)&&/^sha256:[a-f0-9]{64}$/.test(image),'A2C_CONTAINER_SCOPE');
+  const lookup=containerLookup({expectedImageId:image,dockerLookupRef,kind,role});
   await claimOnce(this.directory+'/'+key+'-runtime.marker',{scope:this.scope,attempt:this.attempt});
   const name=this.prefix+'-'+key+'-'+this.attempt,receipt={kind,status:'ATTEMPTED',primaryFailure:null,cleanup:'NOT_CREATED'},expected={image,role,nodePath,args,mount};
   let state=null,id,created=false,logs=null;
   const save=()=>this.persist(key+'-runtime',receipt);
   try{
    if(mount&&this.profile==='A2F')await verifySourceRoot(mount);
-   const options=['create','--pull=never','--name',name,'--label','oldx.repair.attempt='+this.attempt,'--label','oldx.repair.role='+role,
+   const options=['create','--pull=never',...(dockerLookupRef?['--platform','linux/amd64']:[]),'--name',name,'--label','oldx.repair.attempt='+this.attempt,'--label','oldx.repair.role='+role,
     '--label','oldx.a2c.scope='+this.scope,'--label','oldx.a2c.source='+this.revision,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
     '--pids-limit','128','--memory','768m','--memory-swap','768m','--cpus','1','--restart=no','--log-driver=local','--log-opt','max-size=1m','--log-opt','max-file=1',
     '--user','65532:65532','-e','OLDX_H2AH_ENABLED=false'];
    if(mount)options.push('--volume',mount+':/app:ro');
    if(nodePath)options.push('--entrypoint',nodePath);
    if(mount)options.push('--workdir','/app');
-   options.push(image,...args);created=true;
+   options.push(lookup,...args);created=true;
    id=(await this.need(options,key+'-CREATE')).trim();must(/^[a-f0-9]{64}$/.test(id),'A2C_CREATE_ID_UNKNOWN');expected.id=id;
    state=await this.inspect(name,key,expected);must(state!==null,'A2C_CREATED_CONTAINER_MISSING');
-   receipt.containerId=id;receipt.imageId=image;
+   receipt.containerId=id;receipt.imageId=image;if(dockerLookupRef)receipt.dockerLookupRef=dockerLookupRef;
    await this.need(['start',id],key+'-START');
    if(kind==='runtime'){
     state=await this.inspect(name,key,expected);must(state?.State?.Running===true,'A2C_MAIN_EXIT_BEFORE_PROBE');

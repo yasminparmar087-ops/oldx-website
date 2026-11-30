@@ -109,3 +109,7 @@ LF hashes, all imports also bound by approved Git source freeze:
 - scripts/step05-stage-a2f-offline.test.mjs: ecaebb87e6a49bf5ef61567bbdb1a973fb93b5b8f9a448bf9c87e71446ad8161
 
 Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence preserved.
+
+## 1 Dec 2026 — full pinned-reference source correction checkpoint
+
+Owner proof exact Builder pin PASS/saved-ID lookup NOT_FOUND, A2F marker ABSENT. New source correction covers preflight/post-marker/BOTH base create/ALL4 source checks/beforeBuild, preserving saved-ID equality, pull-never/platform/security/cleanup.30 NEW offline cases PASS, Node5 syntax/diff PASS, no old suites or live Docker/npm/build/pull/scan/Cloud. Prior owner-approved exact cleanup actually completed, do not repeat. [New receipt](OLDX_STEP05_A2F_PINNED_REFERENCE_SOURCE_RECEIPT_2026-12-01.md) records implementation/limits/ONE NEW renewed-A2F source-pinned approval; final SHA/command in Issue17. All old evidence/markers/owner dirty files retained. Step05 ACTIVE/security HOLD/production OFF.

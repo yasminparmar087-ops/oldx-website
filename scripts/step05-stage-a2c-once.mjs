@@ -9,8 +9,9 @@ import {A2CSession,privateStore} from './step05-stage-a2c-session.mjs';
 import {safeCode,npmFailure} from './step05-stage-a2c-evidence.mjs';
 import {readWindowsStorage} from './step05-stage-a2c-windows-storage.mjs';
 import {A2D_SCOPE,A2D_MARKER,A2D_BASES,validateApprovedPins,verifyConsumedA2C,acquirePinnedBases} from './step05-stage-a2d-bases.mjs';
-import {A2E_SCOPE,A2E_MARKER,verifyA2DHistory,acquireA2EBases,verifyA2EImage} from './step05-stage-a2e-bases.mjs';
+import {A2E_SCOPE,A2E_MARKER,verifyA2DHistory,acquireA2EBases} from './step05-stage-a2e-bases.mjs';
 import {A2F_SCOPE,A2F_MARKER,preflightA2F} from './step05-stage-a2f-control.mjs';
+import {inspectPinnedBase,inspectPinnedBases} from './step05-pinned-base-reference.mjs';
 import {SCOPE,MARKER,MIN_FREE,BASES,TOOL_PINS,sha,hashFile,hashToolTree,validateStorage,validateBase,validateProvenance,
  verifySavedProofs,preserveSnapshots,claimOnce,resolveLocalDocker,requireAbsentMarker} from './step05-stage-a2c-preflight.mjs';
 export function parseApproval(args){
@@ -28,7 +29,7 @@ export async function main(args){return runApprovedWorkflow(parseApproval(args),
 // Fixed profiles only: A2D/A2E reuse the pipeline, NEVER call consumed main/markers.
 export async function runApprovedWorkflow(approved,profile){
  must(['A2C','A2D','A2E','A2F'].includes(profile)&&/^[a-f0-9]{40}$/.test(approved),'A2D_WORKFLOW_SCOPE');
- const isA2F=profile==='A2F',isA2E=profile==='A2E',isA2D=profile!=='A2C',usesById=isA2E||isA2F,scope=isA2F?A2F_SCOPE:isA2E?A2E_SCOPE:isA2D?A2D_SCOPE:SCOPE,marker=isA2F?A2F_MARKER:isA2E?A2E_MARKER:isA2D?A2D_MARKER:MARKER,prefix=isA2F?'oldx-stage-a2f-':isA2E?'oldx-stage-a2e-':isA2D?'oldx-stage-a2d-':'oldx-stage-a2c-',root=await realpath(process.cwd());
+ const isA2F=profile==='A2F',isA2E=profile==='A2E',isA2D=profile!=='A2C',usesPinnedLookup=isA2E||isA2F,scope=isA2F?A2F_SCOPE:isA2E?A2E_SCOPE:isA2D?A2D_SCOPE:SCOPE,marker=isA2F?A2F_MARKER:isA2E?A2E_MARKER:isA2D?A2D_MARKER:MARKER,prefix=isA2F?'oldx-stage-a2f-':isA2E?'oldx-stage-a2e-':isA2D?'oldx-stage-a2d-':'oldx-stage-a2c-',root=await realpath(process.cwd());
  const afAdmission=isA2F?await preflightA2F({approved,root}):null;if(afAdmission&&!afAdmission.ready){console.log(JSON.stringify(afAdmission.report));process.exitCode=1;return;}
  must(typeof vm.SourceTextModule==='function','A2C_NODE_VM_FLAG_REQUIRED');
  must(process.platform==='linux'&&process.arch==='x64'&&process.getuid?.()===0&&process.versions.node==='24.22.3'&&process.env.WSL_DISTRO_NAME==='OLDX-Ubuntu-24.04','A2C_LOCAL_WSL_NODE_SCOPE');
@@ -84,13 +85,13 @@ export async function runApprovedWorkflow(approved,profile){
   }
   const bases={};summary.phase='PINNED_CACHED_BASES';summary.preflight.baseProbes={};session.reservedIds=new Set(proofs.reservedIds);
   for(const [name,base]of Object.entries(BASES)){
-   let id;if(usesById)id=verifyA2EImage(await session.call(['image','inspect','--platform','linux/amd64',summary.preflight.baseAcquisition[name].id],name+'-BASE-IDENTITY'),name,summary.preflight.baseAcquisition[name].id).id;
+   let id,identity;if(usesPinnedLookup){identity=await inspectPinnedBase((a,stage)=>session.call(a,stage),name,summary.preflight.baseAcquisition[name].id,name+'-BASE-IDENTITY');id=identity.expectedImageId;}
    else id=validateBase(JSON.parse(await session.need(['image','inspect',...(isA2D?['--platform','linux/amd64']:[]),isA2D?A2D_BASES[name].ref:base.ref],name+'-BASE-IDENTITY')),base.ref);
    if(isA2D)must(id===summary.preflight.baseAcquisition[name].id,'A2D_BASE_ID_DRIFT');session.reservedIds.add(id);
-   const result=await session.container({key:'base-'+name,role:'base-'+name,image:id,kind:'node',nodePath:base.node,args:['-e',"console.log(JSON.stringify({schema:'oldx.a2c.node.v1',node:process.versions.node,uid:process.getuid(),gid:process.getgid()}))"]});
+   const result=await session.container({key:'base-'+name,role:'base-'+name,image:id,...(identity?{dockerLookupRef:identity.dockerLookupRef}:{}),kind:'node',nodePath:base.node,args:['-e',"console.log(JSON.stringify({schema:'oldx.a2c.node.v1',node:process.versions.node,uid:process.getuid(),gid:process.getgid()}))"]});
    await save('base-'+name+'-result',result);summary.preflight.baseProbes[name]=result;
    must(result.status==='PASS'&&result.cleanup==='REMOVED',result.primaryFailure??'A2C_'+name.toUpperCase()+'_BASE_PROBE_STOP');
-   bases[name]={id,node:result.result};summary.preflight[name+'Node']=result.result;
+   bases[name]={id,node:result.result,...(identity?{dockerLookupRef:identity.dockerLookupRef,expectedImageId:identity.expectedImageId}:{})};summary.preflight[name+'Node']=result.result;
   }
   summary.phase='ISOLATED_LOCKED_DEPENDENCIES';summary.preflight.dependencies={};
   await writeFile(directory+'/npm-user.npmrc','',{flag:'wx',mode:0o600});await writeFile(directory+'/npm-global.npmrc','',{flag:'wx',mode:0o600});
@@ -102,7 +103,7 @@ export async function runApprovedWorkflow(approved,profile){
   }
   summary.phase='ALL_FOUR_SOURCE_IMPORTS';summary.preflight.sourceImports={};summary.preflight.sourceChecks={};
   for(const role of ROLES){await readableSnapshot(apps[role]);
-   const result=await session.container({key:'source-'+role,role,image:bases.runtime.id,kind:'source',mount:apps[role],nodePath:BASES.runtime.node,
+   const result=await session.container({key:'source-'+role,role,image:bases.runtime.id,...(usesPinnedLookup?{dockerLookupRef:bases.runtime.dockerLookupRef}:{}),kind:'source',mount:apps[role],nodePath:BASES.runtime.node,
     args:['scripts/step05-four-role-image-import-check.mjs',role],node:bases.runtime.node,files:contexts[role].files});
    await save(role+'-source-result',result);summary.preflight.sourceChecks[role]=result;
    must(result.status==='PASS'&&result.cleanup==='REMOVED',result.primaryFailure??'A2C_'+role.toUpperCase()+'_SOURCE_PREFLIGHT_STOP');summary.preflight.sourceImports[role]=result.result;
@@ -111,10 +112,8 @@ export async function runApprovedWorkflow(approved,profile){
    await checkSource();await preserveSnapshots(proofs.snapshots);summary.preflight.storage=await storage();
    must(await hashFile(docker.path)===docker.sha256,'A2C_DOCKER_BINARY_CHANGED');
    must(await validateProvenance({context:contexts[role].context,role,revision})===contexts[role].provenanceSha256,'A2C_CONTEXT_CHANGED');
-   for(const [name,base]of Object.entries(BASES)){
-    if(usesById)verifyA2EImage(await session.call(['image','inspect','--platform','linux/amd64',bases[name].id],role+'-'+name+'-RECHECK'),name,bases[name].id);
-    else must(validateBase(JSON.parse(await session.need(['image','inspect',...(isA2D?['--platform','linux/amd64']:[]),isA2D?A2D_BASES[name].ref:base.ref],role+'-'+name+'-RECHECK')),base.ref)===bases[name].id,'A2C_BASE_ID_DRIFT');
-   }
+   if(usesPinnedLookup)await inspectPinnedBases((a,stage)=>session.call(a,stage),bases,role);
+   else for(const [name,base]of Object.entries(BASES))must(validateBase(JSON.parse(await session.need(['image','inspect',...(isA2D?['--platform','linux/amd64']:[]),isA2D?A2D_BASES[name].ref:base.ref],role+'-'+name+'-RECHECK')),base.ref)===bases[name].id,'A2C_BASE_ID_DRIFT');
    summary.phase=role==='mediator'?'MEDIATOR_CANARY':'CONDITIONAL_'+role.toUpperCase();await save('summary',summary);
   };
   session.authorizeCandidates({sourceRevision:revision,contexts,bases,sourceChecks:summary.preflight.sourceChecks,storage:summary.preflight.storage,dependencies:summary.preflight.dependencies,proofs});

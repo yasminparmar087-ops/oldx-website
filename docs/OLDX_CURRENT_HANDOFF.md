@@ -1,5 +1,16 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 1 Dec 2026 — full pinned-reference/expected-ID correction;30 NEW offline cases PASS
+
+Owner exact pinned Builder ref linux/amd64 PASS with historical saved ID/RepoDigest, while bare saved-ID lookup NOT_FOUND. Internal resolver cause unknown; no pull needed. A2F marker owner-observed ABSENT; prior exact A2E cleanup actually REMOVED_ABSENCE_CONFIRMED per Issue17. No new host diagnostic or old operation repeated. Read [pinned-reference receipt](OLDX_STEP05_A2F_PINNED_REFERENCE_SOURCE_RECEIPT_2026-12-01.md).
+
+Typed dockerLookupRef/expectedImageId now used through BOTH-base preflight, post-marker identity, BOTH Node create calls (--pull=never/explicit linux/amd64), ALL4 source-import creates and every beforeBuild. Container actual Image MUST equal historical expected ID before start/cleanup. No mutable/alternate digest/ID fallback; candidate-built local-ID policy unchanged. Old security/OFF/Mediator-first/cleanup/provenance/resource guards intact.
+
+30/30 NEW focused offline PASS,exit0,1733.116945ms, first run; Node5 syntax/diff PASS. Actual session with synthetic Docker transport/temp markers/readonly mounts, NOT image/runtime PASS. No historical81/71/72/40 suites or Docker/npm/pull/build/scan/registry/SDK/Cloud/CI. App/Dockerfiles/locks/pins/Firebase/deploy/blocked A2 unchanged; all consumed markers/evidence and owner dirty Handoff/.firebaserc preserved.
+
+ONE NEW source-SHA-pinned approval/command in receipt/Issue17 for renewed A2F: fresh automatic marker-free preflight,2 base probes/2 npm/4 source checks/Mediator-first then conditional3. Same still-unused A2F marker, no reset or new diagnostic stage. Older approval invalid for changed code. Actual Node/package/create/image/OFF/security/provenance/hosted checks remain unverified. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence intact.
+
+
 ## 30 Nov 2026 — A2F semantic inspect/cleanup repaired;81 NEW offline cases PASS
 
 Owner22/22 audit proves safe PortBindings={} false STOP; exact old A2E probe last observed stopped, cleanup UNKNOWN, both bases historic Docker identity PASS. C/D/E consumed. One bounded old-record identity-only read established exact cleanup tuple, no Docker/audit rerun. Read [A2F receipt](OLDX_STEP05_STAGE_A2F_SOURCE_REPAIR_RECEIPT_2026-11-30.md).

@@ -6,8 +6,9 @@ import {strictJSONObject,validateProcessCompletion} from './step05-stage-a2c-sub
 import {TOOL_PINS,hashFile,hashToolTree,sha,claimOnce,resolveLocalDocker,requireAbsentMarker,verifySavedProofs,preserveSnapshots,validateStorage} from './step05-stage-a2c-preflight.mjs';
 import {readWindowsStorage} from './step05-stage-a2c-windows-storage.mjs';
 import {A2D_BASES,validateDockerPlatformAPI,validateApprovedPins} from './step05-stage-a2d-bases.mjs';
-import {verifyA2EImage} from './step05-stage-a2e-bases.mjs';import {auditFourRoles} from './step05-four-role-source-audit.mjs';
+import {auditFourRoles} from './step05-four-role-source-audit.mjs';
 import {safeCode} from './step05-stage-a2c-evidence.mjs';
+import {inspectPinnedBases} from './step05-pinned-base-reference.mjs';
 export const A2F_SCOPE='oldx.stage-a2f.cached-bases.mediator-first.v1',A2F_MARKER='/root/.oldx-step05-stage-a2f-once-20261130';
 export const CLEANUP_SCOPE='oldx.a2e.exact-stopped-cleanup.v1',CLEANUP_MARKER='/root/.oldx-step05-a2e-stopped-cleanup-once-20261130',CLEANUP_DIRECTORY='/root/oldx-a2e-stopped-cleanup-20261130';
 // Exact tuple read ONCE from both saved A2E inspect records; no new Docker audit.
@@ -44,7 +45,7 @@ export async function sourceIdentity(approved,root=process.cwd()){
  return {root,revision,docker,checkSource:async()=>{must(await git(['rev-parse','HEAD'])===revision&&await git(['status','--porcelain'])==='','A2F_SOURCE_CHANGED');}};
 }
 export function readOnlyDocker(docker,env,transport=boundedCommand){return async(args)=>{
- const target=args.at(-1),inspect=args[0]==='image'&&args[1]==='inspect'&&args[2]==='--platform'&&args[3]==='linux/amd64'&&args.length===5&&(/^sha256:[a-f0-9]{64}$/.test(target)||Object.values(A2D_BASES).some(x=>x.ref===target));
+ const target=args.at(-1),inspect=args[0]==='image'&&args[1]==='inspect'&&args[2]==='--platform'&&args[3]==='linux/amd64'&&args.length===5&&Object.values(A2D_BASES).some(x=>x.ref===target);
  must(inspect||JSON.stringify(args)===JSON.stringify(['context','inspect'])||JSON.stringify(args)===JSON.stringify(['version','--format','{{json .}}'])||JSON.stringify(args)===JSON.stringify(['info','--format','{{json .}}'])||JSON.stringify(args)===JSON.stringify(['container','inspect',CLEANUP_TARGET.containerId]),'A2F_READONLY_VERB_DENIED');
  return transport(docker.path,args,{env,timeout:30000,limit:1048576});};}
 function objectResult(result){validateProcessCompletion(result,{limit:1048576});return strictJSONObject(result.stdout);}
@@ -76,7 +77,7 @@ export async function preflightA2F({approved,root=process.cwd()}={}){
  const free=async p=>{const f=await statfs(p);must(f.type===0xef53,'A2F_NATIVE_EXT4_REQUIRED');return Number(f.bavail)*Number(f.bsize);};
  const physical=await readWindowsStorage(),storage=validateStorage(physical,await free('/root'),await free(dockerRoot),(await stat('/root')).dev===s.dev);
  must((await stat(identity.root)).dev===(await stat('/root')).dev,'A2F_SOURCE_NOT_ON_VERIFIED_VHD');
- const bases={};for(const key of ['runtime','builder'])bases[key]=verifyA2EImage(await call(['image','inspect','--platform','linux/amd64',history.bases[key].id]),key,history.bases[key].id);
+ const bases=await inspectPinnedBases(call,history.bases,'PREFLIGHT');
  const old=await call(['container','inspect',CLEANUP_TARGET.containerId]);let cleanupReady=false;
  if(confirmedContainerAbsent(old,CLEANUP_TARGET.containerId)){Object.assign(proofs.snapshots,await verifyCleanupEvidence());cleanupReady=true;}
  else verifyStoppedCleanupTarget(inspectOne(old));

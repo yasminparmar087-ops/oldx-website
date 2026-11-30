@@ -1,5 +1,16 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 30 Nov 2026 — A2F semantic inspect/cleanup repaired;81 NEW offline cases PASS
+
+Owner22/22 audit proves safe PortBindings={} false STOP; exact old A2E probe last observed stopped, cleanup UNKNOWN, both bases historic Docker identity PASS. C/D/E consumed. One bounded old-record identity-only read established exact cleanup tuple, no Docker/audit rerun. Read [A2F receipt](OLDX_STEP05_STAGE_A2F_SOURCE_REPAIR_RECEIPT_2026-11-30.md).
+
+Typed port-map/host-publish/network guards, safe bind ro/rprivate normalization, root-owned readonly source/WorkingDir, log/restart/command/resource/owner/image guards and duplicate JSON checks. Cleanup requires exact rm acknowledgement AND absence. Separate default-OFF cleanup/A2F CLIs; marker-free comprehensive preflight blocks A2F until private cleanup marker+receipt+rm+absence and current absence prove completion. Cached bases only, NO pull branch.
+
+81 distinct NEW cases PASS across initial78/78 +affected33/33 incl3 added; Node8 syntax/diff PASS. Actual all4 static module/COPY/lock/OFF gate PASS84 modules/92 COPY inputs each; images/runtime NOT_RUN. No old suites, Docker/npm/pull/build/scan/registry/SDK/Cloud/CI. App/Dockerfiles/locks/pins/Firebase/deploy and blocked A2 unchanged; all old evidence/markers/owner dirty Handoff/.firebaserc preserved.
+
+TWO separate future approvals in receipt/Issue17: exact stopped-ID non-force cleanup FIRST; only on actual cleanup proof, A2F cached-base Node/npm/source/Mediator-first conditional3 batch. Neither currently approved/executed. Fresh host/cache/Node/package/new-image/security/hosted evidence outstanding. Step05 ACTIVE; G2/G4/G8/security/hosted HOLD; production OFF/NO-GO;15-step sequence preserved.
+
+
 ## 30 Nov 2026 — A2D CONSUMED / distinct A2E source ready;71 NEW offline cases PASS
 
 Owner actual A2D runtime pinned download/identity PASS; Builder inspect exit1/no timeout/overflow/empty stdout, safe MISSING_OTHER_REFERENCE, Builder pull NOT_ATTEMPTED. A2D consumed, no candidate builds/runtime. Exact missing object's identity remains UNKNOWN; do not infer benign normalization or rerun/reset A2D/A2C.

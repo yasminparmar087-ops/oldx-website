@@ -10,6 +10,7 @@ import {safeCode,npmFailure} from './step05-stage-a2c-evidence.mjs';
 import {readWindowsStorage} from './step05-stage-a2c-windows-storage.mjs';
 import {A2D_SCOPE,A2D_MARKER,A2D_BASES,validateApprovedPins,verifyConsumedA2C,acquirePinnedBases} from './step05-stage-a2d-bases.mjs';
 import {A2E_SCOPE,A2E_MARKER,verifyA2DHistory,acquireA2EBases,verifyA2EImage} from './step05-stage-a2e-bases.mjs';
+import {A2F_SCOPE,A2F_MARKER,preflightA2F} from './step05-stage-a2f-control.mjs';
 import {SCOPE,MARKER,MIN_FREE,BASES,TOOL_PINS,sha,hashFile,hashToolTree,validateStorage,validateBase,validateProvenance,
  verifySavedProofs,preserveSnapshots,claimOnce,resolveLocalDocker,requireAbsentMarker} from './step05-stage-a2c-preflight.mjs';
 export function parseApproval(args){
@@ -26,8 +27,9 @@ export async function readableSnapshot(root){
 export async function main(args){return runApprovedWorkflow(parseApproval(args),'A2C');}
 // Fixed profiles only: A2D/A2E reuse the pipeline, NEVER call consumed main/markers.
 export async function runApprovedWorkflow(approved,profile){
- must(['A2C','A2D','A2E'].includes(profile)&&/^[a-f0-9]{40}$/.test(approved),'A2D_WORKFLOW_SCOPE');
- const isA2E=profile==='A2E',isA2D=profile!=='A2C',scope=isA2E?A2E_SCOPE:isA2D?A2D_SCOPE:SCOPE,marker=isA2E?A2E_MARKER:isA2D?A2D_MARKER:MARKER,prefix=isA2E?'oldx-stage-a2e-':isA2D?'oldx-stage-a2d-':'oldx-stage-a2c-',root=await realpath(process.cwd());
+ must(['A2C','A2D','A2E','A2F'].includes(profile)&&/^[a-f0-9]{40}$/.test(approved),'A2D_WORKFLOW_SCOPE');
+ const isA2F=profile==='A2F',isA2E=profile==='A2E',isA2D=profile!=='A2C',usesById=isA2E||isA2F,scope=isA2F?A2F_SCOPE:isA2E?A2E_SCOPE:isA2D?A2D_SCOPE:SCOPE,marker=isA2F?A2F_MARKER:isA2E?A2E_MARKER:isA2D?A2D_MARKER:MARKER,prefix=isA2F?'oldx-stage-a2f-':isA2E?'oldx-stage-a2e-':isA2D?'oldx-stage-a2d-':'oldx-stage-a2c-',root=await realpath(process.cwd());
+ const afAdmission=isA2F?await preflightA2F({approved,root}):null;if(afAdmission&&!afAdmission.ready){console.log(JSON.stringify(afAdmission.report));process.exitCode=1;return;}
  must(typeof vm.SourceTextModule==='function','A2C_NODE_VM_FLAG_REQUIRED');
  must(process.platform==='linux'&&process.arch==='x64'&&process.getuid?.()===0&&process.versions.node==='24.22.3'&&process.env.WSL_DISTRO_NAME==='OLDX-Ubuntu-24.04','A2C_LOCAL_WSL_NODE_SCOPE');
  must(!['NODE_OPTIONS','NODE_PATH','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','BUILDX_BUILDER','HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'].some(k=>process.env[k]),'A2C_UNEXPECTED_ENV');
@@ -38,18 +40,18 @@ export async function runApprovedWorkflow(approved,profile){
  const revision=await git(['rev-parse','HEAD']);await git(['merge-base','--is-ancestor',approved,'HEAD']);
  await git(['diff','--exit-code',approved,'HEAD','--','scripts','features','functions','deployment','package.json','package-lock.json']);
  const checkSource=async()=>{must(await git(['rev-parse','HEAD'])===revision&&await git(['status','--porcelain'])==='','A2C_SOURCE_CHANGED');};
- must(await hashFile(process.execPath)===TOOL_PINS.nodeSha256,'A2C_NODE_TOOL_SHA');
- const npmRoot=resolve(dirname(process.execPath),'../lib/node_modules/npm'),tree=await hashToolTree(npmRoot);
- must(tree.sha256===TOOL_PINS.npmTreeSha256&&tree.files===TOOL_PINS.npmFiles,'A2C_NPM_TOOL_TREE_SHA');
- const docker=await resolveLocalDocker();
+ if(!afAdmission)must(await hashFile(process.execPath)===TOOL_PINS.nodeSha256,'A2C_NODE_TOOL_SHA');
+ const npmRoot=afAdmission?.npmRoot??resolve(dirname(process.execPath),'../lib/node_modules/npm');
+ if(!afAdmission){const tree=await hashToolTree(npmRoot);must(tree.sha256===TOOL_PINS.npmTreeSha256&&tree.files===TOOL_PINS.npmFiles,'A2C_NPM_TOOL_TREE_SHA');}
+ const docker=afAdmission?.docker??await resolveLocalDocker();
  const windows=()=>readWindowsStorage();
  const free=async path=>{const s=await statfs(path);must(s.type===0xef53,'A2C_NATIVE_EXT4_REQUIRED');return Number(s.bavail)*Number(s.bsize);};
- const physical=await windows();validateStorage(physical,await free('/root'),await free('/root'));
+ const physical=afAdmission?.physical??await windows();validateStorage(physical,await free('/root'),await free('/root'));
  must((await stat(root)).dev===(await stat('/root')).dev,'A2C_SOURCE_NOT_ON_VERIFIED_VHD');
- const proofs=await verifySavedProofs();if(isA2D){validateApprovedPins();Object.assign(proofs.snapshots,await verifyConsumedA2C());}
+ const proofs=afAdmission?.proofs??await verifySavedProofs();if(isA2D&&!isA2F){validateApprovedPins();Object.assign(proofs.snapshots,await verifyConsumedA2C());}
  const a2eHistory=isA2E?await verifyA2DHistory():null;if(a2eHistory)Object.assign(proofs.snapshots,a2eHistory.snapshots);
  const attempt=randomBytes(12).toString('hex'),directory='/root/'+prefix+attempt;
- const save=await privateStore(directory),summary={scope,approvedCodeRevision:approved,sourceRevision:revision,phase:'SOURCE_CONTEXTS',status:'PREFLIGHT',production:'OFF',security:'HOLD',roles:{},preflight:{windowsStorageDiagnostic:physical.diagnostic}};
+ const save=await privateStore(directory),summary={scope,approvedCodeRevision:approved,sourceRevision:revision,phase:'SOURCE_CONTEXTS',status:'PREFLIGHT',production:'OFF',security:'HOLD',roles:{},preflight:{windowsStorageDiagnostic:physical.diagnostic,...(afAdmission?{markerFreeAdmission:afAdmission.report}:{})}};
  await claimOnce(marker,{scope,attempt,approvedCodeRevision:approved,sourceRevision:revision});
  const contexts={},apps={},env={PATH:process.env.PATH,HOME:directory,NODE_ENV:'production',CI:'true'};
  let session;
@@ -62,15 +64,17 @@ export async function runApprovedWorkflow(approved,profile){
   const dockerEnv={PATH:process.env.PATH,HOME:directory,DOCKER_CONFIG:directory+'/docker-client',DOCKER_BUILDKIT:'1'};
   summary.preflight.dockerCliSha256=docker.sha256;
   session=new A2CSession({directory,attempt,revision,save,profile,command:(args,options)=>boundedCommand(docker.path,args,{...options,env:dockerEnv})});summary.roles=session.matrix;
-  const local=JSON.parse(await session.need(['context','inspect'],'CONTEXT'));
+  let dockerRoot=afAdmission?.dockerRoot;
+  if(!afAdmission){const local=JSON.parse(await session.need(['context','inspect'],'CONTEXT'));
   must(local.length===1&&local[0].Endpoints?.docker?.Host==='unix:///var/run/docker.sock','A2C_LOCAL_DOCKER_SOCKET_ONLY');
   const info=JSON.parse(await session.need(['info','--format','{{json .}}'],'ENGINE'));
   must(info.OSType==='linux'&&['amd64','x86_64'].includes(info.Architecture)&&typeof info.DockerRootDir==='string'&&info.DockerRootDir.startsWith('/'),'A2C_NATIVE_DOCKER_ENGINE_REQUIRED');
-  const dockerRoot=await realpath(info.DockerRootDir),diskState=await stat(dockerRoot);
-  must(diskState.isDirectory()&&diskState.uid===0&&!(diskState.mode&0o022),'A2C_DOCKER_DATA_OWNER_MODE');
+  dockerRoot=await realpath(info.DockerRootDir);const diskState=await stat(dockerRoot);
+  must(diskState.isDirectory()&&diskState.uid===0&&!(diskState.mode&0o022),'A2C_DOCKER_DATA_OWNER_MODE');}
   const storage=async()=>{const result=await windows();return {...validateStorage(result,await free('/root'),await free(dockerRoot),(await stat('/root')).dev===(await stat(dockerRoot)).dev),diagnostic:result.diagnostic};};
-  summary.preflight.storage=await storage();
-  if(isA2D){
+  summary.preflight.storage=afAdmission?.storage??await storage();
+  if(isA2F)summary.preflight.baseAcquisition=afAdmission.bases;
+  else if(isA2D){
    summary.phase='PINNED_BASE_ACQUISITION';summary.preflight.baseAcquisitionRecords={};await save('summary',summary);
    const acquire=isA2E?acquireA2EBases:acquirePinnedBases;
    summary.preflight.baseAcquisition=await acquire({directory,save,budget:()=>session.budget(),historical:a2eHistory,
@@ -80,7 +84,7 @@ export async function runApprovedWorkflow(approved,profile){
   }
   const bases={};summary.phase='PINNED_CACHED_BASES';summary.preflight.baseProbes={};session.reservedIds=new Set(proofs.reservedIds);
   for(const [name,base]of Object.entries(BASES)){
-   let id;if(isA2E)id=verifyA2EImage(await session.call(['image','inspect','--platform','linux/amd64',summary.preflight.baseAcquisition[name].id],name+'-BASE-IDENTITY'),name,summary.preflight.baseAcquisition[name].id).id;
+   let id;if(usesById)id=verifyA2EImage(await session.call(['image','inspect','--platform','linux/amd64',summary.preflight.baseAcquisition[name].id],name+'-BASE-IDENTITY'),name,summary.preflight.baseAcquisition[name].id).id;
    else id=validateBase(JSON.parse(await session.need(['image','inspect',...(isA2D?['--platform','linux/amd64']:[]),isA2D?A2D_BASES[name].ref:base.ref],name+'-BASE-IDENTITY')),base.ref);
    if(isA2D)must(id===summary.preflight.baseAcquisition[name].id,'A2D_BASE_ID_DRIFT');session.reservedIds.add(id);
    const result=await session.container({key:'base-'+name,role:'base-'+name,image:id,kind:'node',nodePath:base.node,args:['-e',"console.log(JSON.stringify({schema:'oldx.a2c.node.v1',node:process.versions.node,uid:process.getuid(),gid:process.getgid()}))"]});
@@ -108,7 +112,7 @@ export async function runApprovedWorkflow(approved,profile){
    must(await hashFile(docker.path)===docker.sha256,'A2C_DOCKER_BINARY_CHANGED');
    must(await validateProvenance({context:contexts[role].context,role,revision})===contexts[role].provenanceSha256,'A2C_CONTEXT_CHANGED');
    for(const [name,base]of Object.entries(BASES)){
-    if(isA2E)verifyA2EImage(await session.call(['image','inspect','--platform','linux/amd64',bases[name].id],role+'-'+name+'-RECHECK'),name,bases[name].id);
+    if(usesById)verifyA2EImage(await session.call(['image','inspect','--platform','linux/amd64',bases[name].id],role+'-'+name+'-RECHECK'),name,bases[name].id);
     else must(validateBase(JSON.parse(await session.need(['image','inspect',...(isA2D?['--platform','linux/amd64']:[]),isA2D?A2D_BASES[name].ref:base.ref],role+'-'+name+'-RECHECK')),base.ref)===bases[name].id,'A2C_BASE_ID_DRIFT');
    }
    summary.phase=role==='mediator'?'MEDIATOR_CANARY':'CONDITIONAL_'+role.toUpperCase();await save('summary',summary);

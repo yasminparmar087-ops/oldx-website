@@ -65,3 +65,7 @@ LF source hashes (approved Git source freeze binds all imported helpers):
 - scripts/step05-stage-a2c-session.mjs: 2c36243e76d0dd65c8887e95dd320be5da15bd34dd045cce26918b9206741c36
 - scripts/step05-stage-a2c-evidence.mjs: 98e8924501e236ec06092e3db3bdf4034e3c42a85f99d51a0c05fc9194214ae2
 - scripts/step05-stage-a2d-bases.mjs: 392b5ed15f6ba66e5eb20ae4eb1286dbbbaa9b4c4ae9df077564a88804d067de
+
+## 30 Nov 2026 — consolidated A2F source repair checkpoint
+
+Proven empty PortBindings false STOP repaired;81 NEW distinct offline cases PASS (initial78, affected33 incl3 added), actual all4 static gate PASS84 modules/92 COPY inputs each. No live Docker/npm/build/pull/scan/Cloud. Exact stopped A2E cleanup still UNKNOWN. [A2F receipt](OLDX_STEP05_STAGE_A2F_SOURCE_REPAIR_RECEIPT_2026-11-30.md) records fixes, immutable tuple, marker-free preflight, TWO separate unapproved packets and hashes; final SHA/commands in Issue17. Historical evidence/markers and owner dirty files intact. Step05 ACTIVE/security HOLD/production OFF.

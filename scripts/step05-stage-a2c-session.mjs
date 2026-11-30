@@ -1,12 +1,13 @@
-import {mkdir,writeFile,rename,open} from 'node:fs/promises';
+import {mkdir,writeFile,rename,open,lstat,realpath} from 'node:fs/promises';import {resolve} from 'node:path';
 import {ROLES,entrypoint} from './step05-four-role-package-policy.mjs';
-import {must,commandFailure,verifyContainer,verifyOffProbe,PROBE} from './step05-four-role-candidate-support.mjs';
+import {must,commandFailure,verifyContainer,verifySessionPolicy,confirmedContainerAbsent,verifyOffProbe,PROBE} from './step05-four-role-candidate-support.mjs';
 import {claimOnce,SCOPE,validateNodeProbe,syncDirectory,OLD_PINS} from './step05-stage-a2c-preflight.mjs';
 import {classifyPlainFailure,acceptGateReport,safeCode} from './step05-stage-a2c-evidence.mjs';
 import {nodePolicy} from './step05-four-role-image-import-check.mjs';
 import {validateProcessCompletion,strictJSONObject} from './step05-stage-a2c-subprocess-contract.mjs';
+export async function verifySourceRoot(path){const s=await lstat(path);must(s.isDirectory()&&!s.isSymbolicLink()&&s.uid===0&&!(s.mode&0o222)&&(s.mode&0o555)===0o555&&await realpath(path)===resolve(path),'A2C_SOURCE_ROOT_OWNER_OR_MODE');return path;}
 export class A2CSession{
- constructor({directory,attempt,revision,command,save,clock=()=>performance.now(),budgetMs=100*60*1000,profile='A2C'}={}){must(['A2C','A2D','A2E'].includes(profile),'A2C_SESSION_PROFILE');this.scope=profile==='A2E'?'oldx.stage-a2e.builder-only.mediator-first.v1':profile==='A2D'?'oldx.stage-a2d.pinned-bases.mediator-first.v1':SCOPE;this.prefix=profile==='A2E'?'oldx-a2e':profile==='A2D'?'oldx-a2d':'oldx-a2c';this.directory=directory;this.attempt=attempt;this.revision=revision;this.transport=command;this.persist=save;this.sequence=0;this.clock=clock;this.started=clock();this.budgetMs=budgetMs;this.matrix=Object.fromEntries(ROLES.map(r=>[r,{status:'NOT_ATTEMPTED',imageId:null,runtime:{status:'NOT_RUN',cleanup:'NOT_CREATED'}}]));}
+ constructor({directory,attempt,revision,command,save,clock=()=>performance.now(),budgetMs=100*60*1000,profile='A2C'}={}){must(['A2C','A2D','A2E','A2F'].includes(profile),'A2C_SESSION_PROFILE');this.profile=profile;this.scope=profile==='A2F'?'oldx.stage-a2f.cached-bases.mediator-first.v1':profile==='A2E'?'oldx.stage-a2e.builder-only.mediator-first.v1':profile==='A2D'?'oldx.stage-a2d.pinned-bases.mediator-first.v1':SCOPE;this.prefix='oldx-'+profile.toLowerCase();this.directory=directory;this.attempt=attempt;this.revision=revision;this.transport=command;this.persist=save;this.sequence=0;this.clock=clock;this.started=clock();this.budgetMs=budgetMs;this.matrix=Object.fromEntries(ROLES.map(r=>[r,{status:'NOT_ATTEMPTED',imageId:null,runtime:{status:'NOT_RUN',cleanup:'NOT_CREATED'}}]));}
  budget(){const remaining=this.budgetMs-(this.clock()-this.started);must(remaining>0,'A2C_TOTAL_TIME_BUDGET');return remaining;}
  authorizeCandidates({sourceRevision,contexts,bases,sourceChecks,storage,dependencies,proofs}){
   this.preflightAuthorized=false;this.permitContexts=null;
@@ -31,21 +32,14 @@ export class A2CSession{
  async need(args,stage,options={}){const result=await this.call(args,stage,options);must(!commandFailure(result,stage),'A2C_'+(commandFailure(result,stage)??'COMMAND').toUpperCase().replaceAll('-','_'));return result.stdout;}
  async inspect(name,key,expected){
   const r=await this.call(['inspect',name],key+'-INSPECT');
-  if(r.code===1&&!r.timedOut&&!r.overflow&&!r.stdout.trim()&&[
-   'Error: No such object: '+name,'Error response from daemon: No such container: '+name
-  ].includes(r.stderr.trim()))return null;
+  if(confirmedContainerAbsent(r,name))return null;
   must(!commandFailure(r,key+'-INSPECT'),'A2C_CONTAINER_INSPECT_UNKNOWN');
-  const rows=JSON.parse(r.stdout);must(Array.isArray(rows)&&rows.length===1,'A2C_CONTAINER_STATE_SCHEMA');const s=rows[0];
+  const rows=JSON.parse(r.stdout);strictJSONObject('{"rows":'+r.stdout+'}');must(Array.isArray(rows)&&rows.length===1,'A2C_CONTAINER_STATE_SCHEMA');const s=rows[0];
   must(new RegExp('^/?'+this.prefix+'-[a-z0-9-]+$').test(s.Name??'')&&s.Name.replace(/^\//,'')===name&&/^[a-f0-9]{64}$/.test(s.Id??''),'A2C_CONTAINER_IDENTITY');
   if(expected.id)must(s.Id===expected.id,'A2C_CONTAINER_ID_DRIFT');
-  if(expected.mount){
-   must(s.Mounts?.length===1&&s.Mounts[0].Type==='bind'&&s.Mounts[0].Source===expected.mount&&s.Mounts[0].Destination==='/app'&&s.Mounts[0].RW===false&&
-    JSON.stringify(s.HostConfig.Binds)===JSON.stringify([expected.mount+':/app:ro']),'A2C_SOURCE_MOUNT_DRIFT');
-   verifyContainer({...s,Mounts:[],HostConfig:{...s.HostConfig,Binds:null}},{id:s.Id,image:expected.image,attempt:this.attempt,role:expected.role});
-  }else verifyContainer(s,{id:s.Id,image:expected.image,attempt:this.attempt,role:expected.role});
-  must(s.Config.Labels['oldx.a2c.scope']===this.scope&&s.Config.Labels['oldx.a2c.source']===this.revision&&s.HostConfig.RestartPolicy?.Name==='no'&&
-   s.HostConfig.LogConfig?.Type==='local'&&s.HostConfig.LogConfig.Config?.['max-size']==='1m'&&s.HostConfig.LogConfig.Config?.['max-file']==='1','A2C_CONTAINER_POLICY_DRIFT');
-  if(expected.nodePath)must(JSON.stringify(s.Config.Entrypoint)===JSON.stringify([expected.nodePath])&&JSON.stringify(s.Config.Cmd)===JSON.stringify(expected.args),'A2C_PROBE_COMMAND_DRIFT');
+  if(expected.mount&&this.profile==='A2F'){await verifySourceRoot(expected.mount);must(s.Config?.WorkingDir==='/app','A2C_SOURCE_WORKDIR_DRIFT');}
+  verifyContainer(s,{id:s.Id,image:expected.image,attempt:this.attempt,role:expected.role,mount:expected.mount});
+  verifySessionPolicy(s,{scope:this.scope,source:this.revision,nodePath:expected.nodePath,args:expected.args});
   return s;
  }
  async container({key,image,role,nodePath,args=[],mount,kind,node,files}){
@@ -55,6 +49,7 @@ export class A2CSession{
   let state=null,id,created=false,logs=null;
   const save=()=>this.persist(key+'-runtime',receipt);
   try{
+   if(mount&&this.profile==='A2F')await verifySourceRoot(mount);
    const options=['create','--pull=never','--name',name,'--label','oldx.repair.attempt='+this.attempt,'--label','oldx.repair.role='+role,
     '--label','oldx.a2c.scope='+this.scope,'--label','oldx.a2c.source='+this.revision,'--network','none','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',
     '--pids-limit','128','--memory','768m','--memory-swap','768m','--cpus','1','--restart=no','--log-driver=local','--log-opt','max-size=1m','--log-opt','max-file=1',
@@ -98,7 +93,8 @@ export class A2CSession{
     state=await this.inspect(name,key,expected);must(state?.State?.Running===false,'A2C_STOP_NOT_CONFIRMED');
     receipt.shutdown={exit:state.State.ExitCode,oom:state.State.OOMKilled};
     if(state.State.ExitCode!==0||state.State.OOMKilled!==false)receipt.primaryFailure??='A2C_MAIN_EXIT_OR_SIGTERM_FAILED';
-    await save();must((await this.need(['rm',id],key+'-REMOVE')).trim()===id,'A2C_REMOVE_ACK_UNKNOWN');receipt.cleanup='REMOVED';
+    await save();must((await this.need(['rm',id],key+'-REMOVE')).trim()===id,'A2C_REMOVE_ACK_UNKNOWN');
+    const absent=await this.call(['inspect',id],key+'-ABSENT-INSPECT');must(confirmedContainerAbsent(absent,id),'A2C_REMOVAL_ABSENCE_UNVERIFIED');receipt.cleanup='REMOVED';
    }
   }catch(error){receipt.cleanup='UNKNOWN';receipt.cleanupFailure=safeCode(error);receipt.primaryFailure??='A2C_CLEANUP_UNKNOWN';}
   receipt.status=receipt.primaryFailure===null&&receipt.cleanup==='REMOVED'?'PASS':'FAILED';await save();return receipt;

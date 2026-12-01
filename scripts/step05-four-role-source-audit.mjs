@@ -139,7 +139,7 @@ export async function auditFourRoles({root=process.cwd()}={}){
   const destinations=new Map();
   for(const copy of copies.files){
    if(copy.invalid){errors.push({code:'COPY_SYNTAX'});continue;}
-   if(!copy.line.includes('--chown=65532:65532')||!copy.line.includes('--chmod=0444'))errors.push({code:'COPY_OWNER_MODE',file:copy.source});
+   if(!copy.line.includes('--chown=65532:65532')||!copy.line.includes('--chmod=0555'))errors.push({code:'COPY_OWNER_MODE',file:copy.source});
    destinations.set(copy.destination,copy.source);
    try{await exactFile(root,copy.source);}catch{errors.push({code:'COPY_SOURCE_MISSING',file:copy.source});}
    if(!ignore.includes('!'+copy.source))errors.push({code:'DOCKERIGNORE_MISSING_EXPLICIT_FILE',file:copy.source});

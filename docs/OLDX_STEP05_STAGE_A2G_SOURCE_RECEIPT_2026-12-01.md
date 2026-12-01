@@ -1,5 +1,7 @@
 # Step 05 A2G source-only runtime verification
 
+**Execution outcome.** A2G is consumed and stopped at exact absence confirmation after the owner-observed removal. See the A2H receipt for the verified lowercase matcher correction and the separate continuation scope. [A2H receipt](OLDX_STEP05_STAGE_A2H_SOURCE_RECEIPT_2026-12-01.md) · [Owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7313323805)
+
 The owner reported the exact retained A2F runtime-probe container was removed and its absence confirmed. Both A2F markers are consumed and the original failed START evidence is preserved. The owner-host artifacts are private. Issue #17 records the result reported by the owner's command. [Owner cleanup confirmation](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7311980526)
 
 A2G defaults OFF and has a separate one-shot marker at `/root/.oldx-step05-stage-a2g-once-20261201`. It reuses the repaired create and inspect policy for Docker's local driver with `max-size=1m`, `max-file=1` and `compress=false`. The cached-base path checks each exact digest reference, selected local image ID and linux/amd64 platform. Creates use pull-never and builds use pull=false. BuildKit may resolve pinned metadata and locked npm can fetch public packages. The workflow uses the existing local host and has no provisioned or billable cloud steps.

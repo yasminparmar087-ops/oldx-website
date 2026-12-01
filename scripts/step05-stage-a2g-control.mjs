@@ -15,8 +15,12 @@ export async function requireCurrentA2FAbsence(inspect, id) {
 
 export async function preflightA2G({approved, root} = {}) {
  await requireAbsentMarker(A2G_MARKER);
+ return preflightCachedWithA2FCleanup({approved, root, scope: A2G_SCOPE});
+}
+
+export async function preflightCachedWithA2FCleanup({approved, root, scope}) {
  const admission = await preflightA2F({approved, root, forA2G: true});
- admission.report.scope = A2G_SCOPE;
+ admission.report.scope = scope;
  if (!admission.ready) return admission;
  const cleanup = await verifyA2FCleanup();
  must(cleanup.imageId === admission.bases.runtime.id, 'A2G_ORIGINAL_RUNTIME_ID_DRIFT');

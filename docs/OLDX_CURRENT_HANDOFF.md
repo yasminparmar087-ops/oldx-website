@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 1 Dec 2026 — A2G consumed, A2H source-only continuation prepared
+
+Owner receipts show exact full-ID removal and lowercase Docker absence after the first A2G runtime-base probe. A2G remains STOP and its marker remains consumed. The scoped matcher fix passed 7/7 focused cases. A2H has its own default-OFF marker and requires the owner-pinned original A2G evidence bundle plus fresh exact-ID absence before execution. Cached bases, earlier proofs, storage, isolation and Mediator-first gates are retained. 14/14 new A2H offline cases passed. Actual owner-host evidence and runtime remain pending. One separate execution approval is required. Step 05 ACTIVE, security/hosted HOLD, production OFF/NO-GO. [A2H receipt](OLDX_STEP05_STAGE_A2H_SOURCE_RECEIPT_2026-12-01.md) · [Owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7313323805)
+
 ## 1 Dec 2026 — A2G historical cleanup receipt compatibility corrected
 
 A2G now verifies the original hash-only A2F cleanup receipts and exact consumed cleanup marker at fixed private paths. The root-only index preparer validates the historical attempt, source, full container ID, expected image, removal and absence hashes, and pins all originals in a new mode-0600 v2 index. New runtime cleanup and current exact-ID absence remain under the existing strict command checks.

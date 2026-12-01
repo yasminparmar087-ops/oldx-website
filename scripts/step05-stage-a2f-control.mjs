@@ -65,9 +65,11 @@ export async function verifyCleanupEvidence({directory=CLEANUP_DIRECTORY,marker=
  validateProcessCompletion(r,{limit:1048576});must(r.stdout.trim()===CLEANUP_TARGET.containerId&&confirmedContainerAbsent(a,CLEANUP_TARGET.containerId),'A2F_CLEANUP_EVIDENCE_UNCONFIRMED');return Object.fromEntries(paths.map((p,i)=>[p,entries[i].sha256]));
 }
 export function staticAuditSummary(audit){return audit.matrix.map(x=>({role:x.role,passed:x.passed,sourceImports:x.sourceImports,copyInputs:x.copyInputs,codes:[...new Set((x.errors??[]).map(e=>e.code).filter(c=>typeof c==='string'&&/^[A-Z0-9_]{1,80}$/.test(c)))].sort()}));}
-export async function preflightA2F({approved,root=process.cwd()}={}){
+export async function preflightA2F({approved,root=process.cwd(),forA2G=false}={}){
  // NO mkdir/write/claim/install/pull/create/start/build/scan. Even failure leaves marker absent.
- await requireAbsentMarker(A2F_MARKER);const identity=await sourceIdentity(approved,root);must(typeof vm.SourceTextModule==='function','A2F_VM_FLAG_REQUIRED');
+ if(!forA2G)await requireAbsentMarker(A2F_MARKER);
+ const identity=await sourceIdentity(approved,root);
+ if(forA2G)must(identity.revision===approved,'A2G_APPROVED_HEAD_REQUIRED');must(typeof vm.SourceTextModule==='function','A2F_VM_FLAG_REQUIRED');
  const history=await readA2FHistory(),proofs=await verifySavedProofs();Object.assign(proofs.snapshots,history.snapshots);validateApprovedPins();
  const npmRoot=resolve(dirname(process.execPath),'../lib/node_modules/npm'),tree=await hashToolTree(npmRoot);must(tree.sha256===TOOL_PINS.npmTreeSha256&&tree.files===TOOL_PINS.npmFiles,'A2F_NPM_TREE_SHA');
  const audit=await auditFourRoles({root:identity.root});if(!audit.passed)return {...identity,ready:false,report:{scope:A2F_SCOPE,mode:'READ_ONLY_MARKER_FREE',passed:false,blocker:'A2F_STATIC_FOUR_ROLE_AUDIT_FAILED',sourceAudit:staticAuditSummary(audit),production:'OFF',security:'HOLD'}};

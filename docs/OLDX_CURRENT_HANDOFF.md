@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 1 Dec 2026 — A2G source ready for separate approval
+
+Owner-reported exact A2F cleanup is `REMOVED_ABSENCE_CONFIRMED`. Both A2F markers are consumed and original evidence is preserved. A2G is default-OFF with a distinct marker, cached pinned bases and the existing strict `compress=false` logging policy. A2G verifies private cleanup evidence and current exact-ID absence before claiming its marker. It runs both Node probes, locked dependencies, four source checks and Mediator first. Gateway, Backend and Reader each require complete predecessor PASS and verified cleanup.
+
+14 new A2G offline cases passed. Actual host preflight and runtime are pending. The owner-private cleanup artifact index and receipt format must satisfy the preflight contract. Separate owner execution approval is pending. Step 05 ACTIVE, G2/G4/G8/security/hosted HOLD, production OFF/NO-GO. [A2G source receipt](OLDX_STEP05_STAGE_A2G_SOURCE_RECEIPT_2026-12-01.md) · [Owner cleanup confirmation](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7311980526)
+
 ## 1 Dec 2026 — A2F START root cause proven and fixed in source
 
 The owner SHA-verified the private START receipt. Docker refused local logging because compression was enabled with max-file=1. The first runtime-base probe never ran Node. The A2F marker is consumed and the retained container's cleanup is unconfirmed. See the [source repair receipt](OLDX_STEP05_A2F_LOGGING_START_SOURCE_FIX_RECEIPT_2026-12-01.md) and [Issue #17 owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7291343865).

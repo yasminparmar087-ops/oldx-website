@@ -1,5 +1,10 @@
 # OLDX Agent Instructions
 
+## 2 Dec 2026 — A2J four-role local OFF runtime + exact cleanup COMPLETE (owner screenshot)
+
+The owner ran the separately approved SHA-pinned A2J on `ce36252695a94b06322d087255a8709d953f59b5` and supplied final output `phase: COMPLETE`, `status: ALL_FOUR_LOCAL_OFF_PASS_SECURITY_HOLD`. Mediator/Gateway/Backend/Reader each PASS build + isolated default-OFF nonroot runtime (health 200 / Product 503, UID 65532, exit 0, no OOM) and exact `cleanup: REMOVED`. Base proof reuse, locked dependencies and four new source checks passed. A2J marker consumed. **Do not repeat A2J, prior A2I/A2H/A2G, probes, builds, npm, cleanup, tests or reset markers.** Local candidate ID is `LOCAL_DOCKER_ID_NOT_PUBLISHED_OCI_PROOF`; hosted release, published OCI/provenance, IAM/G2/G4/G8, security/production remain HOLD/OFF. Broader Step 05 still ACTIVE pending distinct acceptance-gap review. [Owner PASS receipt](docs/OLDX_STEP05_A2J_OWNER_LOCAL_FOUR_ROLE_PASS_2026-12-02.md) · [Issue #17](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7322171184).
+
+
 ## 2 Dec 2026 — A2J default-OFF continuation prepared
 
 A2I is consumed at the Mediator checker entrypoint load failure. The committed 0555 COPY hardening passed 9/9 new cases. Offline Node reproduced the missing-entrypoint symptom with a 0444 parent and loaded the same file with a 0555 parent. Actual failed-image modes and corrected runtime remain unverified. A2J uses a new marker and requires a privately pinned A2I evidence bundle with fresh image and exact-ID absence checks before reusing the two validated base probes. Fresh locked dependencies, four source imports, and Mediator-first isolated OFF runtime remain gated. 6/6 new continuation cases passed. Separate owner execution approval pending. Security/G2/G4/G8/hosted HOLD. Production OFF/NO-GO. [A2J receipt](docs/OLDX_STEP05_STAGE_A2J_COPY_TRAVERSAL_SOURCE_RECEIPT_2026-12-02.md) · [Owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7321216568)

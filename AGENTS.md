@@ -1,5 +1,11 @@
 # OLDX Agent Instructions
 
+## 1 Dec 2026 — A2G historical cleanup receipt compatibility corrected
+
+A2G now verifies the original hash-only A2F cleanup receipts and exact consumed cleanup marker at fixed private paths. The root-only index preparer validates the historical attempt, source, full container ID, expected image, removal and absence hashes, and pins all originals in a new mode-0600 v2 index. New runtime cleanup and current exact-ID absence remain under the existing strict command checks.
+
+23 new focused offline cases passed. Owner-host private index preparation and actual runtime are pending. The earlier A2G execution command pins superseded source. A2G still requires separate explicit owner approval. Step 05 ACTIVE, G2/G4/G8/security/hosted HOLD, production OFF/NO-GO. [Updated A2G receipt](docs/OLDX_STEP05_STAGE_A2G_SOURCE_RECEIPT_2026-12-01.md) · [Historical format](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7312671293)
+
 ## 1 Dec 2026 — A2G source ready for separate approval
 
 Owner-reported exact A2F cleanup is `REMOVED_ABSENCE_CONFIRMED`. Both A2F markers are consumed and original evidence is preserved. A2G is default-OFF with a distinct marker, cached pinned bases and the existing strict `compress=false` logging policy. A2G verifies private cleanup evidence and current exact-ID absence before claiming its marker. It runs both Node probes, locked dependencies, four source checks and Mediator first. Gateway, Backend and Reader each require complete predecessor PASS and verified cleanup.

@@ -10,25 +10,16 @@ After admission A2G runs the runtime and builder Node 24 probes, the two locked 
 
 ## Private preflight input
 
-The published owner confirmation omits the actual cleanup marker pathname and raw receipt format. A2G requires the owner to identify the original retained files in a root-owned mode-0600 JSON index at `/root/.oldx-step05-a2f-cleanup-evidence-index.json`. This index points to the existing marker and existing command receipts and pins their exact bytes. Leave the originals intact. Each artifact must be a regular root-owned private file beneath a canonical root-owned private directory under `/root`. Keep the index and all artifact details private.
+Issue #17 identifies the original cleanup marker at `/root/.oldx-step05-a2f-exact-stopped-cleanup-once-20261201` and four saved receipts in `/root/oldx-a2f-exact-stopped-cleanup-20261201`. The historical adapter uses those fixed paths. It checks their root ownership and private permissions and binds the cleanup marker and `before.json` to the original execution attempt, source and full container ID. The before receipt must identify the original runtime image and verified stopped state. The summary must record successful removal, preserved START evidence, consumed A2F marker, production OFF and security HOLD. [Historical format and paths](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7312671293)
 
-```json
-{
-  "schema": "oldx.a2g.a2f-cleanup-index.v1",
-  "attempt": "<24-hex attempt from original A2F marker>",
-  "containerId": "<64-hex original CREATE ID>",
-  "cleanupMarker": {"path": "<absolute original cleanup marker path>", "sha256": "<64-hex digest>"},
-  "removal": {"path": "<absolute existing removal receipt path>", "sha256": "<64-hex digest>"},
-  "absence": {"path": "<absolute existing absence receipt path>", "sha256": "<64-hex digest>"}
-}
-```
+The original `remove.json` stores exit 0, a true exact-ID acknowledgment, the SHA-256 of the full container ID and the SHA-256 of empty stderr. The original `after.json` stores inspect exit 1, a true exact-ID absence flag and the SHA-256 of an exact full-ID Docker absence message. The adapter verifies those hashes directly. The live bounded-command checks for exact absence and new runtime cleanup remain in effect.
 
-The saved removal and absence receipts must expose `code`, `timedOut`, `overflow`, `stdout` and `stderr` as in the shared bounded-command record. Removal must show exit 0, complete output, the exact full ID on stdout and empty stderr. Absence must show exit 1, complete output and the exact full-ID absence response. Compatibility with the private receipts is pending owner-side verification. If they were retained in another format or lack required fields, admission stops. Preserve the evidence for a source adapter review. The index alone and the public screenshot cannot release A2G.
+The preparer checks all original records before creating the v2 root-private index at `/root/.oldx-step05-a2f-cleanup-evidence-index.json`. It pins the original A2F marker, STOP summary, CREATE and START receipts, cleanup marker and all four cleanup receipts by SHA-256. It uses exclusive creation and leaves existing files and markers intact. An existing index, including a v1 index, causes STOP. The preparer makes no Docker calls and prints only a safe status code. A2G rechecks the same records against the index and still requires a fresh exact-ID absence check during its own preflight.
 
 ## Verification and approval
 
-Node 24.22.3 ran only the new A2G offline suite. All 14 cases passed. The separate no-argument CLI invocation returned the default-OFF STOP with exit 1. Historical suites and live operations were omitted. Actual WSL storage, daemon, cached bases, private cleanup artifacts and runtime remain unverified in this session.
+The earlier 14 offline cases remain historical. On the corrected source, 23 new focused offline cases passed on Node 24.22.3. They cover the hash-only format, missing or inconsistent receipts, exact absence hashes and index drift. The owner-private filesystem and actual A2G runtime are unverified in this session.
 
-Runner SHA-256 is `9d66610cff15597973eeae73dbae6052cd57034926f12fc1412ec48b711bec7b`. The exact approved-source command is posted on [Issue #17](https://github.com/yasminparmar087-ops/oldx-website/issues/17) after the review ref is verified. The command requires a separate explicit owner approval for this exact source and local execution scope.
+The command posted in the original A2G checkpoint pins superseded source. Use the corrected checkpoint on Issue #17 for the bounded private-index preparation command. Index preparation only verifies retained files and creates the new private index. A2G execution remains subject to separate explicit owner approval for the corrected source. [Issue #17](https://github.com/yasminparmar087-ops/oldx-website/issues/17)
 
 Step 05 ACTIVE. G2/G4/G8, security and hosted HOLD. Production OFF/NO-GO.

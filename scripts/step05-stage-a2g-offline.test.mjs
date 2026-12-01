@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {A2G_MARKER, A2G_SCOPE, requireCurrentA2FAbsence, verifyCleanupResults} from './step05-stage-a2g-control.mjs';
+import {A2G_MARKER, A2G_SCOPE, requireCurrentA2FAbsence} from './step05-stage-a2g-control.mjs';
 import {A2F_MARKER} from './step05-stage-a2f-control.mjs';
 import {A2CSession} from './step05-stage-a2c-session.mjs';
 import {parseA2GApproval} from './step05-stage-a2g-once.mjs';
@@ -9,7 +9,6 @@ import {verifySessionPolicy} from './step05-four-role-candidate-support.mjs';
 const id = 'a'.repeat(64);
 const revision = 'b'.repeat(40);
 const result = (code, stdout, stderr) => ({code, stdout, stderr, timedOut: false, overflow: false});
-const removed = result(0, id + '\n', '');
 const absent = result(1, '[]\n', 'Error: No such object: ' + id + '\n');
 const flags = ['--execute-a2g-once', '--approve-two-base-probes-and-four-source-checks',
  '--approve-locked-npm-and-mediator-first-builds', '--approved-source-sha', revision];
@@ -32,21 +31,6 @@ test('A2G session uses its own namespace', () => {
  assert.equal(session.prefix, 'oldx-a2g');
  assert.equal(session.scope, A2G_SCOPE);
 });
-
-test('A2G accepts an exact historical removal and absence pair', () => {
- assert.doesNotThrow(() => verifyCleanupResults(removed, absent, id));
-});
-
-for (const [name, ack, after] of [
- ['partial acknowledgment', {...removed, stdout: id.slice(0, 12)}, absent],
- ['contradictory removal stderr', {...removed, stderr: 'Error: denied'}, absent],
- ['removal timeout', {...removed, timedOut: true}, absent],
- ['different absent target', removed, {...absent, stderr: 'Error: No such object: ' + revision}],
- ['ambiguous absent output', removed, {...absent, stdout: '{}'}],
- ['incomplete absence output', removed, {...absent, overflow: true}],
-]) {
- test('A2G rejects ' + name, () => assert.throws(() => verifyCleanupResults(ack, after, id)));
-}
 
 test('A2G checks current absence using only the original full container ID', async () => {
  const calls = [];

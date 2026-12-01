@@ -10,6 +10,7 @@ import {validateProcessCompletion} from './step05-stage-a2c-subprocess-contract.
 import {A2D_BASES, validateDockerPlatformAPI} from './step05-stage-a2d-bases.mjs';
 import {BUILDER_INDEX_DIGEST, BUILDER_INSPECT_ARGS, BUILDER_LOCAL_ID, verifyBuilderContainer, verifyBuilderVariant} from './step05-builder-container-identity.mjs';
 import {safeCode} from './step05-stage-a2c-evidence.mjs';
+import {privateStore} from './step05-stage-a2c-session.mjs';
 import {ROLES} from './step05-four-role-package-policy.mjs';
 
 const A2H_REVISION = '985a9168513749854f5a1db96d2df8953ba0a449';
@@ -205,7 +206,6 @@ async function main(args) {
   await recheck();
   return {status: 'RETAINED_BUILDER_IDENTITY_VERIFIED', a2hEvidenceSha256: target.digest};
  }
- const {privateStore} = await import('./step05-stage-a2c-session.mjs');
  const save = await privateStore(DIRECTORY);
  await removeRetainedBuilder({call, target, save, recheck, approved, claim: value => claimOnce(MARKER, value)});
  const snapshots = Object.create(null);

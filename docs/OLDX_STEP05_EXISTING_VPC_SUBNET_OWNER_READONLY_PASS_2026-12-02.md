@@ -61,3 +61,24 @@ References:
 - https://docs.cloud.google.com/firewall/docs/firewalls
 
 A2J local four-role PASS and exact cleanup preserved; no A2J/H2AA/H2Z/Compute-enablement, image build or Cloud Run service describe repeats. `Step05=ACTIVE`, `Production=OFF`, security/G2/G4/G8/hosted HOLD.
+
+
+## 2 Dec 2026 ~01:19 IST — default VPC firewall exact owner audit PASS (4 rules)
+
+Owner's one approved **read-only** network-filtered `gcloud compute firewall-rules list` at `oldx-staging` returned `FIREWALL_AUDIT=READ_ONLY_PASS`, `RULE_COUNT=4`, `TRUNCATED=false`, `CLOUD_RESOURCE_WRITES=NONE`, `PRODUCTION=OFF`, `SECURITY=HOLD`. All 4 rules are active `INGRESS`, priority `65534` and are unscoped by `targetTags` or `targetServiceAccounts` according to the output:
+- `default-allow-icmp`: allow ICMP from `0.0.0.0/0`
+- `default-allow-rdp`: allow TCP `3389` from `0.0.0.0/0`
+- `default-allow-ssh`: allow TCP `22` from `0.0.0.0/0`
+- `default-allow-internal`: allow TCP `0-65535`, UDP `0-65535`, and ICMP from `10.128.0.0/9`
+
+The owner-provided output lists `BROAD_PUBLIC_INGRESS_RULES=["default-allow-icmp","default-allow-rdp","default-allow-ssh"]`. **This is exposure in the firewall rule definitions, not evidence that any VM exists, has a public IP, or currently accepts external traffic.** This inspection only covered VPC firewall rules, not hierarchical/network firewall policies or effective Cloud Run ingress. Exact project evidence is from an owner WSL screenshot, not direct assistant cloud access.
+
+## Architecture decision checkpoint — do not mutate without approval
+
+Existing default VPC + subnet (regional `/20`) passes resource existence and minimum subnet size, but it is **not an isolated staging security perimeter**. `privateGoogleAccess:false` makes it unready for the checked-in all-traffic, internal-only Cloud Run service-to-service path without additional configuration; shared-default PGA changes might affect existing consumers. The three permissive Internet-sourced ingress rules and the full-range internal rule make using the shared default riskier than a purpose-built restrictive staging VPC.
+
+**Proposed fastest safe option:** a **dedicated custom-mode VPC and one `asia-south1` subnet with PGA**, sized for actual A2J four-role concurrency, with scoped firewall posture and no public ingress; use Direct VPC egress (no always-on Serverless VPC Access connector), narrowly granted network use IAM and immutable Cloud Run provenance. This is a recommendation for a **separate future authorization packet only**, not permission to create anything or promise zero networking charges. Before creation, verify proposed CIDR nonoverlap, required external egress/Cloud NAT and cost, target firewall/egress policy, runtime service-account bindings and project quotas. An alternate shared-default approach would first require explicit review and authorization for PGA, egress constraints and effect on other users.
+
+**No-repeat boundary:** Do not repeat VPC/subnet lists, regional /20 describe, this already-successful firewall audit, Compute API enable, H2AA/H2Z, all four H2AH service describes or successful A2J local Docker verification. Do not modify the four existing firewall rules, current old H2W private OFF Gateway, KMS/Reader identities, or source manifest `executionAllowed:false` placeholders without separate approvals. Step05 hosted acceptance still OPEN; Production OFF, security/G2/G4/G8/hosted HOLD.
+
+Google guidance: https://docs.cloud.google.com/run/docs/securing/private-networking , https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc , https://docs.cloud.google.com/vpc/docs/vpc

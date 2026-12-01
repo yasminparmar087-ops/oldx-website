@@ -36,3 +36,28 @@ Observed `privateGoogleAccess:false`: **not yet ready** for the proposed `all-tr
 ## Shortest safe next decision
 
 ONE new **read-only** suitability check of exact `default` regional subnet metadata (CIDR prefix size and PGA state), optionally a **separately approved** exact VPC firewall-summary audit if selecting the shared default VPC. Then choose in advance whether to reuse `default` for temporary private staging with tightly scoped controls or provision a dedicated isolated network; get explicit separately scoped owner approval before modifying PGA/network/IAM. Do not manufacture a cloud deployment from local Docker IDs or enable public ingress as a workaround.
+
+## 2 December 2026 ~01:15 IST — Exact subnet CIDR prefix confirmed: /20 PASS
+
+The owner performed **one exact read-only** `gcloud compute networks subnets describe default --region=asia-south1 --format=value(ipCidrRange)`, with native WSL SDK and explicit `oldx-staging` owner identity. Terminal output:
+
+```text
+VPC=default
+SUBNET=default
+REGION=asia-south1
+SUBNET_PREFIX=/20
+CLOUD_RUN_SUBNET_SIZE=PASS
+CLOUD_RESOURCE_WRITES=NONE
+PRODUCTION=OFF
+```
+
+This establishes the existing `asia-south1` default subnet CIDR prefix is **/20**, exceeding the published minimum `/26` for Direct VPC egress. It does **not** prove available address headroom for concurrent workloads, firewall suitability, private Google API routing, VPC/IAM permission sufficiency or hosted service readiness. The full subnet IP address/CIDR is deliberately not published; only the prefix was retained. **Do not repeat subnet describe or the successful prior VPC/subnet lists.**
+
+The original subnet metadata still has `privateGoogleAccess:false`. The proposed `all-traffic` internal Cloud Run-to-Cloud Run path in the checked-in source manifest requires properly configured Private Google Access. Enabling PGA on existing `default` is a separate Cloud mutation; do not attempt without explicit approval and consideration of other subnet consumers. The Google **default** VPC has pre-populated broad ingress firewall rules, so no automatic declaration of isolation or safety. The next distinct question is **one scoped, read-only firewall rule suitability assessment for the existing `default` VPC** before authorizing a shared-default vs isolated staging design. Do not run the firewall audit without separate owner approval if it was not explicitly covered by prior reads.
+
+References:
+- https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc
+- https://docs.cloud.google.com/run/docs/securing/private-networking
+- https://docs.cloud.google.com/firewall/docs/firewalls
+
+A2J local four-role PASS and exact cleanup preserved; no A2J/H2AA/H2Z/Compute-enablement, image build or Cloud Run service describe repeats. `Step05=ACTIVE`, `Production=OFF`, security/G2/G4/G8/hosted HOLD.

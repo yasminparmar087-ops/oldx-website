@@ -33,7 +33,7 @@ export function acceptGateReport(text,role,expectedFiles,node){
 }
 export function safeCode(error){
  const code=error?.code;
- if(typeof code==='string'&&/^A2[CDEFGH]_[A-Z0-9_]{1,96}$/.test(code))return code;
+ if(typeof code==='string'&&/^A2[CDEFGHI]_[A-Z0-9_]{1,96}$/.test(code))return code;
  if(['ENOENT','EACCES','ENOSPC','EEXIST'].includes(code))return 'A2C_LOCAL_'+code;
  if(['OWNERSHIP_OR_IMAGE_UNKNOWN','ISOLATION_UNKNOWN','OFF_CONTRACT'].includes(code))return 'A2C_'+code;
  if(error instanceof SyntaxError)return 'A2C_INPUT_JSON_INVALID';

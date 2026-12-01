@@ -1,5 +1,9 @@
 # OLDX Agent Instructions
 
+## 1 Dec 2026 — A2H consumed, Builder identity and A2I source prepared
+
+A2H runtime base passed and was removed. Builder CREATE succeeded and the original local-ID comparison rejected the approved index digest in the container Image field. Builder START and builds were unattempted. A2H remains consumed with cleanup UNKNOWN. A2I's Builder-only verifier requires a separately verified exact linux/amd64 local ID and canonical Config.Image binding before accepting either proven representation. 23 new offline cases passed. One read-only owner check, separate exact non-force cleanup approval, then separate A2I approval after cleanup proof. Step 05 ACTIVE, G2/G4/G8/security/hosted HOLD, production OFF/NO-GO. [A2I receipt](docs/OLDX_STEP05_STAGE_A2I_SOURCE_RECEIPT_2026-12-01.md) · [Owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7319880426)
+
 ## 1 Dec 2026 — A2G consumed, A2H source-only continuation prepared
 
 Owner receipts show exact full-ID removal and lowercase Docker absence after the first A2G runtime-base probe. A2G remains STOP and its marker remains consumed. The scoped matcher fix passed 7/7 focused cases. A2H has its own default-OFF marker and requires the owner-pinned original A2G evidence bundle plus fresh exact-ID absence before execution. Cached bases, earlier proofs, storage, isolation and Mediator-first gates are retained. 14/14 new A2H offline cases passed. Actual owner-host evidence and runtime remain pending. One separate execution approval is required. Step 05 ACTIVE, security/hosted HOLD, production OFF/NO-GO. [A2H receipt](docs/OLDX_STEP05_STAGE_A2H_SOURCE_RECEIPT_2026-12-01.md) · [Owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7313323805)

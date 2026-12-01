@@ -110,10 +110,14 @@ export async function readA2GEvidence() {
 
 export async function preflightA2H({approved, root, evidenceSha256} = {}) {
  await requireAbsentMarker(A2H_MARKER);
+ return preflightCachedWithA2GAbsence({approved, root, evidenceSha256, scope: A2H_SCOPE});
+}
+
+export async function preflightCachedWithA2GAbsence({approved, root, evidenceSha256, scope}) {
  must(/^[a-f0-9]{64}$/.test(evidenceSha256 ?? ''), 'A2H_A2G_EVIDENCE_PIN_REQUIRED');
  const old = await readA2GEvidence();
  must(old.digest === evidenceSha256, 'A2H_A2G_EVIDENCE_PIN_MISMATCH');
- const admission = await preflightCachedWithA2FCleanup({approved, root, scope: A2H_SCOPE});
+ const admission = await preflightCachedWithA2FCleanup({approved, root, scope});
  if (!admission.ready) return admission;
  must(old.image === admission.bases.runtime.id, 'A2H_A2G_CACHED_IMAGE_DRIFT');
  const absence = await boundedCommand(admission.docker.path, ['container', 'inspect', old.id], {

@@ -1,5 +1,10 @@
 # OLDX Agent Instructions
 
+## Compute API ENABLED_VERIFIED 2 Dec 2026 — do not repeat (new checkpoint)
+
+Owner supplied root WSL screenshot proving `oldx-staging` `compute.googleapis.com` before DISABLED, one separately approved enable attempt, after ENABLED, `RESULT=ENABLED_VERIFIED`. The new API-enable marker `/root/.oldx-step05-compute-api-enable-once-20261202` is consumed: **NO REPEAT**; H2AA historical DISABLED is superseded as *current API state*. No VM/VPC/subnet/IAM manual creation was authorized; Google may auto-create service agents. [Owner receipt](docs/OLDX_STEP05_COMPUTE_API_ENABLED_OWNER_VERIFIED_2026-12-02.md). Next narrow task is ONE new post-enable **read-only** VPC + `asia-south1` subnet metadata inventory (previous attempts while disabled/denied do not prove absence). No Cloud Run describes on the 4 H2AH names, no duplicate A2J tests/builds, no H2AA/H2Z/old KMS or historic private OFF Gateway repetition; no network/role mutation without separate approval. Step05 ACTIVE, security/G2/G4/G8/hosted HOLD, Production OFF.
+
+
 ## 2 Dec 2026 00:55 IST — All four NEW H2AH Cloud Run names NOT_FOUND_OR_NOT_VISIBLE; no-repeat Cloud discovery checkpoint
 
 Owner approved the exact four `oldx-staging/asia-south1` Cloud Run metadata describes. Corrected results: **Mediator/Gateway/Backend/Reader new H2AH service names all `NOT_FOUND_OR_NOT_VISIBLE`** (owner's current view), no Cloud writes. Treat this as *not resolved under current permissions*, not proof of universal absence. Earlier network and subnet lists were **PERMISSION_DENIED**; do not repeat. The checked-in `deployment/four-role/manifest.json` is intentionally `executionAllowed:false` with all new child OCI images, network/subnet, secrets, URIs and revisions UNKNOWN. **Do not issue another service describe or network list** just to retry. Before any hosted rollout, separately determine project permission/API state and private network readiness, fill immutable/new OCI provenance and signed config/trust mounts, enforce IAM/rollback and receive scoped owner approval.

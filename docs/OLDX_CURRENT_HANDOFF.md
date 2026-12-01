@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 2 Dec 2026 — A2J default-OFF continuation prepared
+
+A2I is consumed at the Mediator checker entrypoint load failure. The committed 0555 COPY hardening passed 9/9 new cases. Offline Node reproduced the missing-entrypoint symptom with a 0444 parent and loaded the same file with a 0555 parent. Actual failed-image modes and corrected runtime remain unverified. A2J uses a new marker and requires a privately pinned A2I evidence bundle with fresh image and exact-ID absence checks before reusing the two validated base probes. Fresh locked dependencies, four source imports, and Mediator-first isolated OFF runtime remain gated. 6/6 new continuation cases passed. Separate owner execution approval pending. Security/G2/G4/G8/hosted HOLD. Production OFF/NO-GO. [A2J receipt](OLDX_STEP05_STAGE_A2J_COPY_TRAVERSAL_SOURCE_RECEIPT_2026-12-02.md) · [Owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7321216568)
+
 ## 1 Dec 2026 — A2H consumed, Builder identity and A2I source prepared
 
 A2H runtime base passed and was removed. Builder CREATE succeeded and the original local-ID comparison rejected the approved index digest in the container Image field. Builder START and builds were unattempted. A2H remains consumed with cleanup UNKNOWN. A2I's Builder-only verifier requires a separately verified exact linux/amd64 local ID and canonical Config.Image binding before accepting either proven representation. 23 new offline cases passed. One read-only owner check, separate exact non-force cleanup approval, then separate A2I approval after cleanup proof. Step 05 ACTIVE, G2/G4/G8/security/hosted HOLD, production OFF/NO-GO. [A2I receipt](OLDX_STEP05_STAGE_A2I_SOURCE_RECEIPT_2026-12-01.md) · [Owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7319880426)

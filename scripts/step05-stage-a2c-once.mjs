@@ -14,6 +14,7 @@ import {A2F_SCOPE,A2F_MARKER,preflightA2F} from './step05-stage-a2f-control.mjs'
 import {A2G_SCOPE,A2G_MARKER,preflightA2G} from './step05-stage-a2g-control.mjs';
 import {A2H_SCOPE,A2H_MARKER,preflightA2H} from './step05-stage-a2h-control.mjs';
 import {A2I_SCOPE,A2I_MARKER,preflightA2I} from './step05-stage-a2i-control.mjs';
+import {A2J_SCOPE,A2J_MARKER,preflightA2J} from './step05-stage-a2j-control.mjs';
 import {BUILDER_INSPECT_ARGS,verifyBuilderVariant} from './step05-builder-container-identity.mjs';
 import {inspectPinnedBase,inspectPinnedBases} from './step05-pinned-base-reference.mjs';
 import {SCOPE,MARKER,MIN_FREE,BASES,TOOL_PINS,sha,hashFile,hashToolTree,validateStorage,validateBase,validateProvenance,
@@ -32,13 +33,14 @@ export async function readableSnapshot(root){
 export async function main(args){return runApprovedWorkflow(parseApproval(args),'A2C');}
 // Fixed profiles reuse the pipeline under distinct markers and evidence directories.
 export async function runApprovedWorkflow(approved,profile,{evidenceSha256}={}){
- must(['A2C','A2D','A2E','A2F','A2G','A2H','A2I'].includes(profile)&&/^[a-f0-9]{40}$/.test(approved),'A2D_WORKFLOW_SCOPE');
- const isA2I=profile==='A2I',isA2H=profile==='A2H',isA2G=profile==='A2G',isA2F=profile==='A2F',isA2E=profile==='A2E',isA2D=profile!=='A2C';
- const usesPinnedLookup=isA2I||isA2H||isA2G||isA2F||isA2E;
- const scope=isA2I?A2I_SCOPE:isA2H?A2H_SCOPE:isA2G?A2G_SCOPE:isA2F?A2F_SCOPE:isA2E?A2E_SCOPE:isA2D?A2D_SCOPE:SCOPE;
- const marker=isA2I?A2I_MARKER:isA2H?A2H_MARKER:isA2G?A2G_MARKER:isA2F?A2F_MARKER:isA2E?A2E_MARKER:isA2D?A2D_MARKER:MARKER;
+ must(['A2C','A2D','A2E','A2F','A2G','A2H','A2I','A2J'].includes(profile)&&/^[a-f0-9]{40}$/.test(approved),'A2D_WORKFLOW_SCOPE');
+ const isA2J=profile==='A2J',isA2I=profile==='A2I',isA2H=profile==='A2H',isA2G=profile==='A2G',isA2F=profile==='A2F',isA2E=profile==='A2E',isA2D=profile!=='A2C';
+ const usesPinnedLookup=isA2J||isA2I||isA2H||isA2G||isA2F||isA2E;
+ const scope=isA2J?A2J_SCOPE:isA2I?A2I_SCOPE:isA2H?A2H_SCOPE:isA2G?A2G_SCOPE:isA2F?A2F_SCOPE:isA2E?A2E_SCOPE:isA2D?A2D_SCOPE:SCOPE;
+ const marker=isA2J?A2J_MARKER:isA2I?A2I_MARKER:isA2H?A2H_MARKER:isA2G?A2G_MARKER:isA2F?A2F_MARKER:isA2E?A2E_MARKER:isA2D?A2D_MARKER:MARKER;
  const prefix='oldx-stage-'+profile.toLowerCase()+'-',root=await realpath(process.cwd());
- const afAdmission=isA2I?await preflightA2I({approved,root,evidenceSha256}):
+ const afAdmission=isA2J?await preflightA2J({approved,root,evidenceSha256}):
+  isA2I?await preflightA2I({approved,root,evidenceSha256}):
   isA2H?await preflightA2H({approved,root,evidenceSha256}):
   isA2G?await preflightA2G({approved,root}):isA2F?await preflightA2F({approved,root}):null;
  if(afAdmission&&!afAdmission.ready){console.log(JSON.stringify(afAdmission.report));process.exitCode=1;return;}
@@ -66,7 +68,8 @@ export async function runApprovedWorkflow(approved,profile,{evidenceSha256}={}){
  const save=await privateStore(directory),summary={scope,approvedCodeRevision:approved,sourceRevision:revision,phase:'SOURCE_CONTEXTS',status:'PREFLIGHT',production:'OFF',security:'HOLD',roles:{},preflight:{windowsStorageDiagnostic:physical.diagnostic,...(afAdmission?{markerFreeAdmission:afAdmission.report}:{})}};
  if(isA2H)summary.preflight.a2gEvidenceSha256=evidenceSha256;
  if(isA2I)summary.preflight.a2hBuilderCleanupSha256=evidenceSha256;
- if(isA2G||isA2H||isA2I){await checkSource();await preserveSnapshots(proofs.snapshots);must(await hashFile(docker.path)===docker.sha256,profile+'_DOCKER_BINARY_CHANGED');}
+ if(isA2J)summary.preflight.a2iEvidenceSha256=evidenceSha256;
+ if(isA2G||isA2H||isA2I||isA2J){await checkSource();await preserveSnapshots(proofs.snapshots);must(await hashFile(docker.path)===docker.sha256,profile+'_DOCKER_BINARY_CHANGED');}
  await claimOnce(marker,{scope,attempt,approvedCodeRevision:approved,sourceRevision:revision});
  const contexts={},apps={},env={PATH:process.env.PATH,HOME:directory,NODE_ENV:'production',CI:'true'};
  let session;
@@ -98,7 +101,13 @@ export async function runApprovedWorkflow(approved,profile,{evidenceSha256}={}){
    summary.preflight.storage=await storage();
   }
   const bases={};summary.phase='PINNED_CACHED_BASES';summary.preflight.baseProbes={};session.reservedIds=new Set(proofs.reservedIds);
-  for(const [name,base]of Object.entries(BASES)){
+  if(isA2J){
+   for(const [name,{base,probe}]of Object.entries(afAdmission.reusedBaseProbes)){
+    bases[name]=base;summary.preflight.baseProbes[name]=probe;summary.preflight[name+'Node']=base.node;
+    session.reservedIds.add(base.id);
+   }
+   summary.preflight.baseProbeMode='REVERIFIED_A2I_SAVED_PROBES';
+  }else for(const [name,base]of Object.entries(BASES)){
    let id,identity,builderProof;
    if(isA2I&&name==='builder'){
     builderProof=verifyBuilderVariant(await session.call(BUILDER_INSPECT_ARGS,'builder-BASE-IDENTITY'),summary.preflight.baseAcquisition.builder.id);

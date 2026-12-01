@@ -64,7 +64,7 @@ export function verifyContainer(state,{id,image,attempt,role,mount}){
 }
 export function confirmedContainerAbsent(result,target){
  return result?.code===1&&result.timedOut===false&&result.overflow===false&&typeof result.stdout==='string'&&typeof result.stderr==='string'&&['','[]'].includes(result.stdout.trim())&&
-  ['Error: No such object: ','Error: No such container: ','Error response from daemon: No such container: '].some(prefix=>result.stderr.trim()===prefix+target);
+  ['Error: No such object: ','error: no such object: ','Error: No such container: ','Error response from daemon: No such container: '].some(prefix=>result.stderr.trim()===prefix+target);
 }
 export function primaryWithCleanup(primary,cleanup){return {primaryFailure:primary??(cleanup==='REMOVED'?null:'CLEANUP_UNKNOWN'),cleanup};}
 export function verifyOffProbe(probe,role){

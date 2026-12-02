@@ -1,20 +1,20 @@
 # Bajuto / OLDX Step05 A2N — current four-image provenance source inventory and safe remote-discovery proposal
 
 **2 December 2026. Source-only implementation and tests, not owner-host remote execution.**
-Repository: \`yasminparmar087-ops/oldx-website\`, branch \`security-hardening-review\`. Step05 ACTIVE; G2/G4/G8/provenance/hosted HOLD; production OFF.
+Repository: `yasminparmar087-ops/oldx-website`, branch `security-hardening-review`. Step05 ACTIVE; G2/G4/G8/provenance/hosted HOLD; production OFF.
 
 ## Exact audit of existing GitHub evidence (NO reruns)
-The GitHub branch-tree API returned a **complete, untruncated list of 1,584 entries** at inspected branch HEAD \`8edcff56dbe555e1dd6711d4e1fb0b2179b12b50\` before A2N files were added. Reviewed relevant A2J publisher, source-provenance placeholder, CI workflows, older attestation receipts, H2U base-signature proof, A2M matrix and A2J immutable proposal.
+The GitHub branch-tree API returned a **complete, untruncated list of 1,584 entries** at inspected branch HEAD `8edcff56dbe555e1dd6711d4e1fb0b2179b12b50` before A2N files were added. Reviewed relevant A2J publisher, source-provenance placeholder, CI workflows, older attestation receipts, H2U base-signature proof, A2M matrix and A2J immutable proposal.
 
 | Existing evidence | What is actually supported | What is **NOT** supported |
 | --- | --- | --- |
-| \`deployment/four-role/source-provenance.json\` | GitHub-tracked file **is a template**: \`role:"UNKNOWN_UNBUILT"\`, \`sourceRevision:null\`, \`files:{}\`, \`status:"GENERATE_IN_ISOLATED_SOURCE_BUNDLE_BEFORE_BUILD"\` | It is not an independent cryptographic build attestation or evidence the four A2J OCI children were signed |
-| \`scripts/step05-a2j-publish.py\` | Earlier owner runner verified each retained local image ID and pushed a new source-specific tag, then read back the remote OCI **child digest + config** and journaled a \`sourceProvenanceSha256\` value | The \`sourceProvenanceSha256\` hash is **not a signature** and the publisher has no demonstrated separate attestation/signing operation. Pushing an image and retaining a hash do not cryptographically prove build producer identity |
-| \`.github/workflows/oldx-step04-distroless-one-shot.yml\` | Historical Step04 source workflow; code explicitly has \`if: false\` for the consumed attempt | Not a new current A2J four-image provenance workflow |
-| \`.github/workflows/product-read-container.yml\` | Product read container smoke for separate workflow/image | Not an A2J four-role independent signed-build attestation |
-| \`docs/OLDX_STEP05_H2U_DISTROLESS_NODE24_COSIGN_ACTUAL_PASS_CONFIG_NEXT_2026-11-27.md\` | Owner previously Cosign-verified upstream **Distroless Node24** OCI **index** \`sha256:675c532423b908f9e56f9d60a4e62309b63cd2a3175acb90a46b96f7ee68e121\`, keyless subject \`keyless@distroless.iam.gserviceaccount.com\` | A trusted **base index** signature is not a signature over the four derived A2J image child manifests |
-| \`docs/OLDX_STEP04_G2_A8_SLSA_PASS_SIGNED_SOURCE_MATERIALS_2026-11-23.md\` | Historical Cloud Build-backed signed SLSA verifier evidence for separate **A8** image digest \`sha256:6ecd02bdd409a40673e28560f9fa77a642fee898a038d0133aea6f3a6a31cacc\` | Not current A2J subject digests; cannot transfer trust by assuming source or artifact equivalence |
-| H2M/H2R KMS app signing and \`scripts/gateway-attestation.mjs\` | Application request/identity-signing paths, scoped and partially staged | **Not** independent OCI build provenance, a trusted builder identity or a package vulnerability risk waiver |
+| `deployment/four-role/source-provenance.json` | GitHub-tracked file **is a template**: `role:"UNKNOWN_UNBUILT"`, `sourceRevision:null`, `files:{}`, `status:"GENERATE_IN_ISOLATED_SOURCE_BUNDLE_BEFORE_BUILD"` | It is not an independent cryptographic build attestation or evidence the four A2J OCI children were signed |
+| `scripts/step05-a2j-publish.py` | Earlier owner runner verified each retained local image ID and pushed a new source-specific tag, then read back the remote OCI **child digest + config** and journaled a `sourceProvenanceSha256` value | The `sourceProvenanceSha256` hash is **not a signature** and the publisher has no demonstrated separate attestation/signing operation. Pushing an image and retaining a hash do not cryptographically prove build producer identity |
+| `.github/workflows/oldx-step04-distroless-one-shot.yml` | Historical Step04 source workflow; code explicitly has `if: false` for the consumed attempt | Not a new current A2J four-image provenance workflow |
+| `.github/workflows/product-read-container.yml` | Product read container smoke for separate workflow/image | Not an A2J four-role independent signed-build attestation |
+| `docs/OLDX_STEP05_H2U_DISTROLESS_NODE24_COSIGN_ACTUAL_PASS_CONFIG_NEXT_2026-11-27.md` | Owner previously Cosign-verified upstream **Distroless Node24** OCI **index** `sha256:675c532423b908f9e56f9d60a4e62309b63cd2a3175acb90a46b96f7ee68e121`, keyless subject `keyless@distroless.iam.gserviceaccount.com` | A trusted **base index** signature is not a signature over the four derived A2J image child manifests |
+| `docs/OLDX_STEP04_G2_A8_SLSA_PASS_SIGNED_SOURCE_MATERIALS_2026-11-23.md` | Historical Cloud Build-backed signed SLSA verifier evidence for separate **A8** image digest `sha256:6ecd02bdd409a40673e28560f9fa77a642fee898a038d0133aea6f3a6a31cacc` | Not current A2J subject digests; cannot transfer trust by assuming source or artifact equivalence |
+| H2M/H2R KMS app signing and `scripts/gateway-attestation.mjs` | Application request/identity-signing paths, scoped and partially staged | **Not** independent OCI build provenance, a trusted builder identity or a package vulnerability risk waiver |
 
 **Result of GitHub-only scan:** no current four-A2J-child independent signed build attestation/verified signer identity was established from the inspected tracked sources. **Remote OCI referrers and owner-private local evidence remain UNKNOWN**, not asserted absent. The A2J owner publisher and A2L scan evidence remain complete and **must not be replayed**.
 
@@ -22,23 +22,23 @@ The GitHub branch-tree API returned a **complete, untruncated list of 1,584 entr
 
 | Role | Private repository image name | Exact current linux/amd64 OCI child |
 | --- | --- | --- |
-| Mediator | \`oldx-c2-mediator-h2ah\` | \`sha256:11b258e2ccabf5982dec192830cd6f168f70c269aabd7700112f987b704749d0\` |
-| Gateway | \`oldx-c2-gateway-h2ah\` | \`sha256:ca9dbf5fa1b27507ca5ad4110e7e3f3ad11000346c00fe502c5644d0afb55478\` |
-| Backend | \`oldx-c2-backend-h2ah\` | \`sha256:86dbc6eb814cce9ecd31780767026aefcc89c712efe50182cac9c27d6707f5ea\` |
-| Reader | \`oldx-c2-kms-reader\` | \`sha256:d0a60f94215234070eae1240fefe8f743492c5398e4a329695e7c0127bb3de7e\` |
+| Mediator | `oldx-c2-mediator-h2ah` | `sha256:11b258e2ccabf5982dec192830cd6f168f70c269aabd7700112f987b704749d0` |
+| Gateway | `oldx-c2-gateway-h2ah` | `sha256:ca9dbf5fa1b27507ca5ad4110e7e3f3ad11000346c00fe502c5644d0afb55478` |
+| Backend | `oldx-c2-backend-h2ah` | `sha256:86dbc6eb814cce9ecd31780767026aefcc89c712efe50182cac9c27d6707f5ea` |
+| Reader | `oldx-c2-kms-reader` | `sha256:d0a60f94215234070eae1240fefe8f743492c5398e4a329695e7c0127bb3de7e` |
 
-Source revision: \`ce36252695a94b06322d087255a8709d953f59b5\`. Existing frozen [nondeployable proposal](../deployment/four-role/a2j-four-immutable-images-pinned-proposal.json) has \`executionAllowed:false\` and \`production:false\`; DO NOT alter the deployable manifest.
+Source revision: `ce36252695a94b06322d087255a8709d953f59b5`. Existing frozen [nondeployable proposal](../deployment/four-role/a2j-four-immutable-images-pinned-proposal.json) has `executionAllowed:false` and `production:false`; DO NOT alter the deployable manifest.
 
 ## NEW A2N source-only read-only referrers helper — implemented, NOT executed on owner WSL
-- [Source](../scripts/step05-a2n-four-referrers-readonly.py), **Git blob** \`f3e6f2531b4b1d83aec5f07d9e28a8e9c30d5ffc\`; original uploaded at commit \`61b0be51670beff6d9d58a4e8b7a2b702b59ccf8\`.
-- [Nine focused offline test cases](../scripts/step05-a2n-four-referrers-readonly.test.py), **Git blob** \`9628dcd1edc9beb1eb78734f80a0a413214e93ea\`; uploaded at commit \`fd47f5da885bb38be59d8f6002066102bc9f3127\`.
+- [Source](../scripts/step05-a2n-four-referrers-readonly.py), **Git blob** `f3e6f2531b4b1d83aec5f07d9e28a8e9c30d5ffc`; original uploaded at commit `61b0be51670beff6d9d58a4e8b7a2b702b59ccf8`.
+- [Nine focused offline test cases](../scripts/step05-a2n-four-referrers-readonly.test.py), **Git blob** `9628dcd1edc9beb1eb78734f80a0a413214e93ea`; uploaded at commit `fd47f5da885bb38be59d8f6002066102bc9f3127`.
 - Development environment **AST syntax PASS; actual nine offline tests PASS**; GitHub source and test **blob readback exact-match PASS**. The tests mocked all HTTP/SDK paths and **did NOT access a private registry, gcloud, Docker, IAM, Firebase or Cloud**.
-- Requires an **exact new** opt-in flag \`--owner-approve-a2n-four-current-a2j-referrers-readonly\`; otherwise prints \`DEFAULT_OFF_NEW_DISTINCT_A2N_OWNER_READ_APPROVAL_REQUIRED\` and exits without token/HTTP.
-- When separately approved and run on **owner's native root OLDX WSL**, reuses only the existing pinned native \`gcloud\` and isolated owner config for one access token (never printed) and makes at most **four fixed HTTPS GET** requests to the OCI 1.1 \`/v2/{project}/{repo}/{image}/referrers/{subjectDigest}\` resource. Bounded JSON response 1 MiB, no redirects, no retry, no body/token/log leakage, no HTTP POST/PUT/DELETE, no build/push/pull/scan/sign. Credential refresh may update the **existing SDK local token cache**; that is not a Cloud-resource mutation.
-- Only prints one **non-secret descriptor count + artifactType hints** per role. Type hints do not cryptographically verify anything: \`signature_hints\` and \`attestation_hints\` are not PASS; **even 200 with zero returned descriptors does not prove absence of legacy-tag attestations**. HTTP 401/403 means access blocked/unknown; HTTP 404/405 means endpoint missing/unsupported/unknown, **not proof no signing**. On first unknown error STOP, no automatic retry.
+- Requires an **exact new** opt-in flag `--owner-approve-a2n-four-current-a2j-referrers-readonly`; otherwise prints `DEFAULT_OFF_NEW_DISTINCT_A2N_OWNER_READ_APPROVAL_REQUIRED` and exits without token/HTTP.
+- When separately approved and run on **owner's native root OLDX WSL**, reuses only the existing pinned native `gcloud` and isolated owner config for one access token (never printed) and makes at most **four fixed HTTPS GET** requests to the OCI 1.1 `/v2/{project}/{repo}/{image}/referrers/{subjectDigest}` resource. Bounded JSON response 1 MiB, no redirects, no retry, no body/token/log leakage, no HTTP POST/PUT/DELETE, no build/push/pull/scan/sign. Credential refresh may update the **existing SDK local token cache**; that is not a Cloud-resource mutation.
+- Only prints one **non-secret descriptor count + artifactType hints** per role. Type hints do not cryptographically verify anything: `signature_hints` and `attestation_hints` are not PASS; **even 200 with zero returned descriptors does not prove absence of legacy-tag attestations**. HTTP 401/403 means access blocked/unknown; HTTP 404/405 means endpoint missing/unsupported/unknown, **not proof no signing**. On first unknown error STOP, no automatic retry.
 - OCI 1.1 [referrers distribution API](https://github.com/opencontainers/distribution-spec/blob/main/spec.md#listing-referrers). Sigstore [verification](https://docs.sigstore.dev/cosign/verifying/verify/) and SLSA [verification of artifacts](https://slsa.dev/spec/v1.0/verifying-artifacts).
 
-**Status now:** \`A2N_GITHUB_SOURCE_INVENTORY=COMPLETE\`; \`A2N_OFFLINE_TESTS=9_PASS\`; \`A2N_REMOTE_REFERRERS_DISCOVERY=NOT_AUTHORIZED_NOT_RUN\`; \`A2N_SIGNED_PROVENANCE=UNVERIFIED\`.
+**Status now:** `A2N_GITHUB_SOURCE_INVENTORY=COMPLETE`; `A2N_OFFLINE_TESTS=9_PASS`; `A2N_REMOTE_REFERRERS_DISCOVERY=NOT_AUTHORIZED_NOT_RUN`; `A2N_SIGNED_PROVENANCE=UNVERIFIED`.
 
 ## One owner decision before the next read-only remote operation
 **Proposed finite approval, NOT granted by source-only "continue" instruction:**

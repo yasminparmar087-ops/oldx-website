@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 2 Dec 2026 — OWNER A2N single private registry metadata GET approval RECEIVED; NOT YET EXECUTED
+
+Owner replied **"ha manjuri chhe"** after the exact A2N proposal for one *owner-root WSL read-only* four-current-A2J OCI referrers check. Scope: pinned A2N script blob `f3e6f2531b4b1d83aec5f07d9e28a8e9c30d5ffc` and focused nine-test blob `9628dcd1edc9beb1eb78734f80a0a413214e93ea`, both available in immutable Git SHA `155ceb2c23a3f72da2cc98b0cc1a0ce878db3338`; tests/syntax and source hash before run; fresh root-only one-shot marker immediately before network/auth; at most four fixed **HTTPS GET** referrers for current A2J child digests. No image pull/build/push, scanner, signing, IAM, Firebase, Cloud Run, billing or production mutation; existing SDK credential cache may refresh. On errors/partial/timeouts no repeat or marker deletion. Evidence and exact permission: [A2N approval record](OLDX_STEP05_A2N_CURRENT_A2J_INDEPENDENT_PROVENANCE_INVENTORY_2026-12-02.md) updated commit `db3d2e365bcb8156fc1671055e9d11175b84289f`.
+
+**Current state: APPROVED_OWNER_WSL_RUN_PENDING.** Nothing from this approval has been executed on owner's WSL; no current image signing/attestation verified. A2J builds/push, A2K/A2L scans and all earlier IAM/VPC checks are consumed no-repeat. G2/G4/G8/provenance/hosted HOLD, Production OFF.
+
 ## 2 Dec 2026 — A2N GitHub provenance inventory COMPLETE; nine new offline tests PASS; remote read NOT authorized
 
 After A2M, source-only A2N examined the complete (untruncated, 1,584 paths) `security-hardening-review` GitHub tree, A2J four immutable source-specific child digest proposal, current publisher source, `deployment/four-role/source-provenance.json` (still an **UNKNOWN_UNBUILT placeholder**), older A8 SLSA receipt, H2U upstream Distroless Cosign verified index, and CI workflows. Neither **older A8 provenance** nor **upstream signed base index** nor **application H2M/H2R KMS request signatures** proves a trusted independent signed build attestation for **current four A2J child digests**; `sourceProvenanceSha256` is a local hash, **not** an independent signature. **Current source-only conclusion:** A2J signed provenance NOT established from tracked GitHub files; owner-local/remote OCI signature/referrer presence UNKNOWN, not alleged absent.

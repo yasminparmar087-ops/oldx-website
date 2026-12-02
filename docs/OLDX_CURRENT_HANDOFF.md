@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 2 Dec 2026 — A2J publication CLI help false negative fixed (SOURCE-ONLY)
+
+Owner WSL Docker diagnostic verifies client/server 29.10.0, API 1.57, and `docker --host=unix:///var/run/docker.sock push --help` contains `--platform`. Earlier A2J publisher at `aa3e62dc34be5e0671a6776906e974c9cd5f9d93` stopped **before the journal marker or any push** with `PLATFORM_SCOPED_PUSH_CLI_REQUIRED`, and owner's read-only root probe showed the publication marker absent. Root cause is source `docker_cmd()` sending *every* `push`, including `push --help`, to `/dev/null`; helper returned empty string and falsely failed its CLI capability check. Small fix at commit `74349b76e8b79c936bdcd000f8d6c657cde2e44d` preserves suppressed actual-push output while capturing help stdout. Four simple mode-selection cases checked and GitHub readback verified. **No new owner-host invocation, image push, build, Cloud or CI run.** Previous commit's SHA-pinned owner command and pinned publisher file hash are obsolete; prepare a fresh SHA-pinned command and require a distinct owner approval before a new publication attempt. Do not replay old command/marker, A2J builds, VPC/IAM checks, or H2AJ publishes. Production OFF; G2/G4/G8/security/hosted HOLD.
+
 ## 2 Dec 2026 — A2J retained-image publication prepared
 
 One default-OFF publisher is prepared for the four retained A2J images at `ce36252695a94b06322d087255a8709d953f59b5`. It binds the owner’s private A2J summary hash and exact local identities to registry digest readback. Six focused offline tests passed. One separate owner approval is pending for the bounded publication attempt. Independent provenance and digest-specific security gates remain HOLD, private hosted rollout requires separate approval, and production remains OFF. [Publication receipt and owner command](OLDX_STEP05_A2J_RETAINED_PUBLICATION_2026-12-02.md)

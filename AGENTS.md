@@ -1,5 +1,9 @@
 # OLDX Agent Instructions
 
+## 2 Dec 2026 — A2J next new gate: digest-only security preflight, no repeats
+
+The four A2J corrected-source private digest refs are frozen in a new OFF-only **non-deployable** [digest-lock proposal](deployment/four-role/a2j-four-immutable-images-pinned-proposal.json) at `bb41783a91862b074017c290ca908a4d0a5004b3`; `executionAllowed:false` and `production:false`. [New dedicated gate document](docs/OLDX_STEP05_A2J_POSTPUBLICATION_SECURITY_GATES_2026-12-02.md) and read-only [helper](scripts/step05-a2j-security-preflight.py), source commit `c39b2fa23beadd4205c4d84d466cbce1f73bcfa4`, Git blob `5181e324fc011f15b2febf43880c2a9a4f75aa27`. Helper validates private four-role publication journal and tool availability; source syntax and two new isolated synthetic tests PASS. No owner preflight executed, no scans or Cloud writes. DO NOT repeat A2J builds, local OFF tests, four published pushes, legacy H2AJ/H2AK scans, VPC/IAM checks; production and hosted OFF/HOLD. Next only newly authorized exact digest-specific SBOM/Grype and independent provenance review; keep deployment manifest unchanged and `executionAllowed:false`.
+
 ## 2 Dec 2026 21:15 IST — OWNER A2J FOUR REGISTRY PUBLICATION SUCCESS (do not repeat)
 
 Owner's root WSL screenshot of the **corrected SHA-pinned source** `f40be980461052bdc7f48958895c1c7a30e47c75` shows `A2J_PRIVATE_SUMMARY=VERIFIED`, three Python SHA256 files `OK`, `A2J_SOURCE_AND_HASHES=VERIFIED`, then a successful terminal JSON `outcome: FOUR_PUBLISHED_SECURITY_HOLD`, `sourceRevision: ce36252695a94b06322d087255a8709d953f59b5`, `production: OFF`, and all four new per-role digest strings below. The publisher's own code requires per-role exact local A2J ID, explicit default-OFF config and post-push tag/digest/config readbacks before returning this outcome. This is **owner-host runner success evidence**, not a new assistant-executed independent registry/provenance/security scan.

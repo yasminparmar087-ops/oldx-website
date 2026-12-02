@@ -38,3 +38,34 @@ Owner explicitly replied **"ha manjuri chhe"** to exactly one separate A2O **Med
 - **Not authorized**: Docker builds, pulls, pushes, Syft/Grype, Cosign/signatures/attestations, other role GETs, Cloud Run/IAM/Firebase/KMS/Billing/network changes, production release. On partial/STOP, preserve new marker and do NOT rerun; independently diagnose and seek new approval for any materially different operation.
 
 **State NOW:** `A2O_OWNER_APPROVED_LOCAL_RUN_PENDING`; A2O real registry status unknown; cryptographically verified provenance UNKNOWN. `STEP05=ACTIVE`, `PRODUCTION=OFF`, G2/G4/G8/hosted/security/provenance HOLD.
+
+## 2 Dec 2026 ~23:12 IST — Owner actual A2O single-Mediator response-shape GET SUCCESS; prior failure explained
+
+**Owner WSL terminal screenshot** demonstrates:
+```text
+A2O_GITHUB_SOURCE_HASHES=PASS
+A2O_PYTHON_SYNTAX=PASS
+Ran 9 tests in 0.002s
+OK
+A2O_FOCUSED_TESTS=PASS
+A2O_ONE_SHOT_MARKER=CONSUMED
+A2O_MEDIATOR_READ_ONLY_START
+A2O_SCHEMA_VERSION_2=True
+A2O_OCI_INDEX_MEDIA=True
+A2O_MANIFESTS_SHAPE=NULL
+A2O_MANIFEST_COUNT=NOT_APPLICABLE
+A2O_ONE_MEDIATOR_HTTP_READ=COMPLETE_SHAPE_ONLY
+A2O_SIGNATURE_AND_BUILD_PROVENANCE=UNVERIFIED
+A2O_NO_WRITES_NO_SCANS_NO_DOCKER_PRODUCTION_OFF
+A2O_COMMAND_EXIT_SUCCESS
+```
+
+**Interpretation:** The *one* Mediator OCI v1.1 referrers GET returned HTTP 200 with parseable schema-v2/OCI-index-mediaType JSON containing `"manifests": null`. This **exactly explains** original A2N `REFERRERS_DESCRIPTORS_INVALID` guard rejecting a non-list `manifests` value. `null` is NOT an OCI-spec-compliant empty array `[]`; it is **not proof** of zero referrers, no signatures, or trusted build provenance, and is not a reason to rebuild/push images. Current independent signed A2J provenance is **UNVERIFIED**. Source-specific result pertains **only to Mediator**; no new Gateway, Backend, or Reader registry calls.
+
+External cross-check (source-only): [OCI Distribution Spec 1.1.1](https://specs.opencontainers.org/distribution-spec/) says an empty referrers result MUST have an empty manifest list, and [oras-dotnet issue #398](https://github.com/oras-project/oras-dotnet/issues/398) (opened June 25 2026) describes another registry returning `"manifests": null` instead of `[]` and clients handling it poorly. That is a **similar class of interoperability discrepancy**, not proof that the cause at this private Artifact Registry instance is identical or that it has no referrers.
+
+**One-shot disposition:** A2N `/root/.oldx-step05-a2n-four-referrers-readonly-once-20261202` **CONSUMED PARTIAL STOP**, A2O `/root/.oldx-step05-a2o-mediator-shape-once-20261202` **CONSUMED SUCCESS**. Preserve BOTH markers. DO NOT rerun A2N/A2O, delete marker, re-fetch Mediator same endpoint, or re-run earlier A2J builds/pushes or A2L Syft/Grype.
+
+**Fastest distinct next path (A2P proposal, source-only; NOT approved/executed):** Instead of repeating OCI `/referrers`, use Google Artifact Registry's **separate official** Attachments List API to query metadata associated with the four exact immutable A2J image targets. Docs: [attachments.list](https://docs.cloud.google.com/artifact-registry/docs/reference/rest/v1/projects.locations.repositories.attachments/list) (REST GET with optional `target` filter, `artifactregistry.attachments.list` permission and pagination) and [gcloud artifacts attachments list --target](https://docs.cloud.google.com/sdk/gcloud/reference/artifacts/attachments/list). Distinct provider API, can be batched into one bounded owner-executed read-only operation with no Docker/Syft/Grype or image-content transfer. Scope and fresh owner consent required before any additional private-cloud read, and results need strict target/digest/page completeness validation. The Attachments API covers artifacts represented as Artifact Registry attachments; zero attachments does **not** prove absence of other signature channels (legacy Cosign tags, OCI referrers, off-registry provenance), and even nonzero listings are not cryptographically verified signatures.
+
+**Current:** `A2O=CONSUMED_SUCCESS_NULL_MANIFESTS`, `A2P=SOURCE_ONLY_OPTION_NOT_AUTHORIZED`, `STEP05=ACTIVE`, `A2J_PUBLISH/A2L_SCANS=COMPLETE_NO_REPEAT`, `G2/G4/G8/PROVENANCE/HOSTED=HOLD`, `PRODUCTION=OFF`.

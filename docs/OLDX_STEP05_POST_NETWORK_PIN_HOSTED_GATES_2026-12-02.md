@@ -36,3 +36,20 @@ Official sources:
 ## Next exact safe action
 
 Perform **one** consolidated *source-only* evaluation of existing `roles/run.serviceAgent` evidence and whether a narrow new read-only project IAM role projection is truly required, plus DNS/egress destination assumptions. If current evidence cannot resolve the service-agent question, request owner approval for **one minimal read-only service-agent identity/role existence query**. Never re-run full H2Z project IAM historical snapshot or adjust IAM blindly. No new cloud mutation is authorized by this source pin. Prefer Codex for genuinely multi-file Docker/registry/source-provenance tooling once the missing inputs are explicit, not for re-running completed local builds.
+
+## 2 Dec 2026 ~19:51 IST — Cloud Run Service Agent direct role PRESENT_UNCONDITIONAL (owner actual read-only PASS)
+
+The owner ran the **single new targeted** WSL-native isolated SDK project IAM policy read, projecting only whether the exact same-project Google-managed Cloud Run service-agent principal `service-38472235077@serverless-robot-prod.iam.gserviceaccount.com` is a member of `roles/run.serviceAgent` at project `oldx-staging`. Terminal screenshot shows:
+
+```text
+PROJECT=oldx-staging
+IAM_POLICY_VERSION=3
+SERVICE_AGENT_RUN_ROLE=PRESENT_UNCONDITIONAL
+IAM_CHECK=READ_ONLY_FINISHED
+IAM_CHANGES=NONE
+PRODUCTION=OFF
+```
+
+**Conclusion:** The named Service Agent has a directly present, unconditioned `roles/run.serviceAgent` binding on the project in the owner-read snapshot. The specific *missing service-agent role* hypothesis is **resolved**; do NOT grant duplicate `roles/run.serviceAgent` or `roles/compute.networkUser` to application runtime identities based on the old H2Z 403. Prior H2Z direct project binding-count read and this new exact role-membership projection serve distinct purposes and need **NO repeat**. The snapshot does not prove the deployer can `iam.serviceAccounts.actAs` on all four runtime SAs, confirm service-agent effective permissions under org policy, or establish VPC routing/health. No IAM policy was changed. This is owner-host screenshot evidence; no assistant cloud mutation.
+
+**Release dependency update:** Service-agent *direct role membership* ✅ (closed); dedicated VPC/subnet/PGA ✅ (previously closed); A2J four-role local OFF runtime ✅ (previously closed). **Still open**: (a) actual deployment identity and service-specific `iam.serviceAccounts.actAs`/deployment scope; (b) trusted numeric version config/trust/cursor mounts and scoped Invoker; (c) four new immutable published Linux/amd64 OCI child digests plus independent provenance/security verification — local A2J image IDs are not substitutes; (d) private route/egress and internal-only HTTP runtime; (e) enabled bounded synthetic seller/buyer acceptance, G2/G4/G8/security/production HOLD. Avoid any broad re-audit of project IAM or repeated Docker/npm/Cloud probes. Official references: https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc , https://docs.cloud.google.com/run/docs/configuring/services/service-identity .

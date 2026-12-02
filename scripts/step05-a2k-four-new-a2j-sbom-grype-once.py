@@ -97,9 +97,8 @@ def preflight():
         need(hashlib.sha256(binary.read_bytes()).hexdigest() == digest,
              "SCANNER_BINARY_HASH_CHANGED")
     owned(DOCKER, executable=True)
-    need(hashlib.sha256(DOCKER.read_bytes()[:4]).digest() is not None,
-         "LOCAL_DOCKER_MISSING")
-    need(DOCKER.open("rb").read(4) == b"\x7fELF", "DOCKER_NOT_LINUX_ELF")
+    with DOCKER.open("rb") as stream:
+        need(stream.read(4) == b"\x7fELF", "DOCKER_NOT_LINUX_ELF")
     need(os.stat(ROOT).st_uid == 0, "ROOT_OWNER_MISMATCH")
     import shutil
     need(shutil.disk_usage(ROOT).free >= 2 * 1024**3, "FREE_ROOT_DISK_LOW")

@@ -1,4 +1,7 @@
 # Bajuto / OLDX — Step05 A2R: exact five-call read-only deployer permissions (SOURCE READY)
+
+> **3 Dec 2026 owner PREMARKER STOP / corrected fast path:** The source blob and 11 tests below document the **initial** A2R proposal, not the latest corrected runner. Owner WSL executed hashes+11 tests PASS, then hit `PINNED_OWNER_PYTHON_MISSING` **before** its A2R one-shot marker and before any A2R IAM API call. The current same-path runner has blob `b2f5e625742a3555d12020da0b146ba8c587270c`; 4 NEW recovery tests blob `f85b080659626adc7789a0ccf545e78819252088` are source ready, not yet owner-run. See [canonical A2R incident and no-repeat correction](OLDX_STEP05_A2R_PREMARKER_PYTHON_STOP_FASTPATH_2026-12-03.md); no bundled-Python reinstall, no A2J/A2L/A2N/A2O/A2P repeats.
+
 **Date:** 3 December 2026 (IST) | **Branch:** `security-hardening-review` | **Production:** OFF / NO-GO
 
 ## What was done now (source-only; NO owner-cloud execution)

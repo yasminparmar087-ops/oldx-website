@@ -15,3 +15,19 @@ Independent signed build provenance, G2/G4/G8 remaining CVE policy, staging host
 ## Owner decision — 2 Dec 2026 ~22:14 IST (Task 33 continuation)
 
 Owner replied `manjuri chhe` after the A2L selective recovery proposal. **Approved exactly one owner-local A2L run**: reuse already hash-verified Mediator SBOM without repeating Mediator Syft; Grype only on saved Mediator SBOM; new Syft+Grype for Gateway, Backend and Reader; retain separate consumed A2L one-shot marker and private per-role scan evidence. Run nine NEW focused offline tests and syntax/hash checks before entering the one-shot scan. Do not repeat A2J build/push, consumed A2K or completed Mediator Syft; no automatic retry on any partial/consumed A2L attempt. No cloud, IAM, Firebase, hosted, or production enablement approved. Current state **A2L_APPROVED_OWNER_WSL_EXECUTION_PENDING**, not scan PASS. Runner Git blob `9c0976b7a17cd9c1727967cbd2a17006b07191b7`; test blob `40fbfeb444c045537319d5c52b39edc932359327`; pinned source revision `1653481aed6a1fdc3c682330534f15f6ff0b2284`. G2/G4/G8/independent provenance/hosted HOLD, production OFF.
+
+## 2 Dec 2026 22:22 IST — Owner screenshot: A2L selective run ACTUAL SUCCESS; scans completed, risk review pending
+
+Owner's WSL root screenshot shows `A2L_GITHUB_SOURCE_HASHES=PASS`, `A2L_PYTHON_SYNTAX=PASS`, nine focused offline tests `Ran 9 tests ... OK`, `A2L_FOCUSED_TESTS=PASS`, then these four fresh A2J-image-local security report summaries:
+
+| Role | Syft packages | Grype matches | HIGH | CRITICAL |
+| --- | ---: | ---: | ---: | ---: |
+| mediator | 86 | 57 | 18 | 0 |
+| gateway | 16 | 57 | 18 | 0 |
+| backend | 202 | 57 | 18 | 0 |
+| reader | 16 | 57 | 18 | 0 |
+
+Terminal ends with `A2L_RESULT=REUSED_MEDIATOR_SBOM_FOUR_GRYPE_THREE_NEW_SYFT_COMPLETE_SECURITY_HOLD`, `CLOUD_ACTIONS=NONE PRODUCTION=OFF`, `A2L_COMMAND_EXIT_SUCCESS`, shell prompt returned. Intermediate `DEFAULT_OFF_EXPLICIT_A2L_OWNER_APPROVAL_REQUIRED` comes from offline test of guard; not an execution failure. This is **owner terminal screenshot evidence**, not an independent reading of all private per-role files. Existing saved Mediator SBOM was reused; all four Grype analyses completed; the other three new Syft outputs completed. **A2L consumed SUCCESS — DO NOT EXECUTE IT AGAIN**, do not remove any A2K/A2L markers or repeat build/push/scan.
+
+Crucial caveat: identical counts (57 matches, 18 HIGH, 0 CRITICAL) across four packages counts (86, 16, 202, 16) require a **read-only comparison of saved `/root/oldx-step05-a2l-selective-new-a2j-scan-evidence-20261202/{role}.grype.json` report IDs, affected packages and database metadata** before any vulnerability/risk disposition. Report counts alone are not policy/security PASS or independent provenance proof. Next action only local file READ of existing reports/journal; no Grype/Syft/Docker/Cloud action or retry. G2/G4/G8, provenance, hosted and production HOLD/OFF; Step05 ACTIVE/NOT COMPLETE.
+

@@ -1,5 +1,19 @@
 # OLDX Agent Instructions
 
+## 2 Dec 2026 ~22:30 IST — A2L owner screenshot FIX TRIAGE ACTUAL COMPLETE; official Debian cross-check
+
+**Observed in owner WSL screenshot** using prior saved Mediator `mediator.grype.json` ONLY: `REPORT_MATCHES=57`, `HIGH_MATCHES=18`, `DISTINCT_HIGH_CVES=12`, `GRYPE_DB_METADATA_KEYS=['providers','status']`, all 12 vulnerabilities output `FIX_STATE=wont-fix` and `FIX_VERSIONS=NONE_REPORTED`, end marker `READ_ONLY_HIGH_FIX_TRIAGE=COMPLETE` / `NO_SCAN_NO_BUILD_NO_CLOUD_ACTION`. This is **Grype's existing local database classification**, not proof permanent unfixed status or project-level risk acceptance; local DB is from 2026-11-28, valid at prior readiness check.
+
+HIGH breakdown: **GCC14** `CVE-2026-102010` + `CVE-2026-95619` (4 binary packages for each = 8 matches; installed `14.2.0-19`); **OpenSSL** `CVE-2026-107493`, `107494`, `107496`, `121482`, `124709`, `84786`, `88823`, `95691`, `95692` (9 matches; `libssl3t64=3.5.9-1~deb13u1`); **glibc** `CVE-2026-84243` (1 match; `libc6=2.41-12+deb13u5`). All four roles previously showed the same 18 package-version HIGH signatures; do not infer four times separate remediation.
+
+**Read-only external cross-check on 2026-12-02 using official Debian Security Tracker:** 
+- https://security-tracker.debian.org/tracker/source-package/gcc-14: Trixie `14.2.0-19` lists both `102010` and `95619` as vulnerable/no DSA, while newer forky/sid source versions are marked fixed. Do not substitute a testing/unstable package into current image by default.
+- https://security-tracker.debian.org/tracker/source-package/openssl: all nine listed above are vulnerable in Trixie (no DSA, postponed); individual issues require their own applicability review.
+- https://security-tracker.debian.org/tracker/source-package/glibc: `CVE-2026-84243` Trixie vulnerable/no DSA; sid fixed. **No vetted Trixie package-only immediate fix verified for these 12**; not a universal future/no-fix claim.
+- Reports' `descriptor.db` has `providers,status` keys, explaining earlier `DB_SCHEMA=None/DB_BUILT=None` in simplified reader; no scan or DB failure inferred.
+
+**Decision:** freeze successfully consumed A2J build/publish and A2L SBOM+Grype evidence. NO more duplicate local scans/rebuilds/pushes, no dependency upgrades in existing candidate, do NOT waiver all HIGH solely based on `wont-fix`. Separate source-only applicability/risk review and independent build provenance gate remain open. For speed, advance **other unproven Step05 gates in parallel**, by read-only/source-only inventory of independent attestation, exact service IAM/Invoker, numeric pinned secrets/controller trust and internal run.app/VPC routing; request explicit scoped approval before any cloud mutation, hosted enablement, synthetic write or production action. G2/G4/G8/security/hosted HOLD; production OFF, Step05 ACTIVE.
+
 ## 2 Dec 2026 ~22:26 IST — Owner A2L saved Grype four-role READ-ONLY comparison ACTUAL PASS; 18 HIGH common signatures
 
 Owner root WSL screenshot executed the prior read-only Python comparison on the four **already-saved** A2L Grype JSON reports; no Syft/Grype/Docker/Cloud runs. Each report shows 57 total Grype matches and 18 HIGH, and `ALL_FINDING_SIGNATURES_EQUAL=True`, `HIGH_SIGNATURES_EQUAL=True`, `SHARED_UNIQUE_HIGH_FINDINGS=18`, `{MEDIATOR,GATEWAY,BACKEND,READER}_ROLE_ONLY_HIGH=0`. These comparisons mean equality of the **(CVE ID, severity, artifact name, artifact version)** tuples; NOT bytewise equality of reports or verified common-layer provenance. Report file SHA256 prefixes differ (mediator `b55226fd0069c832`, gateway `193d0e0f2131fe0d`, backend `4fb3da6741c58cf9`, reader `72689a3184d669ef`). Script printed `DB_SCHEMA=None DB_BUILT=None` from a narrow field lookup; earlier Grype report parser required nonempty `descriptor.db`, so **do not infer database missing or invalid**. Scanned packages 86/16/202/16 and four Grype reports already completed; no repeat.

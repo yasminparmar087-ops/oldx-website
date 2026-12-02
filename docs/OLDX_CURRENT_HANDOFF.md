@@ -1,5 +1,18 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 2 Dec 2026 21:32 IST — owner located exact existing native scanner binaries, SHA and ownership (NO REINSTALL)
+
+Owner root WSL screenshot of four **read-only stat/file/sha256sum results**, not a scanner execution:
+
+| Source | Owner/mode | SHA256 | Observation |
+|---|---|---|---|
+| `/root/oldx-step05-scan-recovery-20261124T123515Z/tools/grype` | 1001:1001 / 700 | `30f8f7de5dda71952a20d4955034d30a081a5d10e6bd00d67ce78b56fd0251dc` | native x86-64 static ELF; same hash as old G2 copy |
+| `/root/oldx-step05-scan-recovery-20261124T123515Z/tools/syft` | 1001:1001 / 700 | `de3982edbbc250c4a40764c7b1f30bbf54b681f9b99391ee6b85bfdfa5dd4ffe` | native x86-64 static ELF, historically used in H1A 25 Nov |
+| `/root/oldx-tools/grype-v0.122.1/grype` | 0:0 / 755 | `322a7893c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d42866` | root-owned native x86-64 static ELF; previous official Grype v0.122.1 release archive checksum was separately pinned; **archive hash differs from extracted binary** |
+| `/root/.oldx-g2-tools/grype` | 1001:1001 / 700 | `30f8f7de5dda71952a20d4955034d30a081a5d10e6bd00d67ce78b56fd0251dc` | same bytes as recovered Grype |
+
+Historical [H1A source receipt](OLDX_STEP05_MAXIMUM_SAFE_SOURCE_EXECUTION_RECEIPT_2026-11-25.md) records the *same recovered directory* with successful Syft 1.57.1 and Grype 0.121.3 scans as of Nov 25; [H2AK Grype official release receipt](OLDX_STEP05_H2AK_PREWRITE_STOP_MISSING_LINUX_GRYPE_VERIFIED_INSTALL_2026-11-28.md) records archived v0.122.1 tar checksum and local install. Present binary versions have **not been rerun in this screenshot**, and their computed hashes are file identity, not independent publisher signatures. Prefer existing root-owned pinned Grype and current historical Syft; do not reinstall/apt or run nonroot-owned Syft directly as root without a protected/hash-verified local copy. Next targeted safe action: one SHA-guarded, no-network version and Grype database-readiness check. After confirmation, one new current A2J-digest-only SBOM/Grype scan with fresh one-shot marker and private receipts; do not repeat old H1A/H2AK images or Docker build/push. No scan, Cloud action or production GO occurred; G2/G4/G8/security/hosted HOLD, production OFF.
+
 ## 2 Dec 2026 21:28 IST — Owner located existing native Grype/Syft files; do not reinstall
 
 Following the already-PASS four A2J journal preflight, an owner root WSL **read-only bounded find** returned these tool path candidates: `/root/oldx-step05-scan-recovery-20261124T123515Z/tools/grype`, `/root/oldx-step05-scan-recovery-20261124T123515Z/tools/syft`, `/root/oldx-tools/grype-v0.122.1/grype`, `/root/.oldx-g2-tools/grype`. The earlier `shutil.which` `GRYPE_INSTALLED=NO`/`SYFT_INSTALLED=NO` only reflected PATH, not installation absence. **NO INSTALL, no old scan replay.** Next new action: one read-only file type/ownership/mode/SHA256 inventory for the exact paths, confirm official/pinned provenance where available, then reuse acceptable binaries to run one new strictly digest-bound A2J security scan (separate marker/evidence), NOT the prior H2AK old-source scan. Prior Grype 0.122.1 release tarball SHA256 `f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538` in `docs/OLDX_STEP05_H2AK_PREWRITE_STOP_MISSING_LINUX_GRYPE_VERIFIED_INSTALL_2026-11-28.md` is **an archive checksum, not an expected extracted binary checksum**. Never compare raw binary SHA256 with that archive checksum. A2J source/digest publication PASS and journal PASS remain NO REPEAT; G2/G4/G8/security/hosted HOLD and production OFF.

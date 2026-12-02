@@ -117,7 +117,14 @@ def call(argv, env, timeout, outfile=None):
             p = subprocess.run(argv, env=env, stdin=subprocess.DEVNULL,
                                stdout=out, stderr=subprocess.PIPE,
                                timeout=timeout, check=False)
-        need(p.returncode == 0, "SCAN_NONZERO_" + Path(str(argv[0])).name)
+        if p.returncode != 0:
+            # Retain private, bounded first-error evidence; never print raw scanner stderr.
+            with (outfile.parent / (outfile.name + ".stderr")).open("xb") as err:
+                err.write(p.stderr[:65536])
+                err.flush()
+                os.fsync(err.fileno())
+            raise Stop("SCAN_NONZERO_" + Path(str(argv[0])).name
+                       + "_EXIT_" + str(p.returncode))
         need(outfile.stat().st_size > 0 and outfile.stat().st_size < 200 * 1024**2,
              "SCAN_OUTPUT_SIZE_INVALID")
         return b""
@@ -187,6 +194,7 @@ def main(argv):
         env = {"HOME":str(ROOT), "PATH":"/usr/bin:/bin",
                "DOCKER_HOST":"unix:///var/run/docker.sock",
                "SYFT_CHECK_FOR_APP_UPDATE":"false",
+               "SYFT_SOURCE_IMAGE_DEFAULT_PULL_SOURCE":"docker",
                "GRYPE_CHECK_FOR_APP_UPDATE":"false",
                "GRYPE_DB_AUTO_UPDATE":"false"}
         # Inspect all four exact local images BEFORE consuming the scan marker.

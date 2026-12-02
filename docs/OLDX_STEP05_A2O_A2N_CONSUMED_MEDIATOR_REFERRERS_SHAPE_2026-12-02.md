@@ -27,3 +27,14 @@ The new runner is **DEFAULT OFF** unless passed `--owner-approve-a2o-one-mediato
 If A2O observes non-list `manifests`, record a provider/response mismatch and assess supported alternate **read-only** discovery or official `oras discover` metadata with fresh consent; if `GT_200`, plan bounded pagination; if `LIST <=200`, create a **new** separately approved narrowed scanner only for what A2N did not finish rather than repeating prior A2N. Do not automatically initiate any of these.
 
 **Current:** A2J four published PASS/no-repeat; A2L four scan PASS/18 HIGH 12 CVE unresolved; A2N consumed partial STOP; A2O source-only prepared; independent provenance, G2/G4/G8, hosted and production HOLD/OFF.
+
+## Owner decision — 2 December 2026 — A2O one-Mediator read-only shape GET APPROVED; execution pending
+
+Owner explicitly replied **"ha manjuri chhe"** to exactly one separate A2O **Mediator-only OCI referrers response-shape metadata GET**, after the already-consumed A2N first-Mediator format STOP. This grants **one NEW narrowly scoped root WSL operation**, **not an A2N retry**. A2N marker remains consumed. Approved boundaries:
+
+- Source pinned to immutable Git commit `e3267b3d4260f1b2955d62251a21800db7affdf1`. Frozen source script `scripts/step05-a2o-mediator-referrers-shape-readonly.py` Git blob `53a29b85761642bb64626295b800b64b75d51544`; nine-test file `scripts/step05-a2o-mediator-referrers-shape-readonly.test.py` Git blob `d0b950cefc526b9d520ef39d3c0481ee3c7bd2f0`. Both read back at pinned revision and MATCH verified hashes.
+- Before any auth/network: hash-verify exact pinned source/test files, AST-check, run **nine only new offline tests**, assert old A2N marker present and root-private, new A2O marker absent; atomically create separate root-owned 0600 `/root/.oldx-step05-a2o-mediator-shape-once-20261202` marker with fsync. No old marker deletion/reset.
+- After marker consumption: use the existing WSL-native isolated Google Cloud SDK auth, at most **one HTTPS GET** for the **Mediator A2J child digest** `sha256:11b258e2ccabf5982dec192830cd6f168f70c269aabd7700112f987b704749d0` at its fixed OCI 1.1 referrers URL. Output only bounded booleans `schemaVersion==2`, `OCI index media type`, `manifests` shape missing/null/list/object/string/other, and list count 0..200 or GT_200. No raw token or JSON. Local SDK auth cache may refresh. No redirects/retries.
+- **Not authorized**: Docker builds, pulls, pushes, Syft/Grype, Cosign/signatures/attestations, other role GETs, Cloud Run/IAM/Firebase/KMS/Billing/network changes, production release. On partial/STOP, preserve new marker and do NOT rerun; independently diagnose and seek new approval for any materially different operation.
+
+**State NOW:** `A2O_OWNER_APPROVED_LOCAL_RUN_PENDING`; A2O real registry status unknown; cryptographically verified provenance UNKNOWN. `STEP05=ACTIVE`, `PRODUCTION=OFF`, G2/G4/G8/hosted/security/provenance HOLD.

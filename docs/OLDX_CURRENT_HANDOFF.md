@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 2 Dec 2026 ~23:05 IST — owner A2N PARTIAL STOP (consumed); A2O SOURCE READY only, 9 new offline PASS
+
+Owner WSL A2N screenshot: GitHub hashes PASS, Python syntax PASS, nine owner-host offline tests PASS, A2N **one-shot marker CONSUMED**, then `STOP_A2N_NO_AUTO_RETRY_REFERRERS_DESCRIPTORS_INVALID`. A2N never completed; **do not rerun A2N or reset/delete marker**. Source proves first Mediator HTTPS GET returned status 200 with parseable JSON `schemaVersion=2`, OCI index mediaType correct, but `manifests` **not a list or more than 200 entries**. No Mediator role completion line, so Gateway/Backend/Reader were **not reached**; signature presence and provenance UNKNOWN. No Docker/build/scan/deploy/mutation. Canonical diagnosis [A2O receipt](OLDX_STEP05_A2O_A2N_CONSUMED_MEDIATOR_REFERRERS_SHAPE_2026-12-02.md).
+
+Prepared separate **DEFAULT-OFF A2O only-one-Mediator response-shape** script `scripts/step05-a2o-mediator-referrers-shape-readonly.py`, Git blob `53a29b85761642bb64626295b800b64b75d51544`; nine focused NEW offline cases in `scripts/step05-a2o-mediator-referrers-shape-readonly.test.py`, Git blob `d0b950cefc526b9d520ef39d3c0481ee3c7bd2f0`. Local Python syntax and 9/9 focused tests PASS; GitHub exact source readbacks MATCH; **owner real A2O WSL/registry execution NOT AUTHORIZED and NOT RUN**. Future one fresh owner authorization is required for at most ONE fixed HTTPS GET of current Mediator referrers shape (missing/null/list/other/count), new independent one-shot marker before auth, no redirects/retries/token/response-body disclosure, no old completed work. All current A2J 4 digests/scan evidence no-repeat; G2/G4/G8/security/provenance/hosted HOLD, Production OFF.
+
 
 ## Owner actual WSL A2N result — 2 December 2026 ~23:05 IST — one-shot CONSUMED; first OCI response 200, schema/array STOP
 

@@ -79,7 +79,7 @@ def safe_journal():
              and H64.fullmatch(after.get("configDigest",""))
              and re.fullmatch(r"[a-f0-9]{64}", after.get("sourceProvenanceSha256","")),
              "ROLE_CHILD_LOCAL_BINDING_DRIFT")
-        result[role] = {"imageId":local, "child":digest,
+        result[role] = {"imageId":local, "localTag":before["ref"], "child":digest,
                         "configDigest":after["configDigest"],
                         "provenance":after["sourceProvenanceSha256"]}
     need(len({x["imageId"] for x in result.values()}) == 4,
@@ -131,6 +131,10 @@ def image_check(role, record, env):
                 "image", "inspect", record["imageId"]], env, 40)
     images = json.loads(raw)
     need(isinstance(images, list) and len(images) == 1, "EXACT_IMAGE_REQUIRED")
+    tagged = json.loads(call([str(DOCKER), "--host=unix:///var/run/docker.sock",
+        "image", "inspect", record["localTag"]], env, 40))
+    need(isinstance(tagged, list) and len(tagged) == 1
+         and tagged[0].get("Id") == record["imageId"], "LOCAL_PUBLISHED_TAG_ID_DRIFT")
     image = images[0]
     config = image.get("Config") or {}
     labels = config.get("Labels") or {}
@@ -156,9 +160,9 @@ def write_journal(log, row):
 def parse_sbom(path, record):
     obj = json.loads(path.read_bytes())
     arts = obj.get("artifacts")
-    need(isinstance(arts, list), "SYFT_PACKAGES_NOT_FOUND")
+    need(isinstance(arts, list) and len(arts) > 0, "SYFT_PACKAGES_NOT_FOUND")
     user = (((obj.get("source") or {}).get("target") or {}).get("userInput") or "")
-    need(record["imageId"] in user, "SYFT_SOURCE_IMAGE_ID_MISMATCH")
+    need(record["localTag"] in user, "SYFT_SOURCE_LOCAL_TAG_MISMATCH")
     return len(arts)
 
 def parse_grype(path):
@@ -199,7 +203,8 @@ def main(argv):
                      "childDigest":rec["child"],"imageId":rec["imageId"]})
                 sbom = OUT / (role + ".syft.json")
                 grype = OUT / (role + ".grype.json")
-                call([str(SYFT),"scan","docker:"+rec["imageId"],
+                image_check(role, rec, env)
+                call([str(SYFT),"scan","docker:"+rec["localTag"],
                       "--scope","squashed","-o","syft-json"],env,600,sbom)
                 pkgs=parse_sbom(sbom,rec)
                 write_journal(journal, {"role":role,"phase":"SBOM_COMPLETE",

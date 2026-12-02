@@ -70,3 +70,19 @@ A deeper **GitHub source-history** audit recovered an older actual, successful f
 The **CURRENT A2J local PASS** is sourced from `ce36252695a94b06322d087255a8709d953f59b5` (2 Dec), not H2AJ's earlier `f567...`. The exact GitHub `compare/f567aa6c...ce362526` reports 140 commits ahead and includes **material changes** to all four `deployment/four-role/Dockerfile.*`, their `.dockerignore` files and `functions/staging-marketplace/four-role/server.mjs`. It therefore does **not** establish binary/source equivalence between earlier H2AJ registry images and the fixed A2J runtime. **Do not fill manifest's `UNKNOWN_NEW_CHILD_IMAGE` with H2AJ digests without an explicit signed source-version equivalence and target risk check.** Conversely, do not reflexively rebuild/re-push four images that are already present for older immutable source. First execute **one narrow source-only Docker COPY/build-context + entrypoint compatibility diff** from frozen H2AJ against verified A2J and choose evidence-backed reuse or one truly distinct current-source image publication. No one-shot runner or Cloud mutation is authorized by this documentation update.
 
 Conclusion: **historical published four-image evidence PASS**; **current-source matching hosted four-image provenance still OPEN**. This is a version-compatibility gate, not a claim that four private registry images never existed.
+
+
+## 2 Dec 2026 — Targeted historical H2AJ vs A2J source compatibility check: old images NOT interchangeable by default
+
+A *source-only* exact GitHub read of the immutable H2AJ built source `f567aa6ccef7a71b6032dc1bdb9f2bcf0a8587d4` and the later A2J owner-verified source `ce36252695a94b06322d087255a8709d953f59b5` compared the **five decisive files** directly, not only commits/metadata:
+- `deployment/four-role/Dockerfile.mediator`: CHANGED.
+- `deployment/four-role/Dockerfile.gateway`: CHANGED.
+- `deployment/four-role/Dockerfile.backend`: CHANGED.
+- `deployment/four-role/Dockerfile.reader`: CHANGED.
+- `functions/staging-marketplace/four-role/server.mjs`: CHANGED.
+
+One representative Dockerfile: historical `COPY --chmod=0444`; later `COPY --chmod=0555` and explicit `ENV OLDX_H2AH_ENABLED=false` were added, with additional COPY policy differences. The HTTP server's later version adds fail-closed `bound()` state handling and new bounded graceful shutdown function; the older version lacks those exact safety/cleanup semantics. Consequently, H2AJ images cannot be **asserted** to contain or prove the patched A2J executable semantics, even though their registry manifests are real and immutable. **Do not silently deploy the old four H2AJ digests as A2J-compliant code.** Their publication and old source provenance remain PASS (NO REPEAT), but the A2J fixed source is a separate release candidate.
+
+This targeted compatibility finding justifies preparing **a source-pinned new four-image publication** for the corrected current source *only after separate explicit Owner approval and a new distinct one-shot plan*. Such future builds are **not** repetitions of H2AJ (they must have a new source revision, digest and child provenance), but should reuse existing frozen bases, package lock, COPY manifest, installed tools, A2J PASS evidence; avoid rerunning A2J health/replay suites, old image scans, KMS/IAM or registry searches. Only changed-scope security/provenance checks apply. No build/push/Cloud write has been done during this comparison; `executionAllowed:false` remains unchanged.
+
+**Next pre-publication preparation (source-only):** one Codex batch to generate a SHA-guarded, zero-default OFF four-role immutable build/push plan against the exact A2J fixed source and one new release receipt protocol; no execution until independently authorized. Verify project, four distinct role targets, locked package/entrypoint, local / OCI child mapping, exact one-shot markers and rollback; do not invent output digests.

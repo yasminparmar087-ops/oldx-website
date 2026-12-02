@@ -9,8 +9,8 @@
   "dependencyBuilder": "node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54",
   "network": {
     "topology": "same-project Direct VPC egress, all-traffic, subnet Private Google Access, default run.app HTTPS",
-    "vpc": "UNKNOWN_EXACT_EXISTING_OR_SEPARATELY_APPROVED",
-    "subnet": "UNKNOWN_EXACT_ASIA_SOUTH1",
+    "vpc": "oldx-c2-staging-private-vpc",
+    "subnet": "oldx-c2-staging-asia-south1",
     "ingress": "internal",
     "vpcEgress": "all-traffic",
     "privateGoogleAccessRequired": true,
@@ -57,7 +57,7 @@
                 "autoscaling.knative.dev/minScale": "0",
                 "autoscaling.knative.dev/maxScale": "1",
                 "run.googleapis.com/vpc-access-egress": "all-traffic",
-                "run.googleapis.com/network-interfaces": "[{\"network\":\"UNKNOWN_VPC\",\"subnetwork\":\"UNKNOWN_SUBNET\"}]"
+                "run.googleapis.com/network-interfaces": "[{\"network\":\"oldx-c2-staging-private-vpc\",\"subnetwork\":\"oldx-c2-staging-asia-south1\"}]"
               }
             },
             "spec": {
@@ -178,7 +178,7 @@
                 "autoscaling.knative.dev/minScale": "0",
                 "autoscaling.knative.dev/maxScale": "1",
                 "run.googleapis.com/vpc-access-egress": "all-traffic",
-                "run.googleapis.com/network-interfaces": "[{\"network\":\"UNKNOWN_VPC\",\"subnetwork\":\"UNKNOWN_SUBNET\"}]"
+                "run.googleapis.com/network-interfaces": "[{\"network\":\"oldx-c2-staging-private-vpc\",\"subnetwork\":\"oldx-c2-staging-asia-south1\"}]"
               }
             },
             "spec": {
@@ -299,7 +299,7 @@
                 "autoscaling.knative.dev/minScale": "0",
                 "autoscaling.knative.dev/maxScale": "1",
                 "run.googleapis.com/vpc-access-egress": "all-traffic",
-                "run.googleapis.com/network-interfaces": "[{\"network\":\"UNKNOWN_VPC\",\"subnetwork\":\"UNKNOWN_SUBNET\"}]"
+                "run.googleapis.com/network-interfaces": "[{\"network\":\"oldx-c2-staging-private-vpc\",\"subnetwork\":\"oldx-c2-staging-asia-south1\"}]"
               }
             },
             "spec": {
@@ -436,7 +436,7 @@
                 "autoscaling.knative.dev/minScale": "0",
                 "autoscaling.knative.dev/maxScale": "1",
                 "run.googleapis.com/vpc-access-egress": "all-traffic",
-                "run.googleapis.com/network-interfaces": "[{\"network\":\"UNKNOWN_VPC\",\"subnetwork\":\"UNKNOWN_SUBNET\"}]"
+                "run.googleapis.com/network-interfaces": "[{\"network\":\"oldx-c2-staging-private-vpc\",\"subnetwork\":\"oldx-c2-staging-asia-south1\"}]"
               }
             },
             "spec": {

@@ -1,5 +1,13 @@
 # OLDX Agent Instructions
 
+## 2 Dec 2026 ~22:26 IST — Owner A2L saved Grype four-role READ-ONLY comparison ACTUAL PASS; 18 HIGH common signatures
+
+Owner root WSL screenshot executed the prior read-only Python comparison on the four **already-saved** A2L Grype JSON reports; no Syft/Grype/Docker/Cloud runs. Each report shows 57 total Grype matches and 18 HIGH, and `ALL_FINDING_SIGNATURES_EQUAL=True`, `HIGH_SIGNATURES_EQUAL=True`, `SHARED_UNIQUE_HIGH_FINDINGS=18`, `{MEDIATOR,GATEWAY,BACKEND,READER}_ROLE_ONLY_HIGH=0`. These comparisons mean equality of the **(CVE ID, severity, artifact name, artifact version)** tuples; NOT bytewise equality of reports or verified common-layer provenance. Report file SHA256 prefixes differ (mediator `b55226fd0069c832`, gateway `193d0e0f2131fe0d`, backend `4fb3da6741c58cf9`, reader `72689a3184d669ef`). Script printed `DB_SCHEMA=None DB_BUILT=None` from a narrow field lookup; earlier Grype report parser required nonempty `descriptor.db`, so **do not infer database missing or invalid**. Scanned packages 86/16/202/16 and four Grype reports already completed; no repeat.
+
+**18 HIGH package-version signatures represent 12 distinct CVE IDs** in screenshot, all shared by role: `CVE-2026-102010` (gcc-14-base/libgcc-s1/libgomp1/libstdc++6), `CVE-2026-107493`, `107494`, `107496`, `121482`, `124709`, `84786`, `88823`, `95691`, `95692` (libssl3t64), `CVE-2026-84243` (libc6), and `CVE-2026-95619` (four gcc packages). Screenshot values: gcc-14 `14.2.0-19`, libssl3t64 `3.5.9-1~deb13u1`, libc6 `2.41-12+deb13u5`. The CVE count is *not* 18 separate IDs or 72 independent root causes. No G2/G4/G8/security/provenance clearance, hosted or production change. A2L is complete/consumed, do not rerun.
+
+**Next only** one local read-only triage of saved Grype reports' actual `descriptor.db` key names, vulnerability `fix.state`/`fix.versions`, and CVE-by-source-package classification, followed by targeted Debian official source tracking / remediation decisions. Do not repeat scans or builds/pushes or assume a shared base without layer-level evidence. Production OFF, Step05 ACTIVE/HOLD.
+
 ## 2 Dec 2026 22:22 IST — Owner screenshot: A2L selective run ACTUAL SUCCESS; scans completed, risk review pending
 
 Owner's WSL root screenshot shows `A2L_GITHUB_SOURCE_HASHES=PASS`, `A2L_PYTHON_SYNTAX=PASS`, nine focused offline tests `Ran 9 tests ... OK`, `A2L_FOCUSED_TESTS=PASS`, then these four fresh A2J-image-local security report summaries:

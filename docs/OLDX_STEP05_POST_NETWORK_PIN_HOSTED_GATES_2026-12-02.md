@@ -1,0 +1,38 @@
+# Bajuto Step 05 — Post-network source pin and remaining hosted gates (2 December 2026)
+
+## New SOURCE-ONLY change (no cloud operation)
+
+The owner had previously performed the authorized one-shot `oldx-staging` network creation. Owner WSL output positively verified project overlap preflight (42 current project ranges, no overlap identified), custom VPC `oldx-c2-staging-private-vpc`, `asia-south1` subnet `oldx-c2-staging-asia-south1` `10.80.72.0/24`, `privateGoogleAccess:true`, post-create VPC/subnet exact identity PASS. See [owner creation receipt](OLDX_STEP05_PRIVATE_STAGING_VPC_SUBNET_OWNER_CREATED_VERIFIED_2026-12-02.md). **Do not create/describe/retest these again to reproduce the same proof.**
+
+This change updated **only six identity field sites** in `deployment/four-role/manifest.json` (ten literal placeholder occurrences):
+- `network.vpc` → `oldx-c2-staging-private-vpc`.
+- `network.subnet` → `oldx-c2-staging-asia-south1`.
+- Four separate role `cloudRunServiceTemplate.spec.template.metadata.annotations["run.googleapis.com/network-interfaces"]` JSON strings → the same VPC/subnet pair.
+
+GitHub readback of the resulting source verified 4/4 role annotations decode to exactly these names and each role's `OLDX_H2AH_ENABLED="false"`. The source-only patch was checked using a strict original-versus-new normalized JSON comparison: **no other manifest JSON values changed**. The entire `executionAllowed:false`, `ingress:"internal"`, `vpcEgress:"all-traffic"`, `publicAccess:false`, pending image child digests, unknown service URLs/revisions, trust/config/cursor secret versions, invoker gates, rollout/approval policy and Node runtime remain unchanged. **No Node execution, Docker, registry, Cloud, IAM, CI or deployment tests were performed.** Network source identities are pinned, **but hosted network connectivity is not verified**.
+
+## Keep these completed gates closed (NO REPEAT)
+
+- A2J four Linux/amd64 local default-OFF role builds, isolated UID65532 runtimes (health200, Product503), exact cleanup/removal PASS, original frozen evidence/markers consumed.
+- Compute API enabled exactly once, owner-verified.
+- Old `default` VPC/subnet prefix/PGA/firewall inventory; no need to touch or modify legacy default network.
+- New dedicated VPC/subnet+PGA one-shot `PRIVATE_STAGING_NETWORK_CREATED_VERIFIED`; marker consumed.
+- Four H2AH service-name NOT_FOUND_OR_NOT_VISIBLE reads; those were under the then owner/account permission view and cannot prove current hosted readiness.
+- Existing separate H2W private OFF Gateway, KMS H2M/H2R signed key version and Gateway access, H2AG separate Reader service account and exact KMS reader roles.
+
+## Genuine new Step05 hosted acceptance dependencies (no artificial A2K replay)
+
+1. **Cloud Run service agent/runtime identities and deploy permissions.** Same-project Direct VPC egress ordinarily relies on the Cloud Run Service Agent's pre-existing `roles/run.serviceAgent`, plus a deploying principal's `roles/run.developer` and `roles/iam.serviceAccountUser` for each configured identity. **Do not automatically grant `roles/compute.networkUser` to the four application SAs**: first distinguish deployer vs service agent vs runtime identity, and check effective scopes/conditions. Historical H2Z direct project IAM v3 read returned counts and a conditional binding, but **did not verify this exact current service-agent binding**. New permission assessment must be separately scoped and read-only before IAM mutation. Source roster is in the existing manifest; no SA recreation.
+2. **Private routing, DNS and egress e2e.** `privateGoogleAccess:true` does not prove run.app internal-to-internal reachability. The configured `internal` ingress requires the source's correct project VPC path, DNS resolution and Invoker IAM. With `all-traffic` and **no NAT**, private Google APIs may work while public dependencies may be blocked; document exact required destinations (Firebase Auth/Firestore/KMS/Google APIs, known HTTP origins), needed DNS and route policy, and avoid automatically enabling Cloud NAT/public ingress. Custom VPC implied deny ingress is not a proof of effective hierarchical policy or service-to-service health.
+3. **Images and source provenance.** All four new role `UNKNOWN_NEW_CHILD_IMAGE` digests and `UNKNOWN_REAL_RUN_APP_URI`/revision placeholders remain unfrozen. A2J only proved locally built Docker IDs (`LOCAL_DOCKER_ID_NOT_PUBLISHED_OCI_PROOF`), not Artifact Registry published, pinned child digests/independent attestation. Before Cloud Run deployment: one tightly bounded immutable source->OCI publication + target-specific security/provenance proof, with distinct owner approval. Do not rebuild the old four A2J images or rerun old unrelated scans; publishing new immutable images is a genuinely new release task.
+4. **Runtime config, per-role secret mounts and invoker edges.** Owner-held numeric secret versions and independent trust controller still require proof; never invent, switch to latest or broaden project-wide Invoker. Existing Firebase/KMS/ledger adapters are already source-implemented, not reason to recreate them.
+5. **Private hosted OFF verification, then approved enabled synthetic acceptance.** Separate approvals for first new private Cloud Run deployment, readonly effective IAM/config verification and isolated OFF HTTP; then bounded 2-actor, 1 Product/1 photo, 20 request, 24 read, 6 sign synthetic staging lifecycle with strict cleanup and recovery. Production remains OFF/NO-GO; G2/G4/G8/security/hosted HOLD.
+
+Official sources:
+- https://docs.cloud.google.com/run/docs/configuring/vpc-direct-vpc
+- https://docs.cloud.google.com/run/docs/securing/private-networking
+- https://docs.cloud.google.com/run/docs/configuring/networking-best-practices
+
+## Next exact safe action
+
+Perform **one** consolidated *source-only* evaluation of existing `roles/run.serviceAgent` evidence and whether a narrow new read-only project IAM role projection is truly required, plus DNS/egress destination assumptions. If current evidence cannot resolve the service-agent question, request owner approval for **one minimal read-only service-agent identity/role existence query**. Never re-run full H2Z project IAM historical snapshot or adjust IAM blindly. No new cloud mutation is authorized by this source pin. Prefer Codex for genuinely multi-file Docker/registry/source-provenance tooling once the missing inputs are explicit, not for re-running completed local builds.

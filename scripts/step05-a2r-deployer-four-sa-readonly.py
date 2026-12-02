@@ -23,7 +23,6 @@ PROJECT = 'oldx-staging'
 OWNER = 'yasminparmar087@gmail.com'
 SDK_ROOT = Path('/root/oldx-tools/native-gcloud-594.0.1/google-cloud-sdk')
 CLI = SDK_ROOT / 'bin/gcloud'
-PY = SDK_ROOT / 'platform/bundledpythonunix/bin/python3'
 CONFIG = Path('/root/oldx-tools/oldx-h1b-g2-20261126-cloudsdk-config')
 MARK = Path('/root/.oldx-step05-a2r-deployer-four-sa-readonly-once-20261203')
 PRIOR = (
@@ -82,8 +81,6 @@ def preflight():
          and not CLI.is_symlink() and CLI.stat().st_uid == 0
          and os.access(CLI, os.X_OK) and CONFIG.is_dir() and not CONFIG.is_symlink(),
          'PINNED_OWNER_SDK_MISSING')
-    need(PY.is_file() and not PY.is_symlink() and PY.stat().st_uid == 0
-         and os.access(PY, os.X_OK), 'PINNED_OWNER_PYTHON_MISSING')
 
 
 def consume_once():
@@ -98,13 +95,16 @@ def consume_once():
 
 def sdk_env():
     env = dict(os.environ)
-    env.update(HOME='/root', CLOUDSDK_CONFIG=str(CONFIG), CLOUDSDK_PYTHON=str(PY),
+    env.update(HOME='/root', CLOUDSDK_CONFIG=str(CONFIG),
                CLOUDSDK_CORE_DISABLE_PROMPTS='1',
                CLOUDSDK_CORE_DISABLE_USAGE_REPORTING='1',
                CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK='1',
                CLOUDSDK_CORE_CHECK_GCE_METADATA='false')
     env.pop('GOOGLE_APPLICATION_CREDENTIALS', None)
     env.pop('CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE', None)
+    # Match previously successful A2P: let the native SDK select installed Python.
+    # Remove inherited stale interpreter overrides; no new SDK/install required.
+    env.pop('CLOUDSDK_PYTHON', None)
     return env
 
 

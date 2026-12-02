@@ -194,7 +194,7 @@ def publish(approved_hash):
         def docker_cmd(*args, timeout=30):
             return command([docker, "--host=unix:///var/run/docker.sock", *args],
                            env=env, timeout=timeout,
-                           log=os.devnull if args[0] == "push" else None)
+                           log=os.devnull if args[0] == "push" and "--help" not in args else None)
 
         api = docker_cmd("version", "--format", "{{.Server.APIVersion}}")
         need(re.fullmatch(r"1\.[0-9]+", api) and int(api.split(".")[1]) >= 46,

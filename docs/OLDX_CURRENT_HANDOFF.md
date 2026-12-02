@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 2 Dec 2026 ~21:40 IST — CORRECTION: owner scanner checksum stop was assistant-transcription error
+
+Owner WSL root screenshot of `sha256sum --check --strict` returned **FAILED for both Syft and Grype and stopped BEFORE secure install/copy or version/DB/scanner execution**. Original *21:32 screenshot*, independently enlarged/read in chat, shows correct exact raw SHA256s for the already-existing files: recovered Syft `de3982edbbc250c4a40764c7b1f30bbf54b681f9b99391ee6b85bfdfa5d4dffe` and root-owned Grype v0.122.1 `322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b`. Previous handoff hash values were incorrectly transcribed by assistant; NOW CORRECTED IN PLACE. **Do not treat checksum FAIL as proof binaries modified**, and do not reinstall, delete, reset, run old scan/build/publish. Next: one corrected exact SHA-guarded root-owned Syft copy and Grype version/database readiness only, no A2J scan yet. Screenshot is file-identity evidence rather than a publisher signature. Cloud/production unchanged OFF, G2/G4/G8/security/hosted HOLD.
+
 ## 2 Dec 2026 21:32 IST — owner located exact existing native scanner binaries, SHA and ownership (NO REINSTALL)
 
 Owner root WSL screenshot of four **read-only stat/file/sha256sum results**, not a scanner execution:
@@ -7,8 +11,8 @@ Owner root WSL screenshot of four **read-only stat/file/sha256sum results**, not
 | Source | Owner/mode | SHA256 | Observation |
 |---|---|---|---|
 | `/root/oldx-step05-scan-recovery-20261124T123515Z/tools/grype` | 1001:1001 / 700 | `30f8f7de5dda71952a20d4955034d30a081a5d10e6bd00d67ce78b56fd0251dc` | native x86-64 static ELF; same hash as old G2 copy |
-| `/root/oldx-step05-scan-recovery-20261124T123515Z/tools/syft` | 1001:1001 / 700 | `de3982edbbc250c4a40764c7b1f30bbf54b681f9b99391ee6b85bfdfa5dd4ffe` | native x86-64 static ELF, historically used in H1A 25 Nov |
-| `/root/oldx-tools/grype-v0.122.1/grype` | 0:0 / 755 | `322a7893c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d42866` | root-owned native x86-64 static ELF; previous official Grype v0.122.1 release archive checksum was separately pinned; **archive hash differs from extracted binary** |
+| `/root/oldx-step05-scan-recovery-20261124T123515Z/tools/syft` | 1001:1001 / 700 | `de3982edbbc250c4a40764c7b1f30bbf54b681f9b99391ee6b85bfdfa5d4dffe` | native x86-64 static ELF, historically used in H1A 25 Nov |
+| `/root/oldx-tools/grype-v0.122.1/grype` | 0:0 / 755 | `322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b` | root-owned native x86-64 static ELF; previous official Grype v0.122.1 release archive checksum was separately pinned; **archive hash differs from extracted binary** |
 | `/root/.oldx-g2-tools/grype` | 1001:1001 / 700 | `30f8f7de5dda71952a20d4955034d30a081a5d10e6bd00d67ce78b56fd0251dc` | same bytes as recovered Grype |
 
 Historical [H1A source receipt](OLDX_STEP05_MAXIMUM_SAFE_SOURCE_EXECUTION_RECEIPT_2026-11-25.md) records the *same recovered directory* with successful Syft 1.57.1 and Grype 0.121.3 scans as of Nov 25; [H2AK Grype official release receipt](OLDX_STEP05_H2AK_PREWRITE_STOP_MISSING_LINUX_GRYPE_VERIFIED_INSTALL_2026-11-28.md) records archived v0.122.1 tar checksum and local install. Present binary versions have **not been rerun in this screenshot**, and their computed hashes are file identity, not independent publisher signatures. Prefer existing root-owned pinned Grype and current historical Syft; do not reinstall/apt or run nonroot-owned Syft directly as root without a protected/hash-verified local copy. Next targeted safe action: one SHA-guarded, no-network version and Grype database-readiness check. After confirmation, one new current A2J-digest-only SBOM/Grype scan with fresh one-shot marker and private receipts; do not repeat old H1A/H2AK images or Docker build/push. No scan, Cloud action or production GO occurred; G2/G4/G8/security/hosted HOLD, production OFF.

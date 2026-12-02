@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 2 Dec 2026 ~22:14 IST — A2L selective owner approval RECEIVED, execution pending
+
+Owner explicitly approved one **A2L selective, local-only** continuation in Bajuto Task 33. Exact scope: **reuse saved verified Mediator Syft SBOM** (`56c52cbf...6bf0c4d`, 86 pkgs) for **Mediator Grype only**, plus **new Gateway/Backend/Reader Syft+Grype**; nine new focused offline tests and pinned blob checks must pass first. Immutable runner/test revision `1653481aed6a1fdc3c682330534f15f6ff0b2284`; Git blobs `9c0976b7a17cd9c1727967cbd2a17006b07191b7` and `40fbfeb444c045537319d5c52b39edc932359327`. Original A2K marker CONSUMED; never rerun A2K or Mediator Syft, do not delete marker or repeat any A2J builds/publications. A2L marker not yet consumed according to available evidence; **owner WSL execution and actual test/scan outputs still PENDING, not PASS**. Owner scope excludes cloud/IAM/Firebase/hosted/production; G2/G4/G8/provenance/hosted HOLD, production OFF. Canonical decision: `docs/OLDX_STEP05_A2L_MEDIATOR_SAVED_SBOM_IDENTITY_PASS_AND_SELECTIVE_RECOVERY_2026-12-02.md`.
+
 ## 2 Dec 2026 22:09 IST — A2K saved Mediator SBOM identity PASS; A2L selective recovery source-only PREPARED
 
 Owner read-only WSL screenshot: original A2K marker CONSUMED; saved Mediator SBOM SHA256 `56c52cbf1a36cca58b59d41eb04cf58b35b0d7758b3b8d8ce3d464f2e6bf0c4d` PASS; 86 packages; Syft `source.metadata` has native image fields `userInput/tags/imageID/manifestDigest`. Exact saved local A2J tag **MATCH=True** and image ID **MATCH=True**, producing `SAVED_MEDIATOR_SBOM_IDENTITY=PASS`. `PUBLISHED_CHILD_DIGEST_MATCH=False` on local metadata is **not a standalone remote failure**, because earlier A2J publication performed independent child manifest/config readbacks; don't equate local manifest ID with registry child digest. No cloud/scanner calls in this diagnostic; do not rerun consumed A2K or completed Mediator Syft.

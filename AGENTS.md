@@ -1,5 +1,19 @@
 # OLDX Agent Instructions
 
+## 2 Dec 2026 21:15 IST — OWNER A2J FOUR REGISTRY PUBLICATION SUCCESS (do not repeat)
+
+Owner's root WSL screenshot of the **corrected SHA-pinned source** `f40be980461052bdc7f48958895c1c7a30e47c75` shows `A2J_PRIVATE_SUMMARY=VERIFIED`, three Python SHA256 files `OK`, `A2J_SOURCE_AND_HASHES=VERIFIED`, then a successful terminal JSON `outcome: FOUR_PUBLISHED_SECURITY_HOLD`, `sourceRevision: ce36252695a94b06322d087255a8709d953f59b5`, `production: OFF`, and all four new per-role digest strings below. The publisher's own code requires per-role exact local A2J ID, explicit default-OFF config and post-push tag/digest/config readbacks before returning this outcome. This is **owner-host runner success evidence**, not a new assistant-executed independent registry/provenance/security scan.
+
+| Role | New A2J private OCI child digest reported by owner terminal |
+| --- | --- |
+| mediator | `sha256:11b258e2ccabf5982dec192830cd6f168f70c269aabd7700112f987b704749d0` |
+| gateway | `sha256:ca9dbf5fa1b27507ca5ad4110e7e3f3ad11000346c00fe502c5644d0afb55478` |
+| backend | `sha256:86dbc6eb814cce9ecd31780767026aefcc89c712efe50182cac9c27d6707f5ea` |
+| reader | `sha256:d0a60f94215234070eae1240fefe8f743492c5398e4a329695e7c0127bb3de7e` |
+
+All four are distinct from Nov 28 historical H2AJ older-source digests. The A2J publication marker is now **expected consumed**; never rerun A2J publication, previous failed runner, Docker image builds, H2AJ pushes, network/VPC/Service Agent IAM or already PASS local OFF tests. Preserve original `/root/.oldx-step05-a2j-retained-publication-once-20261202` journal and private receipts. No delete/reset/re-tag/automated retry. No Cloud Run deployed by this command.
+
+**Next actual new gate:** digest-specific, bounded provenance/SBOM/vulnerability review **for these exact four child digests**, against applicable G2/G4/G8 policy, reusing prior evidence without re-running completed old scans. Independently verify effective identity and private routing/trust/version-specific secrets before separate *owner-approved* first private hosted default-OFF deploy and then staged enabled synthetic seller-buyer acceptance. Source manifest remains `executionAllowed:false` and all roles `OLDX_H2AH_ENABLED:false`. Security/G2/G4/G8/private hosted HOLD; Production OFF/NO-GO.
 ## 2 Dec 2026 — IMPORTANT: A2J publication CLI help false negative repaired; old runner obsolete
 
 Owner host Docker 29.10.0 (API 1.57) **supports** `docker push --platform`. Publisher's `docker_cmd("push","--help")` had output redirected to `/dev/null` because every `push` was logged to `/dev/null`; its empty output falsely raised `PLATFORM_SCOPED_PUSH_CLI_REQUIRED`. The approved attempted runner stopped **before** one-shot publication marker creation / first image push; read-only owner probe showed publication marker ABSENT. **Root cause source-only fixed** in [74349b76](https://github.com/yasminparmar087-ops/oldx-website/commit/74349b76e8b79c936bdcd000f8d6c657cde2e44d), retaining output suppression for actual pushes and capturing help output. GitHub readback verified; actual fresh owner-host execution has not happened. **Never re-run old SHA-pinned `aa3e62d...` command or old SHA256SUMS; create a newly pinned/focused verified command and obtain specific owner approval before new registry publish.** No Docker reinstall/rebuild, A2J local tests, H2AJ pushes, network/IAM recheck, hosted deploy or production mutation. See current handoff and Issue #17 newest comment; security/G2/G4/G8/hosted HOLD; Production OFF.

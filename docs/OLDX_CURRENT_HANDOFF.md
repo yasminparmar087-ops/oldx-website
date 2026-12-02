@@ -1,5 +1,20 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 2 Dec 2026 22:22 IST — Owner screenshot: A2L selective run ACTUAL SUCCESS; scans completed, risk review pending
+
+Owner's WSL root screenshot shows `A2L_GITHUB_SOURCE_HASHES=PASS`, `A2L_PYTHON_SYNTAX=PASS`, nine focused offline tests `Ran 9 tests ... OK`, `A2L_FOCUSED_TESTS=PASS`, then these four fresh A2J-image-local security report summaries:
+
+| Role | Syft packages | Grype matches | HIGH | CRITICAL |
+| --- | ---: | ---: | ---: | ---: |
+| mediator | 86 | 57 | 18 | 0 |
+| gateway | 16 | 57 | 18 | 0 |
+| backend | 202 | 57 | 18 | 0 |
+| reader | 16 | 57 | 18 | 0 |
+
+Terminal ends with `A2L_RESULT=REUSED_MEDIATOR_SBOM_FOUR_GRYPE_THREE_NEW_SYFT_COMPLETE_SECURITY_HOLD`, `CLOUD_ACTIONS=NONE PRODUCTION=OFF`, `A2L_COMMAND_EXIT_SUCCESS`, shell prompt returned. Intermediate `DEFAULT_OFF_EXPLICIT_A2L_OWNER_APPROVAL_REQUIRED` comes from offline test of guard; not an execution failure. This is **owner terminal screenshot evidence**, not an independent reading of all private per-role files. Existing saved Mediator SBOM was reused; all four Grype analyses completed; the other three new Syft outputs completed. **A2L consumed SUCCESS — DO NOT EXECUTE IT AGAIN**, do not remove any A2K/A2L markers or repeat build/push/scan.
+
+Crucial caveat: identical counts (57 matches, 18 HIGH, 0 CRITICAL) across four packages counts (86, 16, 202, 16) require a **read-only comparison of saved `/root/oldx-step05-a2l-selective-new-a2j-scan-evidence-20261202/{role}.grype.json` report IDs, affected packages and database metadata** before any vulnerability/risk disposition. Report counts alone are not policy/security PASS or independent provenance proof. Next action only local file READ of existing reports/journal; no Grype/Syft/Docker/Cloud action or retry. G2/G4/G8, provenance, hosted and production HOLD/OFF; Step05 ACTIVE/NOT COMPLETE.
+
 ## 2 Dec 2026 ~22:14 IST — A2L selective owner approval RECEIVED, execution pending
 
 Owner explicitly approved one **A2L selective, local-only** continuation in Bajuto Task 33. Exact scope: **reuse saved verified Mediator Syft SBOM** (`56c52cbf...6bf0c4d`, 86 pkgs) for **Mediator Grype only**, plus **new Gateway/Backend/Reader Syft+Grype**; nine new focused offline tests and pinned blob checks must pass first. Immutable runner/test revision `1653481aed6a1fdc3c682330534f15f6ff0b2284`; Git blobs `9c0976b7a17cd9c1727967cbd2a17006b07191b7` and `40fbfeb444c045537319d5c52b39edc932359327`. Original A2K marker CONSUMED; never rerun A2K or Mediator Syft, do not delete marker or repeat any A2J builds/publications. A2L marker not yet consumed according to available evidence; **owner WSL execution and actual test/scan outputs still PENDING, not PASS**. Owner scope excludes cloud/IAM/Firebase/hosted/production; G2/G4/G8/provenance/hosted HOLD, production OFF. Canonical decision: `docs/OLDX_STEP05_A2L_MEDIATOR_SAVED_SBOM_IDENTITY_PASS_AND_SELECTIVE_RECOVERY_2026-12-02.md`.

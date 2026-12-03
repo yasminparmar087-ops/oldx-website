@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 3 Dec 2026 — Post-A3O private/OFF health runner verified offline, owner approval pending
+
+One SHA256-pinned runner is ready for review. It scopes a single OIDC health attempt to the existing immutable staging Gateway, with exact condition lint if a grant is needed, a bounded propagation wait, durable private execution evidence and guarded cleanup. Thirty-one new synthetic tests passed. Live approval and execution are pending. A3O and earlier markers remain consumed. Step 05 ACTIVE, hosted/security HOLD, Product and Production OFF. [Runner receipt and owner approval](OLDX_STEP05_POST_A3O_PRIVATE_OFF_HEALTH_RUNNER_2026-12-03.md)
+
 ## 3 Dec 2026 — A3O consumed, private/OFF health plan awaiting approval
 
 A3O returned READ_UNAVAILABLE_NO_RETRY after its marker was consumed. The exact HTTP outcome and the historical A3J denial point remain unknown. Preserve all prior markers and close historical audit and same-log analysis. The selected next plan is one newly scoped private/OFF Gateway health attempt with a propagation guard and a durable execution receipt before cleanup. A reviewed runner and separate exact owner approval are required. Step 05 ACTIVE, hosted/security HOLD, Product and Production OFF. [Decision, safeguards and exact approval](OLDX_STEP05_POST_A3O_PRIVATE_OFF_HEALTH_DECISION_2026-12-03.md)

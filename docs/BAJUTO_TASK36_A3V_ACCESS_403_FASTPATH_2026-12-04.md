@@ -1,0 +1,10 @@
+# A3V targeted access verification — 4 Dec 2026 IST
+
+Actual [Issue #17 result 7391560697](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7391560697): DB recheck PASS, builder registry upload/download/tag create/tag get 4/4 HTTP200 CAN_ACCESS; fifth project-level logging.logEntries.create troubleshoot call HTTP403. Checks six (service agent token access on exact builder) and seven (agent occurrence create) not reached. Both markers false. No confirmed build submission. HTTP403 on the troubleshooting request is not evidence that the evaluated builder lacks logging access. Historical A7/A8 direct Logs Writer evidence does not establish current access.
+
+Owner prefers taking over build if this blocker becomes prolonged, but authorizes proceeding for a small blocker. Avoid more launcher iterations. Next owner-side bounded read-only diagnostic using official gcloud GA policy-intelligence troubleshoot-policy iam, explicit project ID form //cloudresourcemanager.googleapis.com/projects/oldx-staging and billing project, three remaining tuples only, existing owner authentication. Record each result even if one fails; no IAM changes, impersonation, API enablement, credentials export, marker claim or build by this diagnostic. If project-level troubleshoot still errors, use direct read-only IAM inspection for context, not as effective-access PASS. Do not repeat four already passed tuples just for diagnosis. The original approved build preflight remains required immediately before submission; no bypass. Use existing one-shot root runner only after necessary prerequisites pass; ambiguous submission never retry. Product and Production OFF. Stage 2/3 separately gated.
+
+Official CLI: https://docs.cloud.google.com/sdk/gcloud/reference/policy-intelligence/troubleshoot-policy/iam
+Official troubleshooting: https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access
+
+No live Cloud access available to this GitHub documentation action; actual diagnostic pending.

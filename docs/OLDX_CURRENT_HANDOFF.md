@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 4 Dec 2026 — Task 36 controlled reporting verified, A3V managed build proposal HOLD
+
+Owner reported admission PASS. Preserve that result without repeating it. Task 36 reporting source `965e6dc2a363b2e3f2b04ba5359746fb1e4b3587` passed eight new synthetic tests and compilation. One actual non-root reporting smoke reached Issue #17 and was verified by readback. Automation is uninstalled. A3V Stage 1 awaits the reviewed managed build recipe, existing scoped access, verifier policy and fresh managed-build consent. No build or Cloud mutation ran. Product and Production OFF. [Reporting and trust plan](BAJUTO_TASK36_REPORTING_AND_A3V_TRUSTED_BUILDER_2026-12-04.md) · [Verified smoke](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7389548950)
+
 ## 3 Dec 2026 — A3V Stage 1 execution HOLD at host admission
 
 The managed workspace could not access the Docker daemon or use the owner-root toolchain. Independent signed provenance for a new build remains unestablished. No Stage 1 marker was claimed and no build, smoke, publication or scan ran. Owner root WSL can run one local admission check. The trusted builder and verifier policy are still required before building. Stage 2 and Stage 3 remain gated. Product and Production OFF. [Execution receipt and owner command](OLDX_STEP05_A3V_STAGE1_EXECUTION_HOLD_2026-12-03.md)

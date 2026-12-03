@@ -1,5 +1,9 @@
 # OLDX Agent Instructions
 
+## 3 Dec 2026 — A3O consumed, private/OFF health plan awaiting approval
+
+A3O returned READ_UNAVAILABLE_NO_RETRY after its marker was consumed. The exact HTTP outcome and the historical A3J denial point remain unknown. Preserve all prior markers and close historical audit and same-log analysis. The selected next plan is one newly scoped private/OFF Gateway health attempt with a propagation guard and a durable execution receipt before cleanup. A reviewed runner and separate exact owner approval are required. Step 05 ACTIVE, hosted/security HOLD, Product and Production OFF. [Decision, safeguards and exact approval](docs/OLDX_STEP05_POST_A3O_PRIVATE_OFF_HEALTH_DECISION_2026-12-03.md)
+
 ## 3 Dec 2026 — A3N owner generic hint, A3O bounded audit source ready
 
 A3N owner result was GENERIC_AUTHORIZATION_HINT with INSUFFICIENT_EVIDENCE. Close analysis of the existing A3K strings. A3O is prepared for one historical staging GenerateIdToken Data Access Entries.List read, page size 10, with fixed sanitized output. Ten focused synthetic tests passed. Separate owner read approval and execution are pending. Preserve all previous markers. Step 05 ACTIVE, hosted/security HOLD, Product and Production OFF. [A3O receipt and owner command](docs/OLDX_STEP05_A3O_HISTORICAL_TOKEN_AUDIT_READY_2026-12-03.md)

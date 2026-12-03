@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 3 Dec 2026 — A3M owner PASS, A3N local denial wording check ready
+
+A3M confirmed the authorization match came from a structured ERROR string. The denied permission, HTTP code, denial point and cause remain unknown. A3N reviews the A3J OIDC, Invoker and ingress path and adds one offline owner command with fixed output labels. Ten new synthetic tests passed. Owner A3N pending. The proposed existing GenerateIdToken audit read is deferred and separately scoped. Preserve all previous one-shot markers. Step 05 ACTIVE, hosted/security HOLD, Product and Production OFF. [A3N receipt and owner command](OLDX_STEP05_A3N_LOCAL_DENIAL_EVIDENCE_2026-12-03.md)
+
 ## 3 Dec 2026 — A3M local forensic source verified, owner run pending
 
 A3J failed hosted health and completed guarded cleanup. A3K's authorization hint is aggregate. A3L found no exact code or permission. The original source confirms differences in field selection, numeric handling and regex matching. A3M now attributes the hint by severity and emits only allowlisted indicators from the existing private report. Nine new synthetic tests passed. The actual cause remains unknown and the owner-local run is pending. Preserve all prior markers. Step 05 ACTIVE, hosted/security HOLD, Product and Production OFF. [A3M source receipt and owner command](OLDX_STEP05_A3M_LOCAL_FORENSICS_2026-12-03.md)

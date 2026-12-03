@@ -34,7 +34,7 @@ class AuthenticationTests(unittest.TestCase):
         options = self.run_sdk.call_args.kwargs
         self.assertEqual(argv, [
             runner.SDK, "--quiet", "--project=oldx-staging", f"--account={runner.OWNER}",
-            "auth", "print-access-token", "--scopes=https://www.googleapis.com/auth/cloud-platform",
+            "auth", "print-access-token",
         ])
         self.assertNotIn(token, str(self.run_sdk.call_args))
         self.assertIs(options["shell"], False)
@@ -42,6 +42,12 @@ class AuthenticationTests(unittest.TestCase):
         self.assertEqual(options["stdout"], subprocess.PIPE)
         self.assertEqual(options["stderr"], subprocess.DEVNULL)
         self.assertEqual(options["timeout"], 45)
+
+    def test_sdk_token_subcommand_has_no_scope_or_other_options(self):
+        runner.access_token()
+        argv = self.run_sdk.call_args.args[0]
+        self.assertEqual(argv[argv.index("auth"):], ["auth", "print-access-token"])
+        self.assertFalse(any(arg == "--scopes" or arg.startswith("--scopes=") for arg in argv))
 
     def test_inherited_credential_and_logging_overrides_are_excluded(self):
         with patch.dict(runner.os.environ, {

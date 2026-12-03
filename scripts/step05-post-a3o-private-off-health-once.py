@@ -705,8 +705,7 @@ def access_token():
     try:
         result = subprocess.run(
             [SDK, "--quiet", f"--project={PROJECT}", f"--account={OWNER}",
-             "auth", "print-access-token", "--scopes=https://www.googleapis.com/auth/cloud-platform"],
-            # An explicit scope selects the SDK's non-caching path for the returned access token.
+             "auth", "print-access-token"],
             env={
                 "HOME": "/root",
                 "PATH": "/usr/bin:/bin",

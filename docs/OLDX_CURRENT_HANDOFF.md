@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 4 Dec 2026 — Task 36 pinned A3V managed recipe and offline verifier ready
+
+Owner admission and reporting PASS are preserved. The exact one-Gateway direct GitSource recipe, independent GoogleHostedWorker v1 policy and bounded owner approval packet are prepared. Seven focused tests and exact offline Gateway context materialization passed. Stage 1 HOLD pending distinct managed-build consent and existing effective access. No build, IAM, API, deployment or product changes ran. Product and Production OFF. [Exact approval packet](BAJUTO_TASK36_A3V_MANAGED_BUILD_APPROVAL_PACKET_2026-12-04.md)
+
 ## 4 Dec 2026 — Task 36 controlled reporting verified, A3V managed build proposal HOLD
 
 Owner reported admission PASS. Preserve that result without repeating it. Task 36 reporting source `965e6dc2a363b2e3f2b04ba5359746fb1e4b3587` passed eight new synthetic tests and compilation. One actual non-root reporting smoke reached Issue #17 and was verified by readback. Automation is uninstalled. A3V Stage 1 awaits the reviewed managed build recipe, existing scoped access, verifier policy and fresh managed-build consent. No build or Cloud mutation ran. Product and Production OFF. [Reporting and trust plan](BAJUTO_TASK36_REPORTING_AND_A3V_TRUSTED_BUILDER_2026-12-04.md) · [Verified smoke](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7389548950)

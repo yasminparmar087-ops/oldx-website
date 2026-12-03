@@ -1,0 +1,67 @@
+{
+  "schema": "oldx.step05.a2w.first-mediator-create-only-gate.source-only.v1",
+  "executionAllowed": false,
+  "productionAllowed": false,
+  "serviceWriteApproved": false,
+  "securityRiskDispositionApproved": false,
+  "resultOfPreviousValidateOnly": "ACCEPTED_OPERATION_NOT_POLLED_FINAL_UNKNOWN",
+  "previousA2VMarker": "CONSUMED_DO_NOT_REPEAT",
+  "project": "oldx-staging",
+  "region": "asia-south1",
+  "serviceId": "oldx-c2-mediator-h2ah",
+  "role": "mediator",
+  "serviceAccount": "oldx-c2-web-mediator@oldx-staging.iam.gserviceaccount.com",
+  "a2jImmutableLinuxAmd64Image": "asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-c2-mediator-h2ah@sha256:11b258e2ccabf5982dec192830cd6f168f70c269aabd7700112f987b704749d0",
+  "a2vBodySha256": "cf6681c1d0ab5600a572b540b4b90e838283168717b9494a73e1ac9b0991cab98",
+  "immutableFirstCreateIntent": "CLOUD_RUN_V2_SERVICES_CREATE_ONLY;NEVER_PATCH_OR_UPSERT",
+  "privateIngress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+  "invokerIamDisabled": false,
+  "allUsersAllowed": false,
+  "productEnabled": false,
+  "production": false,
+  "vpc": "oldx-c2-staging-private-vpc",
+  "subnet": "oldx-c2-staging-asia-south1",
+  "egress": "ALL_TRAFFIC",
+  "minInstanceCount": 0,
+  "maxInstanceCount": 1,
+  "maxInstanceRequestConcurrency": 1,
+  "env": [
+    {
+      "name": "OLDX_H2AH_ENABLED",
+      "value": "false"
+    }
+  ],
+  "secretVolumesForOffOnly": [],
+  "serviceAccountKeyFilesAllowed": false,
+  "firstWriteOneShot": "MUST_RECORD_ROOT_ONLY_MARKER_BEFORE_ANY_PERSISTENT_POST_NO_RETRY_ON_UNKNOWN",
+  "nameCollisionPolicy": "CLOUD_RUN_CREATE_ONLY;409_STOP_NO_UPDATE",
+  "approvalRequirements": [
+    "Exact owner approval for one STAGING ONLY first Mediator Cloud Run resource CREATE and bounded potential billing",
+    "Explicit staging OFF-only risk acceptance for A2L 18 HIGH findings per image, 12 unique CVEs, zero reported Critical, independent builder provenance still UNVERIFIED",
+    "Prevent public ingress, unauthenticated invocation, env enablement, secret mounts and any downstream automatic traffic",
+    "Prewrite confirm only intended project, region, owner identity, immutable A2J child, network, and protection against existing-service overwrite",
+    "Preserve A2V operation final UNKNOWN (not a final validation PASS)",
+    "Create-only POST one Mediator; no PATCH, no resource-replacement or unapproved rollback/delete",
+    "After separately approved write, read back only created Mediator exact identity, settings, revision and ingress",
+    "Authenticated internal health requires separate approved internal route; do not assume owner workstation can reach internal run.app"
+  ],
+  "unresolved": [
+    "Final A2V validation operation outcome UNKNOWN",
+    "Current image independent trusted builder provenance UNVERIFIED",
+    "A2L 18 HIGH matches per role 12 CVE identifiers risk disposition not approved",
+    "Four-role enabled 9 numeric secret versions and independent controller trust not established",
+    "Six internal service-to-service invoker edges and private DNS/egress not proven",
+    "Hosted OFF health and enabled Product synthetic buyer/seller acceptance not run",
+    "Security G2/G4/G8 launch approval still HOLD"
+  ],
+  "neverRepeat": [
+    "A2J builds/publishes",
+    "A2K/A2L Syft/Grype",
+    "A2N/A2O/A2P OCI/API metadata",
+    "A2R five permission checks",
+    "A2U four service-name GETs",
+    "A2V validation-only POST",
+    "prior VPC/Cloud Run service-agent probes"
+  ],
+  "sourceNote": "This is a NON-DEPLOYABLE owner decision packet, not a Cloud Run API Service request."
+}

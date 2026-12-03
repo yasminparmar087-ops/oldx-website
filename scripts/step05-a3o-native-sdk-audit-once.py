@@ -20,7 +20,7 @@ OWNER = "yasminparmar087@gmail.com"
 PROJECT = "oldx-staging"
 APPROVAL = "--a3o-owner-approved-one-historical-audit-read"
 MAX_ORIGINAL_BYTES = 16384
-TOKEN_RE = re.compile(r"[A-Za-z0-9._~+/-]{20,8192}= {0,2}\Z".replace("= ", "="))
+TOKEN_RE = re.compile(r"[A-Za-z0-9._~+/-]{20,8192}={0,2}\Z")
 
 
 def pinned_original():

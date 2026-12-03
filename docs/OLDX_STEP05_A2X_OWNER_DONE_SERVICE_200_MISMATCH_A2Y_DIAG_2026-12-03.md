@@ -1,0 +1,26 @@
+# Bajuto Step05 A2X owner actual Operation DONE and Mediator GET 200; A2Y field-level diagnostic
+
+**2026-12-03 IST**, owner root WSL screenshot; branch `security-hardening-review`. Product/Production OFF.
+
+## Observed (owner screenshot, do not upgrade to READY)
+Owner executed local `step05-a2x-mediator-create-readonly-check.py` (sha256 `caf24e83e1b413ef3d1ad338482d4c04ab087a31d6f432accd60739378fbc63f`) after A2W exactly-once CREATE. Output:
+- `step05-a2x-mediator-create-readonly-check.py: OK` hash verification.
+- `A2X_EXACT_OPERATION_GET=HTTP_200`
+- `A2X_OPERATION=DONE_NO_REPORTED_ERROR`
+- `A2X_EXACT_SERVICE_GET=HTTP_200`
+- `A2X_STOP=PRIVATE_OFF_IMAGE_IDENTITY_MISMATCH_HOLD`
+- `A2X_GET_ONLY_NO_POST_NO_IAM_WRITE_PRODUCT_OFF_PRODUCTION_OFF`
+The operation's exact name is `projects/oldx-staging/locations/asia-south1/operations/9e6fe432-8c78-43ec-9ebe-96594a1cbea3`; service `projects/oldx-staging/locations/asia-south1/services/oldx-c2-mediator-h2ah`. This is evidence the Cloud Run create operation finished without reported error and the named service can be read, NOT proof that a revision is ready, privately callable, or correct by immutable image/service-account/network default-OFF contract. **Do not repeat A2W POST, A2X operation GET, or any old consumed work.**
+
+## Source review and precise cause of composite HOLD
+The exact owner-used A2X Python source was inspected locally and hash-verified. In `check_service()`, a single `safe` Boolean combines: internal ingress, `invokerIamDisabled is False`, exact SA, exact child digest, `OLDX_H2AH_ENABLED=false`, min0/max1, all-traffic VPC, and *short-name exact* VPC network/subnet. Any single False raises `PRIVATE_OFF_IMAGE_IDENTITY_MISMATCH_HOLD` before readiness diagnostic prints. The screenshot **does not identify which field(s)** caused it. Two **hypotheses only**: (a) an optional false `invokerIamDisabled` field is absent in JSON and strict `is False` rejects absence; (b) server returns VPC network/subnet as qualified resource names rather than short names. Either may be harmless response-format normalization, BUT must not be assumed without seeing field-specific evidence. A real drift to public ingress, wrong image/SA or enabled Product would be a release-safety failure.
+
+Reviewed existing `AGENTS.md`, `docs/OLDX_CURRENT_HANDOFF.md`, frozen A2V source (`scripts/step05-a2v-mediator-validateonly-once.py` blob `36d5443599eacd2d75f60074c88b431168f2107d`), A2W runner blob `7fadfc5e24f8d2374d5b75704fe6bb376d38fa25`, exact A2J pins `deployment/four-role/a2j-four-immutable-images-pinned-proposal.json`, nondeployable `deployment/four-role/manifest.json`, A2W approval packet and A2T OFF-only analysis; these agree on intended project `oldx-staging`, region `asia-south1`, Mediator SA `oldx-c2-web-mediator@oldx-staging.iam.gserviceaccount.com`, immutable `@sha256:11b258e2ccabf5982dec192830cd6f168f70c269aabd7700112f987b704749d0`, `INGRESS_TRAFFIC_INTERNAL_ONLY`, no public auth waiver, `OLDX_H2AH_ENABLED=false`, existing VPC/subnet, max1, no secret mounts.
+
+## Fast targeted next stage A2Y (one new exact read-only Service GET)
+An independent new diagnostic artifact `step05-a2y-mediator-mismatch-one-readonly.py` has local SHA256 `9e79bfa05df2dafd61a88189423f16bec1809f5055629dd0e7632c2baf545bdb` and requires the same Desktop directory as the previously successful A2X file. It first verifies A2X's exact SHA256 and imports its **read-only** preflight/owner native SDK/token/GET methods, including the original A2W root-only marker/receipt. One exact new Cloud Run `GET .../services/oldx-c2-mediator-h2ah` (no operation GET, no polling) produces per-field `PASS/MISMATCH` statuses for ingress, IAM check field, SA, image, OFF env, scaling, VPC/network/subnet, container shape, concurrency and absence of OFF-mode secret mounts; plus `terminalCondition`, reconciliation and ready-revision presence. It prints no token or raw Service JSON and performs **zero writes or invokes**. A2Y outputs conditional normalization hints (ABSENT false bool, qualified network/subnet paths) but **never silently promotes a mismatch to PASS**. 4 newly written isolated local mock checks PASS (all match, absent invoker bool, qualified network path, actual insecure ingress/OFF drift); no Cloud A2Y call yet. User must run one SHA-pinned command from owner root WSL; if the filename already exists unexpectedly or hash differs, STOP rather than trust/rewrite it.
+
+## No repeat and release boundaries
+A2J image build/push, A2L security scan, A2N/A2O/A2P registry/attachments, A2R IAM projection, A2U read-only names, A2V validateOnly, A2W create and now A2X operation/service check **completed / do not repeat**. A2Y is a **new, narrower diagnostic**, not replay of A2X. There is no permission for new Cloud Run write, service recreate/patch/delete, IAM changes, public ingress, secret mounts, gateway/backend/reader deployment, Product enablement, production, or bypass of image 18 HIGH findings/provenance/H2AH enabled-secret/invoker-edge gates. Step05 ACTIVE; security/provenance/hosted G2/G4/G8 HOLD.
+
+Google Cloud Run v2 Service field documentation: https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services

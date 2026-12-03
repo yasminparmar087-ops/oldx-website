@@ -1,5 +1,10 @@
 # OLDX Agent Instructions
 
+## 3 Dec 2026 — owner approved A3V Stage 1 Gateway-only build/security/provenance
+
+Owner separately approved **Stage 1 only**, one new linux/amd64 Gateway image from reviewed A3V source, local default-OFF `/health` smoke, private staging Artifact Registry publication, exact-digest SBOM/Grype review and independent signed provenance. **Not yet executed.** No staging Cloud Run revision change, IAM, Workflow, Product or Production authorization. Stop on tool/capacity/provenance gaps; avoid old one-shot replays. [Approved scope and Codex handoff](docs/OLDX_STEP05_A3V_STAGE1_OWNER_APPROVED_GATEWAY_BUILD_SECURITY_PROVENANCE_2026-12-03.md).
+
+
 ## 3 Dec 2026 — A3V non-reserved health route source verified
 
 The shared server adds exact GET /health with the existing OFF JSON and a loopback legacy alias. New A3V runner is separately scoped to a future accepted Gateway digest and /health startup probe. Seven Node and six Python focused tests passed. The Gateway-only build, publication, digest review, staging revision and distinct hosted approval are pending. Preserve all consumed markers. Product and Production OFF. [A3V source receipt and minimal release plan](docs/OLDX_STEP05_A3V_HEALTH_ROUTE_SOURCE_RECEIPT_2026-12-03.md)

@@ -1,5 +1,10 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 3 Dec 2026 — A3V Stage 1 owner-approved, not executed
+
+Exact owner approval permits one **Gateway-only** Linux/amd64 build, local OFF `/health` smoke, private staging Artifact Registry publication and immutable-digest SBOM/vulnerability and independent signed-provenance verification. Work from verified A3V code commit `b1168587a1e939f60b17de9ba5624e369b539676` without replaying A2J or earlier health markers. No Cloud Run deployment, Workflow, IAM, Product or Production changes approved. Fail closed on capacity/scanner/provenance constraints, preserve partial evidence. [Owner Stage 1 approval](OLDX_STEP05_A3V_STAGE1_OWNER_APPROVED_GATEWAY_BUILD_SECURITY_PROVENANCE_2026-12-03.md). Stage05 ACTIVE, Product/Production OFF.
+
+
 ## 3 Dec 2026 — A3V non-reserved health route source verified
 
 The shared server adds exact GET /health with the existing OFF JSON and a loopback legacy alias. New A3V runner is separately scoped to a future accepted Gateway digest and /health startup probe. Seven Node and six Python focused tests passed. The Gateway-only build, publication, digest review, staging revision and distinct hosted approval are pending. Preserve all consumed markers. Product and Production OFF. [A3V source receipt and minimal release plan](OLDX_STEP05_A3V_HEALTH_ROUTE_SOURCE_RECEIPT_2026-12-03.md)

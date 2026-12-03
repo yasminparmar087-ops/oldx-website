@@ -1,5 +1,10 @@
 # OLDX Agent Instructions
 
+## 3 Dec 2026 — A3U owner actual PASS, Cloud Run reserved `/healthz` found in official known issues
+
+A3U's bounded read-only Cloud Logging check found 0 **exactly filtered** Gateway `/healthz` request logs; the current Gateway is private, default-URI enabled, READY, with revision, UID, identity, image and traffic all matching. The older hosted `/healthz` resulted in **HTML 404** with verified IAM/Workflow cleanup. Google Cloud Run [Known Issues](https://docs.cloud.google.com/run/docs/known-issues#reserved-url-paths) reserves some `z`-ending paths and recommends avoiding all paths ending in `z`; this fits the evidence and is a **strong root-cause hypothesis, not yet a proved deployed fix**. A3U one-shot marker consumed. Stop broad Cloud retries; next is a single source-only Codex batch for non-`z` `/health` route/focused tests, and a fresh one-shot `/health` runner plan. No image build, deploy, IAM or live health without separate owner approval. Step05 ACTIVE; Product/Production OFF. [Canonical A3U/route handoff](docs/OLDX_STEP05_A3U_OWNER_PASS_CLOUD_RUN_RESERVED_HEALTHZ_ROOT_CAUSE_HYPOTHESIS_2026-12-03.md).
+
+
 ## 3 Dec 2026 — A3T HTML 404 confirmed, A3U source verified offline
 
 The hosted attempt is consumed and its temporary Invoker and Workflow cleanup verified. A3T confirmed HTML 404. Root cause remains unknown. A3U prepares one bounded historical Gateway request-log read and one current Gateway configuration read. Eleven focused synthetic tests passed. Separate exact-hash owner approval is pending. Preserve all prior markers and avoid any health replay. Step 05 ACTIVE, hosted/security HOLD, Product and Production OFF. [A3U receipt and owner command](docs/OLDX_STEP05_A3U_GATEWAY_TWO_READS_READY_2026-12-03.md)

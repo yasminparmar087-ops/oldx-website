@@ -57,7 +57,7 @@ class Tests(unittest.TestCase):
    m.one_read('reader','synthetic',Opener())
   self.assertIn('403',str(ex.exception))
 
- def test_07_marker_before_auth_and_no_repeat():
+ def test_07_marker_before_auth_and_no_repeat(self):
   events=[]
   def mark():events.append('mark')
   def auth():events.append('auth');return 'synthetic'

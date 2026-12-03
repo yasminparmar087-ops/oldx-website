@@ -1,5 +1,8 @@
 # Bajuto Step05 A2W — owner approved first private OFF Mediator CREATE ONLY
 
+> **3 Dec 2026 owner-run correction:** The first A2W wrapper STOPPED during two offline tests *before* any A2W marker or Cloud Run CREATE POST. Its A2W runner's 65-character `BODY_SHA` was incorrectly transcribed with an extra leading `c`; the frozen A2V payload's correct SHA-256 is `f6681c1d0ab5600a572b540b4b90e838283168717b9494a73e1ac9b0991cab98`. Corrected A2W runner blob `7fadfc5e24f8d2374d5b75704fe6bb376d38fa25`; corrected eight-test source blob `9e155b8dfa0fc1b77a041b4ecc0045366246f2e4`. Execute only prior failed tests 03+06 before first real create; previously passed six tests need no replay. [Canonical incident and fix](OLDX_STEP05_A2W_PREMARKER_65_CHAR_SHA_TYPO_2026-12-03.md). The old blob IDs below are *historical pre-fix evidence*, not executable recommendations.
+
+
 **Date:** 3 December 2026 (IST) | **Git branch:** `security-hardening-review` | **Target:** `oldx-staging`, `asia-south1` | **Production/Product:** OFF.
 
 ## Owner decision, narrow risk acceptance

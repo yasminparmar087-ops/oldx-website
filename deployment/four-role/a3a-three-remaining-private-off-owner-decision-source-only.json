@@ -1,0 +1,158 @@
+{
+  "schema": "bajuto.step05.a3a.next-three-private-off-diagnostic-approval.source-only.v1",
+  "date": "2026-12-03",
+  "project": "oldx-staging",
+  "region": "asia-south1",
+  "sourceBranch": "security-hardening-review",
+  "imageSourceRevision": "ce36252695a94b06322d087255a8709d953f59b5",
+  "immutableProposalSource": "deployment/four-role/a2j-four-immutable-images-pinned-proposal.json",
+  "sourceManifestNondeployable": "deployment/four-role/manifest.json",
+  "executionAllowed": false,
+  "cloudResourceCreateApproved": false,
+  "iamWritesApproved": false,
+  "productionAllowed": false,
+  "productEnabled": false,
+  "securityRiskAcceptanceForNextThree": null,
+  "onePastMediator": {
+    "service": "oldx-c2-mediator-h2ah",
+    "ownerResult": "A2Z_PRIVATE_OFF_CONFIG_READY_DIRECT_IAM_PASS_WITH_LIMITS",
+    "neverRepeatCreate": true
+  },
+  "maxNewServices": 3,
+  "roles": [
+    {
+      "role": "gateway",
+      "serviceId": "oldx-c2-gateway-h2ah",
+      "existingServiceAccount": "oldx-c2-private-gateway@oldx-staging.iam.gserviceaccount.com",
+      "pinnedCurrentA2JLinuxAmd64Image": "asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-c2-gateway-h2ah@sha256:ca9dbf5fa1b27507ca5ad4110e7e3f3ad11000346c00fe502c5644d0afb55478",
+      "command": [
+        "/nodejs/bin/node",
+        "functions/staging-marketplace/four-role/gateway.mjs"
+      ],
+      "minInstances": 0,
+      "maxInstances": 1,
+      "maxInstanceRequestConcurrency": 1,
+      "resources": {
+        "cpu": "1",
+        "memory": "512Mi"
+      },
+      "containerPort": 8080,
+      "privateIngress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+      "invokerIamDisabled": false,
+      "vpc": "oldx-c2-staging-private-vpc",
+      "subnet": "oldx-c2-staging-asia-south1",
+      "vpcEgress": "ALL_TRAFFIC",
+      "env": [
+        {
+          "name": "OLDX_H2AH_ENABLED",
+          "value": "false"
+        }
+      ],
+      "startupProbe": {
+        "httpGet": {
+          "path": "/healthz",
+          "port": 8080
+        }
+      },
+      "secretMounts": [],
+      "creationMode": "NEW_ONLY_NO_PATCH_OR_UPSERT",
+      "independentOneShotMarkerRequiredBeforeTokenOrPOST": true,
+      "afterCreateExactReadOnlyConfigAndReadyRequired": true
+    },
+    {
+      "role": "backend",
+      "serviceId": "oldx-c2-backend-h2ah",
+      "existingServiceAccount": "oldx-c2-product-backend@oldx-staging.iam.gserviceaccount.com",
+      "pinnedCurrentA2JLinuxAmd64Image": "asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-c2-backend-h2ah@sha256:86dbc6eb814cce9ecd31780767026aefcc89c712efe50182cac9c27d6707f5ea",
+      "command": [
+        "/nodejs/bin/node",
+        "functions/staging-marketplace/four-role/backend.mjs"
+      ],
+      "minInstances": 0,
+      "maxInstances": 1,
+      "maxInstanceRequestConcurrency": 1,
+      "resources": {
+        "cpu": "1",
+        "memory": "1Gi"
+      },
+      "containerPort": 8080,
+      "privateIngress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+      "invokerIamDisabled": false,
+      "vpc": "oldx-c2-staging-private-vpc",
+      "subnet": "oldx-c2-staging-asia-south1",
+      "vpcEgress": "ALL_TRAFFIC",
+      "env": [
+        {
+          "name": "OLDX_H2AH_ENABLED",
+          "value": "false"
+        }
+      ],
+      "startupProbe": {
+        "httpGet": {
+          "path": "/healthz",
+          "port": 8080
+        }
+      },
+      "secretMounts": [],
+      "creationMode": "NEW_ONLY_NO_PATCH_OR_UPSERT",
+      "independentOneShotMarkerRequiredBeforeTokenOrPOST": true,
+      "afterCreateExactReadOnlyConfigAndReadyRequired": true
+    },
+    {
+      "role": "reader",
+      "serviceId": "oldx-c2-kms-reader-h2ah",
+      "existingServiceAccount": "oldx-c2-kms-reader@oldx-staging.iam.gserviceaccount.com",
+      "pinnedCurrentA2JLinuxAmd64Image": "asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-c2-kms-reader@sha256:d0a60f94215234070eae1240fefe8f743492c5398e4a329695e7c0127bb3de7e",
+      "command": [
+        "/nodejs/bin/node",
+        "functions/staging-marketplace/four-role/reader.mjs"
+      ],
+      "minInstances": 0,
+      "maxInstances": 1,
+      "maxInstanceRequestConcurrency": 1,
+      "resources": {
+        "cpu": "1",
+        "memory": "512Mi"
+      },
+      "containerPort": 8080,
+      "privateIngress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+      "invokerIamDisabled": false,
+      "vpc": "oldx-c2-staging-private-vpc",
+      "subnet": "oldx-c2-staging-asia-south1",
+      "vpcEgress": "ALL_TRAFFIC",
+      "env": [
+        {
+          "name": "OLDX_H2AH_ENABLED",
+          "value": "false"
+        }
+      ],
+      "startupProbe": {
+        "httpGet": {
+          "path": "/healthz",
+          "port": 8080
+        }
+      },
+      "secretMounts": [],
+      "creationMode": "NEW_ONLY_NO_PATCH_OR_UPSERT",
+      "independentOneShotMarkerRequiredBeforeTokenOrPOST": true,
+      "afterCreateExactReadOnlyConfigAndReadyRequired": true
+    }
+  ],
+  "conditionalBatchPolicy": [
+    "MUST use explicit owner approval for exactly three new staging-only PRIVATE OFF services with possible usage charges and bounded residual HIGH/provenance risk acceptance",
+    "Before each distinct resource create check only exact new target occupancy once; Cloud Run createOnly 409 or occupied => STOP without overwrite",
+    "Use distinct immutable pinned source inputs and fresh root-only one-shot marker BEFORE token/API for each target; NEVER auto retry that target",
+    "Stop rest of batch at first error/ambiguous state; preserve receipts and no rollback/delete unless separately approved",
+    "No public access, no allUsers/allAuthenticatedUsers, no IAM setIamPolicy, no secret mounts, no enabled Product or production",
+    "Per-result saved operation ID and bounded exact operation+service read-only status; acceptance is not readiness; never assert hosted HTTP or IAM inherited effective",
+    "Preserve previously consumed A2J/A2L/A2N/A2O/A2P/A2R/A2U/A2V/A2W/A2X/A2Y/A2Z and old H2AD9 scheduler failure"
+  ],
+  "stillOpen": [
+    "18 HIGH per A2J image/12 distinct CVEs saved A2L and zero reported CRITICAL; not a release waiver",
+    "Independent trusted-builder image provenance absent/unverified",
+    "Effective inherited IAM/ancestor deny and least-privilege six role-to-role Invoker edges unverified",
+    "Hosted authenticated internal /healthz and exact HTTP OFF body unverified; 2026-11-28 Scheduler H2AD9 NOT_FOUND never repeat",
+    "Nine immutable-number secret versions/controller trust for enabled services unverified",
+    "End-to-end bounded seller→buyer lifecycle and G2/G4/G8 security risk and production gates HOLD"
+  ]
+}

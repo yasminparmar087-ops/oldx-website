@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 3 Dec 2026 — A3T HTML 404 confirmed, A3U source verified offline
+
+The hosted attempt is consumed and its temporary Invoker and Workflow cleanup verified. A3T confirmed HTML 404. Root cause remains unknown. A3U prepares one bounded historical Gateway request-log read and one current Gateway configuration read. Eleven focused synthetic tests passed. Separate exact-hash owner approval is pending. Preserve all prior markers and avoid any health replay. Step 05 ACTIVE, hosted/security HOLD, Product and Production OFF. [A3U receipt and owner command](OLDX_STEP05_A3U_GATEWAY_TWO_READS_READY_2026-12-03.md)
+
 ## 3 Dec 2026 — Post-A3O private/OFF health runner verified offline, owner approval pending
 
 One SHA256-pinned runner is ready for review. It scopes a single OIDC health attempt to the existing immutable staging Gateway, with exact condition lint if a grant is needed, a bounded propagation wait, durable private execution evidence and guarded cleanup. The native SDK scope flag was removed after review. Ten focused authentication tests passed. The 31 earlier tests were preserved. Live approval and execution are pending. A3O and earlier markers remain consumed. Step 05 ACTIVE, hosted/security HOLD, Product and Production OFF. [Runner receipt and owner approval](OLDX_STEP05_POST_A3O_PRIVATE_OFF_HEALTH_RUNNER_2026-12-03.md)

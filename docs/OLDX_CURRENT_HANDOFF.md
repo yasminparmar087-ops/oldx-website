@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 3 Dec 2026 — A3V non-reserved health route source verified
+
+The shared server adds exact GET /health with the existing OFF JSON and a loopback legacy alias. New A3V runner is separately scoped to a future accepted Gateway digest and /health startup probe. Seven Node and six Python focused tests passed. The Gateway-only build, publication, digest review, staging revision and distinct hosted approval are pending. Preserve all consumed markers. Product and Production OFF. [A3V source receipt and minimal release plan](OLDX_STEP05_A3V_HEALTH_ROUTE_SOURCE_RECEIPT_2026-12-03.md)
+
 ## 3 Dec 2026 — owner A3U PASS; official reserved `/healthz` path is likely 404 cause
 
 A3U one-shot two reads: `LOG_READ=NO_VISIBLE_MATCH`, 0 exact Gateway `/healthz` request-log matches, current service private ingress, default URL enabled, UID/SA/READY/revision/traffic/pinned image all MATCH. A3T previously proved HTML HTTP404 from one private OFF Workflow GET `/healthz`; conditional IAM and Workflow cleanup VERIFIED; do not replay or reset markers. **New official evidence:** Cloud Run [Known Issues > Reserved URL paths](https://docs.cloud.google.com/run/docs/known-issues#reserved-url-paths) warns that some paths ending `z` are reserved; strongly suggests our path is intercepted before app, not yet live-proven. Next ONE consolidated Codex source-only patch to add non-`z` `/health` default-OFF route, align a **new** health runner and focused tests; verify source closure before independently approved new Gateway image build/scan/staging OFF deployment. Do not change IAM/ingress or repeat old live tests. [Canonical evidence](OLDX_STEP05_A3U_OWNER_PASS_CLOUD_RUN_RESERVED_HEALTHZ_ROOT_CAUSE_HYPOTHESIS_2026-12-03.md). Step05 ACTIVE, Product/Production OFF, G2/G4/G8/CVEs/security HOLD.

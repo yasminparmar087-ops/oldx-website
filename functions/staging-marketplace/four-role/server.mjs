@@ -7,7 +7,9 @@ export function createFourRoleServer({role,runtime={ready:false}}={}){
  const server=createServer(async(req,res)=>{
  const abort=new AbortController();req.on('aborted',()=>abort.abort());res.on('close',()=>abort.abort());
  try{
- if(req.url==='/healthz'&&req.method==='GET'){
+ const legacyLocalHealth=req.url==='/healthz'&&
+  ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
+ if(req.method==='GET'&&(req.url==='/health'||legacyLocalHealth)){
  res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
  res.end(JSON.stringify({ok:true,role,state:bound()?'BOUND':'OFF',productReady:false}));return;
  }

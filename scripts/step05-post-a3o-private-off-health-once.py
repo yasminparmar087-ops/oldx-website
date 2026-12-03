@@ -4,7 +4,6 @@
 import copy
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-import getpass
 import http.client
 import json
 import os
@@ -14,13 +13,16 @@ import secrets
 import signal
 import ssl
 import stat
+import subprocess
 import sys
 import time
-import warnings
 
 PROJECT = "oldx-staging"
 NUMBER = "38472235077"
 REGION = "asia-south1"
+SDK = "/root/oldx-tools/native-gcloud-594.0.1/google-cloud-sdk/bin/gcloud"
+SDK_CONFIG = "/root/oldx-tools/oldx-h1b-g2-20261126-cloudsdk-config"
+OWNER = "yasminparmar087@gmail.com"
 SERVICE = "oldx-c2-gateway-h2ah"
 WORKFLOW = "oldx-step05-post-a3o-gateway-off-health"
 CALLER = f"oldx-c2-web-mediator@{PROJECT}.iam.gserviceaccount.com"
@@ -698,12 +700,36 @@ class Attempt:
 
 
 def access_token():
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        token = getpass.getpass("Existing owner access token (hidden): ")
-    require(re.fullmatch(r"[A-Za-z0-9._~+/-]{20,8192}={0,2}", token),
-            "HIDDEN_OWNER_CREDENTIAL_INVALID")
-    return token
+    require(Path(SDK).is_file() and os.access(SDK, os.X_OK) and Path(SDK_CONFIG).is_dir(),
+            "NATIVE_SDK_OWNER_AUTH_UNAVAILABLE")
+    try:
+        result = subprocess.run(
+            [SDK, "--quiet", f"--project={PROJECT}", f"--account={OWNER}",
+             "auth", "print-access-token", "--scopes=https://www.googleapis.com/auth/cloud-platform"],
+            # An explicit scope selects the SDK's non-caching path for the returned access token.
+            env={
+                "HOME": "/root",
+                "PATH": "/usr/bin:/bin",
+                "CLOUDSDK_CONFIG": SDK_CONFIG,
+                "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE": "",
+                "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE": "",
+                "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT": "",
+                "CLOUDSDK_CORE_CHECK_GCE_METADATA": "false",
+                "CLOUDSDK_CORE_DISABLE_FILE_LOGGING": "true",
+                "CLOUDSDK_CORE_DISABLE_PROMPTS": "true",
+                "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING": "true",
+                "CLOUDSDK_CORE_LOG_HTTP": "false",
+                "CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK": "true",
+            },
+            shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=45, check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise Stop("NATIVE_SDK_OWNER_AUTH_UNAVAILABLE") from None
+    token = result.stdout.removesuffix(b"\n")
+    require(result.returncode == 0 and re.fullmatch(rb"[A-Za-z0-9._~+/-]{20,8192}={0,2}", token),
+            "NATIVE_SDK_OWNER_AUTH_UNAVAILABLE")
+    return token.decode("ascii")
 
 
 def main():
@@ -721,7 +747,7 @@ def main():
     except Stop as exc:
         print("POST_A3O_STOP=" + str(exc))
         return 1
-    except (OSError, ValueError, EOFError, RecursionError, KeyboardInterrupt, getpass.GetPassWarning):
+    except (OSError, ValueError, RecursionError, KeyboardInterrupt):
         print("POST_A3O_STOP=LOCAL_PREFLIGHT_OR_MARKER_UNAVAILABLE")
         return 1
 

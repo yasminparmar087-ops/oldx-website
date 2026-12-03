@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 3 Dec 2026 — A3V Stage 1 execution HOLD at host admission
+
+The managed workspace could not access the Docker daemon or use the owner-root toolchain. Independent signed provenance for a new build remains unestablished. No Stage 1 marker was claimed and no build, smoke, publication or scan ran. Owner root WSL can run one local admission check. The trusted builder and verifier policy are still required before building. Stage 2 and Stage 3 remain gated. Product and Production OFF. [Execution receipt and owner command](OLDX_STEP05_A3V_STAGE1_EXECUTION_HOLD_2026-12-03.md)
+
 ## 3 Dec 2026 — A3V Stage 1 owner-approved, not executed
 
 Exact owner approval permits one **Gateway-only** Linux/amd64 build, local OFF `/health` smoke, private staging Artifact Registry publication and immutable-digest SBOM/vulnerability and independent signed-provenance verification. Work from verified A3V code commit `b1168587a1e939f60b17de9ba5624e369b539676` without replaying A2J or earlier health markers. No Cloud Run deployment, Workflow, IAM, Product or Production changes approved. Fail closed on capacity/scanner/provenance constraints, preserve partial evidence. [Owner Stage 1 approval](OLDX_STEP05_A3V_STAGE1_OWNER_APPROVED_GATEWAY_BUILD_SECURITY_PROVENANCE_2026-12-03.md). Stage05 ACTIVE, Product/Production OFF.

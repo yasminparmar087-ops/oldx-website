@@ -1,5 +1,9 @@
 # OLDX Agent Instructions
 
+## 4 Dec 2026 — A3V managed request owner-approved, launcher verified offline, execution HOLD
+
+Managed approval is recorded at `311364c1b11661613024c2bf1e7c30bab90aa22a`. Existing owner admission and reporting PASS are preserved. The one-shot launcher passed 12 new synthetic tests. The workspace has no accessible non-root Cloud SDK profile, so no Cloud request, build, marker claim, smoke, publication, new digest, signed provenance verification or scan occurred. The sanitized workspace HOLD reached Issue #17. Use the single hash-verified non-root owner WSL command only with existing scoped access. Stages 2 and 3 remain gated. Product and Production OFF. [Execution handoff and owner command](docs/BAJUTO_TASK36_A3V_MANAGED_EXECUTION_HANDOFF_2026-12-04.md)
+
 ## 4 Dec 2026 — Task 36 pinned A3V managed recipe and offline verifier ready
 
 Owner admission and reporting PASS are preserved. The exact one-Gateway direct GitSource recipe, independent GoogleHostedWorker v1 policy and bounded owner approval packet are prepared. Seven focused tests and exact offline Gateway context materialization passed. Stage 1 HOLD pending distinct managed-build consent and existing effective access. No build, IAM, API, deployment or product changes ran. Product and Production OFF. [Exact approval packet](docs/BAJUTO_TASK36_A3V_MANAGED_BUILD_APPROVAL_PACKET_2026-12-04.md)

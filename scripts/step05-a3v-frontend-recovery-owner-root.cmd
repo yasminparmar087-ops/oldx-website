@@ -1,0 +1,8 @@
+@echo off
+setlocal
+echo Starting the approved one-shot A3V Gateway frontend recovery in owner-root WSL.
+"%SystemRoot%\System32\wsl.exe" -d OLDX-Ubuntu-24.04 -u root --cd / --exec /usr/bin/python3 -I -B -c "import hashlib, os, pathlib, runpy, sys, tempfile, urllib.request; os.geteuid() == 0 or sys.exit(1); os.umask(0o077); base='https://raw.githubusercontent.com/yasminparmar087-ops/oldx-website/'; approval='befa92e31f470d75938315eecfe7ecd1123f60ab'; name='scripts/step05-a3v-frontend-recovery-owner-root.py'; read=lambda ref,path: urllib.request.urlopen(base+ref+'/'+path, timeout=20).read(65537); data=read('security-hardening-review',name); hashlib.sha256(data).hexdigest()=='9b200fc6e939c6b6917fc45824c3bf9956de56484550d01467338f84d45c1f32' or sys.exit('A3V_RECOVERY_STOP=LAUNCHER_HASH_MISMATCH'); print('A3V_RECOVERY_LAUNCHER_SHA256=PASS', flush=True); stage=tempfile.TemporaryDirectory(prefix='a3v-recovery-',dir='/root'); root=pathlib.Path(stage.name); put=lambda path,data: ((root/path).parent.mkdir(parents=True,exist_ok=True),(root/path).write_bytes(data)); put(name,data); [put(path,read(approval,path)) for path in ['scripts/step05-a3v-managed-stage1-once.py', 'deployment/four-role/a3v-managed-gateway-frontend-recovery.request.json', 'scripts/step05-a3v-managed-frontend-recovery-provenance.py', 'deployment/four-role/a3v-google-hosted-worker-v1.pem', 'scripts/bajuto-task36-report.py']]; sys.argv=[str(root/name),'--approval',approval]; runpy.run_path(str(root/name),run_name='__main__')"
+set "A3V_RESULT=%ERRORLEVEL%"
+echo A3V_WINDOWS_EXIT=%A3V_RESULT%
+pause
+exit /b %A3V_RESULT%

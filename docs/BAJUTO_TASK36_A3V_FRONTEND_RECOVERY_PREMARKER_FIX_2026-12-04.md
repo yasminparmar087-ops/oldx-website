@@ -1,0 +1,19 @@
+# A3V frontend recovery premarker correction
+
+The owner observed `MARKER_PRESENT=False`. The exact stop message is unknown. The prior launcher omitted the scoped quota-project header and could return before reporting a premarker failure. These are confirmed source regressions. The corrected launcher uses the existing approval `befa92e31f470d75938315eecfe7ecd1123f60ab` and the same request, verifier, output, marker and security gates. [Owner premarker receipt](BAJUTO_TASK36_A3V_FRONTEND_RECOVERY_PREMARKER_HOLD_2026-12-04.md) · [Approved packet](BAJUTO_TASK36_A3V_MANAGED_FRONTEND_RECOVERY_APPROVAL_2026-12-04.md)
+
+- The first four authenticated REST builder registry permission checks send `x-goog-user-project: oldx-staging` on the exact Policy Troubleshooter endpoint. The final three project and agent checks retain the successful GA CLI method with explicit project, billing project, resource, principal and permission. [REST header reference](https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access)
+- Before claiming the existing recovery marker or submitting, the launcher makes one regional Cloud Build list request filtered by the exact recovery build tag `oldx-a3v-managed-gateway-frontend-recovery-once`. Only a successful, empty and unpaginated response passes. Then the exact Artifact Registry output tag `a3v-b116858-frontend-recovery-once` must return HTTP 404 with the already verified registry access. An existing job in any state, an occupied tag or uncertain evidence stops. This requires existing `cloudbuild.builds.list` access. The live checks run in the owner session and have not been performed from this workspace. [Regional list method](https://docs.cloud.google.com/build/docs/api/reference/rest/v1/projects.locations.builds/list) · [Exact build-tag filtering](https://docs.cloud.google.com/build/docs/view-build-results#filter_build_results_by_using_tags)
+- A premarker HOLD saves its fixed phase, check ordinal where applicable, HTTP status, marker state and UUID privately under `/root/.local/state/oldx-a3v-frontend-recovery-once-20261204-preflight-receipts`. The existing non-root reporter sends its allowlisted HOLD event to Issue #17. The owner console prints the same UUID for reconciliation if delivery is uncertain. This receipt is outside the build-marker path. Terminal reporting retains the existing journal flow.
+
+## Corrected Windows launcher
+
+Download [the corrected CMD](../scripts/step05-a3v-frontend-recovery-owner-root-r2.cmd). Use only this revision for the approved first submission. Verify it in Windows CMD before running it once on the owner host.
+
+```cmd
+certutil -hashfile step05-a3v-frontend-recovery-owner-root-r2.cmd SHA256
+```
+
+Expected SHA256 is `b4eb5d24e7121f19364496e591252608ae8fc09b97a0dfc6bea7aec5152e9ada`. The CMD retrieves [the owner-root bridge](../scripts/step05-a3v-frontend-recovery-owner-root-r2.py) from immutable commit `a893b727507b1c13715da6570119aee6fa7a2689` and verifies SHA256 `10bf642d01d6277798a9b1deef491339b7ac65a47b59cf2355dce2a514d10e7a`. It loads the reviewed assets from the approval commit and uses the existing WSL distribution and owner tools. Preserve the prior and recovery markers. A failed or ambiguous attempt cannot be retried automatically.
+
+Five new offline regressions passed. They cover the scoped REST header on the wire, the three CLI argument sets, the empty exact job query and occupied/ambiguous responses, the marker and submission ordering, and the separate sanitized premarker receipt. Windows bootstrap Python syntax was checked. The managed workspace has no owner-root profile access, so there is no new live absence, submission or build result. No previous tests, installations, database updates, scans, IAM changes, marker resets or deployments ran. Product and Production remain OFF.

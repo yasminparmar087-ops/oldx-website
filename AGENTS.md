@@ -1,5 +1,9 @@
 # OLDX Agent Instructions
 
+## 5 Dec 2026 — A3V exact HTTPS signed-subject continuation ready
+
+The owner reported one subject, the exact SHA256 and an HTTPS-prefixed approved tag. The continuation reauthenticates the retained envelope, validates all signed claims together, and runs remaining custody and first scans only after provenance passes. Four new offline tests passed. Live owner WSL execution is pending. Preserve both consumed build markers and the prior verification directory. Product and Production OFF. [Signed continuation handoff](docs/BAJUTO_TASK36_A3V_SIGNED_CONTINUATION_2026-12-05.md)
+
 ## 5 Dec 2026 — A3V recovery SUCCESS, post-build-only launcher ready
 
 The retained owner receipt pins the successful Gateway digest and both build attempts are consumed. The hash-pinned Windows launcher uses Artifact Registry's authenticated digest pull and independently checks raw config hashes, signed provenance, image custody, Syft and Grype. Five new offline tests passed. Live verification requires owner WSL and remains HOLD. Automatic sanitized reporting targets Issue #17. Preserve both build markers. Product and Production OFF. [Post-build handoff](docs/BAJUTO_TASK36_A3V_POST_BUILD_VERIFICATION_2026-12-05.md)

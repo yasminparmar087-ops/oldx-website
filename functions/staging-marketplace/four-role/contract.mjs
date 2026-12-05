@@ -45,7 +45,7 @@ function candidateFacts(role,r){
  r.revision.startsWith(name+'-')&&data(r.attachments)&&Object.keys(r.attachments).sort().join(',')===mounts.join(',')&&
  mounts.every(mount=>{
   const version=r.attachments[mount];
-  return typeof version==='string'&&/^projects\/(?:38472235077|oldx-staging)(?:\/locations\/asia-south1)?\/secrets\/[A-Za-z0-9_-]{1,255}\/versions\/[1-9][0-9]{0,18}$/.test(version);
+  return typeof version==='string'&&/^projects\/(?:38472235077|oldx-staging)\/secrets\/[A-Za-z0-9_-]{1,255}\/versions\/[1-9][0-9]{0,18}$/.test(version);
  });
 }
 function verifyEnvelope(value,envelope,pem,pin){
@@ -96,7 +96,7 @@ export function createFourRoleDeclaration({enabled=false,configuration,envelope,
  new Set(Object.values(c.roles.backend.attachments).map(value=>value.split('/versions/')[0])).size!==3)))return null;
  const digest=verifyEnvelope(c,envelope,controllerPublicKeyPem,controllerSpkiSha256);
  if(!digest)return null;
- const result=Object.freeze({configuration:freeze(c),digest});
+ const result=Object.freeze({configuration:freeze(c),digest,controllerSpkiSha256});
  declarations.add(result);
  return result;
  }catch{return null;}
@@ -132,7 +132,7 @@ export function activateFourRoleDeclaration(declaration,{activation,now=Date.now
  starts=claim.startsAtMs;expires=claim.expiresAtMs;
  }
  if(!Number.isSafeInteger(clock)||clock<starts||clock>=expires)return null;
- const value=Object.freeze({configuration:c,digest,startsAtMs:starts,expiresAtMs:expires,
+ const value=Object.freeze({configuration:c,digest,controllerSpkiSha256:declaration.controllerSpkiSha256,startsAtMs:starts,expiresAtMs:expires,
  fresh(){const t=now();return Number.isSafeInteger(t)&&t>=starts&&t<expires;}});
  authorities.add(value);
  return value;

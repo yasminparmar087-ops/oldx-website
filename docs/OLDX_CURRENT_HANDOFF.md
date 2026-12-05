@@ -1,5 +1,10 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 5 Dec 2026 — Step05 four historical gates complete, V2 metadata preflight ready
+
+All four private OFF hosted health checks and cleanup reconciliations are complete. Preserve their evidence. V2 uses Mumbai-replicated global Secret Manager volumes, four independent signing keys and an owner-pinned matrix for storage, IAM and synthetic fixtures. The metadata launcher is prepared and has not been run. Backend pins fast-xml-parser 5.12.1. The single four-role build stays HOLD pending a reviewed signed base and owner resource evidence. Step05 ACTIVE. Product and Production OFF. [Metadata and release plan](BAJUTO_TASK37_STEP05_V2_METADATA_AND_RELEASE_PLAN_2026-12-05.md)
+
+
 
 ## 5 Dec 2026 — Step05 all four hosted OFF passes and candidate source verified
 

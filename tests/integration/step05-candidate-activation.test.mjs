@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {createFourRoleAuthority,ROLES,sha} from '../../functions/staging-marketplace/four-role/contract.mjs';
+import {createFourRoleRuntime} from '../../functions/staging-marketplace/four-role/bindings.mjs';
 import {bootstrapFourRole} from '../../functions/staging-marketplace/four-role/bootstrap.mjs';
 import {createFourRoleServer} from '../../functions/staging-marketplace/four-role/server.mjs';
 import {makeCrypto,fixtureFetch,baseTime} from './step05-h2ah-four-role-fixture.mjs';
@@ -104,4 +105,31 @@ test('candidate entrypoint stays OFF on health and loads once on the exact tagge
  server.closeAllConnections();
  await new Promise(resolve=>server.close(resolve));
  }
+});
+
+test('V2 rejects lifecycle approval reusing the request signer before runtime I/O',async()=>{
+ const c=makeCrypto({candidate:true}),now=()=>baseTime;
+ const authority=createFourRoleAuthority({enabled:true,...c.authorityOptions({
+ lifecycleApprovalKeySha256:c.policy.keyPublicSpkiSha256}),now});
+ assert.ok(authority);
+ let calls=0;
+ const metadata=c.metadata('reader');
+ const options={enabled:true,role:'reader',now,configuration:{proposal:c.proposal},
+ fetchMetadata:(...args)=>{calls++;return metadata(...args);},fetchGoogleKeys:c.keys,
+ fetchPrivate:async()=>{throw Error('UNEXPECTED_PRIVATE');},
+ fetchKms:async()=>{throw Error('UNEXPECTED_KMS');}};
+ const runtime=await createFourRoleRuntime({...options,authority});
+ assert.equal(runtime.ready,false);
+ assert.equal(calls,0);
+ const independent=await createFourRoleRuntime({...options,authority:c.authority});
+ assert.equal(independent.ready,true);
+ assert.ok(calls>0);
+});
+
+test('V2 rejects regional secret resource names for Cloud Run volume attachments',()=>{
+ const c=makeCrypto({candidate:true}), now=()=>baseTime;
+ const roles=Object.fromEntries(Object.entries(c.facts).map(([role,facts])=>[role,{
+ ...facts,attachments:Object.fromEntries(Object.entries(facts.attachments).map(([purpose,version])=>[
+ purpose,version.replace('/secrets/','/locations/asia-south1/secrets/')]))}]));
+ assert.equal(createFourRoleAuthority({enabled:true,...c.authorityOptions({roles}),now}),null);
 });

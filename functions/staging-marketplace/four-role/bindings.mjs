@@ -35,7 +35,9 @@ export async function createFourRoleRuntime({enabled=false,role,authority,config
  mode:'bounded-per-request-multisign-v1',maxSignAttempts:6});
  if(policy.activationAllowed!==false||!policy.maxSignAttempts||
  sha(JSON.stringify(policy))!==signed.policyDigest||
- signed.v===2&&(authority.startsAtMs<policy.startsAtMs||authority.expiresAtMs>policy.expiresAtMs))throw Error('POLICY');
+ signed.v===2&&(authority.startsAtMs<policy.startsAtMs||authority.expiresAtMs>policy.expiresAtMs||
+ [authority.controllerSpkiSha256,signed.activation.spkiSha256,signed.lifecycleApprovalKeySha256]
+ .includes(policy.keyPublicSpkiSha256)))throw Error('POLICY');
  const protocol=createFourRoleProtocol({enabled:true,role,authority,fetchMetadata,fetchGoogleKeys,fetchPrivate,now});
  if(!protocol)throw Error('PROTOCOL');
  await protocol.ownRuntimeEvidence();

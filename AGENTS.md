@@ -1,5 +1,10 @@
 # OLDX Agent Instructions
 
+## 5 Dec 2026 — Step05 scaffolding and base-only launchers ready for separate decisions
+
+The create-only launcher binds the retained collision receipt and fresh owner approval for seven empty staging resources. The one-shot custom-base launcher binds the 124-package closure and independent verifier; submission is HOLD on the announced December 9 Node security release. Five focused mocked tests passed. No scaffolding, build, scan, IAM, signing or deployment ran. Preserve discovery, collision and the four completed health/cleanup gates. Product and Production OFF. [Scaffolding, signing custody and base launcher handoff](docs/BAJUTO_TASK37_V2_SCAFFOLD_AND_BASE_LAUNCHERS_2026-12-05.md)
+
+
 ## 5 Dec 2026 — Step05 discovery retained, exact collision preflight and base closure ready
 
 Owner discovery HOLD is preserved. Exact-name and owner permission preflight is bound to the private draft SHA and ready for separate read-only execution. Two focused mocked entrypoint tests passed. The custom-base closure authenticated all 124 package files and signed Node 24.23.0 source. The offline recipe and base-only approval packet are ready for review, with Node security freshness, actual independent custody, image proof and four-role release still HOLD. Four historical hosted OFF and cleanup gates remain complete. Product and Production OFF. [Exact preflight, provisioning and base closure](docs/BAJUTO_TASK37_V2_COLLISION_AND_BASE_CLOSURE_2026-12-05.md)

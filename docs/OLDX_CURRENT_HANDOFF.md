@@ -1,5 +1,10 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 5 Dec 2026 — Step05 discovery retained, exact collision preflight and base closure ready
+
+Owner discovery HOLD is preserved. Exact-name and owner permission preflight is bound to the private draft SHA and ready for separate read-only execution. Two focused mocked entrypoint tests passed. The custom-base closure authenticated all 124 package files and signed Node 24.23.0 source. The offline recipe and base-only approval packet are ready for review, with Node security freshness, actual independent custody, image proof and four-role release still HOLD. Four historical hosted OFF and cleanup gates remain complete. Product and Production OFF. [Exact preflight, provisioning and base closure](BAJUTO_TASK37_V2_COLLISION_AND_BASE_CLOSURE_2026-12-05.md)
+
+
 ## 5 Dec 2026 — Step05 V2 discovery and authenticated custom-base inputs ready
 
 Four historical OFF health and cleanup gates are complete. The no-ID discovery launcher prepares a private HOLD draft. The full metadata preflight preserves partial HOLD evidence at deadlines. Both Debian archive signatures and the Node release signature authenticated the fixed custom-base inputs. The upstream child remains below the OpenSSL floor. Freeze the four-role recipe only after resource custody and independent base provenance are established. Step05 ACTIVE. Product and Production OFF. [Discovery, provisioning and custom-base recipe](BAJUTO_TASK37_V2_DISCOVERY_AND_CUSTOM_BASE_2026-12-05.md)

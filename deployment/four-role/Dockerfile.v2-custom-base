@@ -1,0 +1,18 @@
+# syntax=docker.io/docker/dockerfile:1.4.3@sha256:ad87fb03593d1b71f9a1cfc1406c4aafcb253b1dabebf569768d6e6166836f34
+FROM --platform=linux/amd64 docker.io/library/node@sha256:0e2646ab57e77b7a384a0cb59b6815b182c77e1f9c3ba36bd8435bd9c4e6680e AS unpack
+COPY v2-custom-base-closure.json v2-custom-base-assemble.mjs /recipe/
+COPY inputs/ /inputs/
+RUN --network=none ["node", "/recipe/v2-custom-base-assemble.mjs", "/inputs", "/builder", "/runtime"]
+
+FROM scratch AS compile
+COPY --from=unpack /builder/ /
+ENV PATH=/usr/bin:/bin LC_ALL=C.UTF-8 TZ=UTC SOURCE_DATE_EPOCH=1796079535 CC=/usr/bin/gcc CXX=/usr/bin/g++
+WORKDIR /source
+RUN --network=none ["/bin/sh", "-ec", "./configure --prefix=/nodejs --without-npm --shared-openssl --shared-zstd --openssl-use-def-ca-store && make -j4 && install -D -m 0755 out/Release/node /result/node && readelf -d /result/node > /result/elf.txt && grep -q '\[libssl.so.3\]' /result/elf.txt && grep -q '\[libcrypto.so.3\]' /result/elf.txt && grep -q '\[libzstd.so.1\]' /result/elf.txt && ! grep -Eq 'RPATH|RUNPATH' /result/elf.txt"]
+
+FROM scratch
+COPY --from=unpack /runtime/ /
+COPY --from=compile /result/node /nodejs/bin/node
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt OPENSSL_CONF=/etc/ssl/openssl.cnf
+USER 65532:65532
+ENTRYPOINT ["/nodejs/bin/node"]

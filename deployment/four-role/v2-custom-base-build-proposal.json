@@ -1,0 +1,63 @@
+{
+  "schema": "bajuto.step05.v2.base-only-owner-decision.v1",
+  "executionAllowed": false,
+  "ownerBuildApproved": false,
+  "productEnabled": false,
+  "productionEnabled": false,
+  "parentCheckpoint": "22a01c27d98b35026d1314468ec6f97cca7b484e",
+  "gitBranch": "security-hardening-review",
+  "requiredGitSource": "exact reviewed commit supplied with later approval",
+  "inputs": {
+    "deployment/four-role/Dockerfile.v2-custom-base": "f77572debaddb879f207c9f8b0b6d0c6c3cd4987410c5104f48b6f7d7f14d811",
+    "deployment/four-role/v2-custom-base-assemble.mjs": "4d7d61c76de0ce63362ec8c5f664e08bff7e8092d1d1da12ca08341d5d90f697",
+    "deployment/four-role/v2-custom-base-closure.json": "5200a3f59834e2620115d17d78c28ad3f7d9b8cbdc93ad31f8cba4c3a9ce96a9",
+    "deployment/four-role/v2-custom-base-inputs.json": "2be9757c39cc8011faa7444597bb83eabb26586fa14efb2b07efe8025457b254",
+    "scripts/step05-v2-verify-base-closure.py": "a3155174ec809012ce34c75984c2310fc29274122583758901109496ffbc6f75",
+    "scripts/step05-v2-verify-base-inputs.py": "0f8cf922e6ba88bf1c297235b39014c5a7c80daaf8b7250b6d5d93435bda3923",
+    "deployment/four-role/a3v-google-hosted-worker-v1.pem": "f210fd55df9c83fccc07bbd10c615ebcf695da79f6a2a3213abc4ad0f89e9877"
+  },
+  "build": {
+    "project": "oldx-staging",
+    "location": "asia-south1",
+    "serviceAccount": "oldx-step04-build@oldx-staging.iam.gserviceaccount.com",
+    "workerImage": "gcr.io/cloud-builders/docker@sha256:3aec31447a9396fe31802f3fcc2f12ce5898070fc501bb6a2b91932d6686b8b0",
+    "bootstrapImage": "docker.io/library/node@sha256:0e2646ab57e77b7a384a0cb59b6815b182c77e1f9c3ba36bd8435bd9c4e6680e",
+    "frontendImage": "docker.io/docker/dockerfile:1.4.3@sha256:ad87fb03593d1b71f9a1cfc1406c4aafcb253b1dabebf569768d6e6166836f34",
+    "platform": "linux/amd64",
+    "machineType": "E2_HIGHCPU_8",
+    "diskSizeGb": 100,
+    "timeoutSeconds": 5400,
+    "queueTtlSeconds": 600,
+    "logging": "CLOUD_LOGGING_ONLY",
+    "requestedVerifyOption": "VERIFIED",
+    "repository": "asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images",
+    "imageName": "oldx-step05-v2-custom-base",
+    "tagRule": "v2-base-<reviewed-12-hex-commit>-<16-hex-attempt>",
+    "maxSubmissions": 1,
+    "maxPublishedImages": 1,
+    "automaticRetry": false,
+    "buildArgv": [
+      "docker",
+      "build",
+      "--platform=linux/amd64",
+      "--network=none",
+      "--no-cache",
+      "--pull",
+      "-f",
+      "Dockerfile",
+      "-t",
+      "<exact approved tag>",
+      "."
+    ]
+  },
+  "holdBeforeSubmit": [
+    "fresh Node 24 security review against December 9 release",
+    "verified named source revision, inputs, owner permission, attempt marker and prewrite tag visibility",
+    "owner acceptance of separate base build and controlled runtime/provenance tests"
+  ],
+  "holdBeforeFourRoles": [
+    "one verified base child and complete signed materials/provenance",
+    "base runtime/ELF test, exact package file-to-SBOM reconciliation and current scan disposition",
+    "owner-approved actual resource, custody and least-privilege receipts"
+  ]
+}

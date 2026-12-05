@@ -1,0 +1,11 @@
+# A4E zero-traffic continuation source verification
+
+The [Reader reconciliation receipt](BAJUTO_TASK37_A4E_READER_CREATED_NO_TRAFFIC_2026-12-05.md) records a created, inactive candidate. The continuation verifies completed service reconciliation, the exact latest-created revision, and candidate `Ready` and `ContainerReady` conditions. It independently requires desired and observed traffic to pin the old revision at 100% without a tag. The service's latest-ready field may identify the old serving revision. Candidate `Active` and `ResourcesAvailable` are diagnostic in this state. Hosted health remains pending. [Cloud Run v2 service fields](https://docs.cloud.google.com/run/docs/reference/rest/v2/projects.locations.services) · [Cloud Run rollout documentation](https://docs.cloud.google.com/run/docs/rollouts-rollbacks-traffic-migration)
+
+The new launcher reads the original Reader request, accepted and terminal operation, service and IAM receipts. It checks them against the saved plan and reconciles the current Reader service, policy, candidate and rollback with GETs only. Only Backend, Gateway and Mediator enter the write loop. All three must pass preflight before the first PATCH, and each is checked again before its own ETag-guarded PATCH. The continuation uses a separate exclusive journal and stops on the first failed or ambiguous result. The original launcher and receipts are preserved.
+
+The launcher SHA-256 is `b19f5600e6aab77882d2f508e2057cba4a7eeec5ac505ed35c9a3380ae141f4d`. The original launcher SHA-256 still matches `85d92f64b0f82fe7d16bf07c3deee79f6c570a3c681880f00af24d4840812f4b`.
+
+`PYTHONDONTWRITEBYTECODE=1 python3 scripts/step05-a4e-remaining-private-off-no-traffic.test.py -v` exited 0 with 10 mocked tests passing. Both Python files compiled. The mocks cover inactive zero-traffic readiness, exact write order, Reader read-only custody, operation identity, IAM/traffic/template drift, occupied candidates, consumed journal and no retry on conflict.
+
+Source verification only. The original two-hour preflight receipt and two-day scan evidence limits still apply. If the preflight receipt is stale, a separately reviewed, Reader-aware read-only refresh is required before any live execution. Preserve the historical receipts. Product and Production remain OFF.

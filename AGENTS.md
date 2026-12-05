@@ -1,5 +1,10 @@
 # OLDX Agent Instructions
 
+
+## 5 Dec 2026 — A4E remaining-role continuation verified in mocks
+
+Reader candidate creation is recorded and Reader is read-only in the continuation. Backend, Gateway and Mediator are the only remaining targets. Ten mocked tests passed, including old-revision traffic at 100% while the candidate is inactive. Preserve the original launcher and receipts. Live execution remains pending and requires fresh evidence within the existing limits. Product and Production OFF. [A4E source verification](docs/BAJUTO_TASK37_A4E_REMAINING_SOURCE_VERIFICATION_2026-12-05.md)
+
 ## 5 Dec 2026 — Task 37 A4A source-only remediation (latest)
 
 A4A source verification passed. Mediator and Backend resolve websocket-driver 0.8.3 and websocket-extensions 0.3.0. Both production installs and all six focused tests passed. A3V hosted HTTP200 and cleanup, A3X six effective Invoker checks, A3Y build and A3Z signed provenance remain recorded. Backend and Reader obsolete candidate scans are deferred. Patched Distroless image evidence and image-level disposition remain HOLD. Product and Production OFF. [A4A execution evidence](docs/BAJUTO_TASK37_A4A_SOURCE_REMEDIATION_EXECUTION_2026-12-05.md).

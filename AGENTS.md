@@ -1,6 +1,11 @@
 # OLDX Agent Instructions
 
 
+## 5 Dec 2026 — Mediator entrypoint loader corrected
+
+The original owner attempt stopped before helper download. The new launcher preserves receipts and reports a sanitized phase and exception category. Seven new entrypoint tests and ten existing focused unit tests passed with mocked I/O. Mediator remains HOLD, Product and Production OFF. [Current launcher pin and evidence](docs/BAJUTO_TASK37_MEDIATOR_PRIVATE_OFF_AND_AUTHORITY_DESIGN_2026-12-05.md)
+
+
 ## 5 Dec 2026 — Mediator private OFF health runner prepared
 
 Gateway-to-Mediator returned CANNOT_ACCESS with no policy explanation. The source-only Mediator runner requires a missing allow with clear deny and boundary checks before any separately approved grant. Ten focused mocked tests passed. The candidate routing and signed attachment designs have explicit source prerequisites. Mediator HOLD, Product and Production OFF. [Runner and remaining authority design](docs/BAJUTO_TASK37_MEDIATOR_PRIVATE_OFF_AND_AUTHORITY_DESIGN_2026-12-05.md)

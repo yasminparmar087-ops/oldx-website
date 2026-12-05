@@ -37,11 +37,22 @@ EXCLUSIVE = '--exclusive-mediator-service-policy-and-workflow-window'
 RISK = '--owner-reconfirmed-a4d-private-off-residual-risk'
 REPORT = 'oldx-a4f-post-health-reconciliation-20261205.json'
 GRANT_SECONDS, PROPAGATION_SECONDS, EXPIRY_RESERVE = 1140, 480, 300
+PINNED_HOLD_LABELS = frozenset({
+    'A4D_EVIDENCE_STALE_OR_INVALID', 'RESIDUAL_ACCEPTANCE_REVIEW_DUE',
+    'API_DEADLINE_EXCEEDED', 'OPERATION_PENDING_HOLD', 'EXECUTION_PENDING_HOLD',
+    'TAG_WRITE_UNCERTAIN_OLD_OBSERVED', 'TAG_OWNERSHIP_UNVERIFIED',
+    'TAG_REMOVAL_UNVERIFIED', 'WORKFLOW_CLEANUP_OWNERSHIP_HOLD', 'WORKFLOW_CLEANUP_DRIFT',
+    'HOSTED_OFF_HEALTH_FAILED',
+})
+
+
+class GuardError(ValueError):
+    """A Mediator guard with a source-controlled diagnostic label."""
 
 
 def need(ok, label):
     if not ok:
-        raise ValueError(label)
+        raise GuardError(label)
 
 
 def load(url, pin):
@@ -207,7 +218,7 @@ def build_runner(q, b, p, x, a, access, api, bases, disposition, freshness, auth
                     freshness=freshness)
 
 
-def main():
+def run(set_phase):
     args = sys.argv[1:]
     pin = args[-1].removeprefix(REPORT_PIN) if args and args[-1].startswith(REPORT_PIN) else ''
     read_only = args[:-1] == [READ_ONLY]
@@ -215,6 +226,7 @@ def main():
     need(os.geteuid() == 0 and not sys.flags.optimize and re.fullmatch('[a-f0-9]{64}', pin)
          and (read_only or live), 'MEDIATOR_OWNER_SCOPE')
     os.umask(0o077)
+    set_phase('PINNED_HELPERS')
     previous = load(PREVIOUS + '/scripts/step05-a4f-post-health-read-only.py', PREVIOUS_SHA)
     digest = previous['digest']
     a = previous['load_audience']()
@@ -224,19 +236,20 @@ def main():
     if live:
         need(not os.path.lexists(marker) and not os.path.lexists(str(marker) + '.jsonl'), 'MEDIATOR_ALREADY_CONSUMED')
     diagnostic = load(QUOTA_SOURCE + '/scripts/step05-a3w-api-recovery-once.py', QUOTA_SHA)
-    load = q['pinned']
-    p = load(q['VERIFIED'], 'step05-a4f-private-off-traffic-plan',
+    pinned_helper = q['pinned']
+    p = pinned_helper(q['VERIFIED'], 'step05-a4f-private-off-traffic-plan',
              '12fbc836ecede70c9841efd2a9f56b1afd9fa4a16429acc4ef044da99f56ddf3')
-    d = load('3530e6a7a7fc0e30b22387a1c08aafa21eb40a7e', 'step05-a4d-private-off-preflight-name-recovery',
+    d = pinned_helper('3530e6a7a7fc0e30b22387a1c08aafa21eb40a7e', 'step05-a4d-private-off-preflight-name-recovery',
              'e95d16b21db63dd3235b85b336f6faa5e4f7a34d3259873883a8c47aba75162c')
-    e = load('9e74035d8bbe04e1439fff21ed8483c61707a810', 'step05-a4e-remaining-private-off-no-traffic',
+    e = pinned_helper('9e74035d8bbe04e1439fff21ed8483c61707a810', 'step05-a4e-remaining-private-off-no-traffic',
              'b19f5600e6aab77882d2f508e2057cba4a7eeec5ac505ed35c9a3380ae141f4d')
-    b = load('6b7aa7f6835d73a31a9cf1568302631bfa1e9748', 'step05-post-a3o-private-off-health-once',
+    b = pinned_helper('6b7aa7f6835d73a31a9cf1568302631bfa1e9748', 'step05-post-a3o-private-off-health-once',
              'ce38ca8066d8dd4eeef6ab6b531aa8a1f82dbe12c109aa2e9124068bf99e916b')
-    x = load('eddd99f9933b1ced79abe7cde4b7e9a68d342424', 'step05-a3x-six-private-invokers-once',
+    x = pinned_helper('eddd99f9933b1ced79abe7cde4b7e9a68d342424', 'step05-a3x-six-private-invokers-once',
              'befd245ac45791d74beb7977cc27f581646a1874368b0e510d4d4b15d37ae759')
-    access = load('bb62a319d4dc953457193d80625726c5f957e4bb', 'step05-a3w-iam-secret-metadata-once',
+    access = pinned_helper('bb62a319d4dc953457193d80625726c5f957e4bb', 'step05-a3w-iam-secret-metadata-once',
                   '24f873a80270a63e91c8556406d4e370a574222c116d271ecde5a9b94406ec09')
+    set_phase('HISTORICAL_RECEIPTS')
     state, limit = q['STATE'], q['LIMIT']
     bindings = {}
 
@@ -266,6 +279,7 @@ def main():
     need(marker_raw == b'' and consumed_time <= cleanup_time < completed <= marker_time <= journal_time,
          'CONTINUATION_MARKER_ORDER')
     previous['verify_journal'](journal, receipt, hashlib.sha256(old_raw).hexdigest(), bases, p, q, b, x, a)
+    set_phase('RECONCILIATION_REPORT')
     report_raw, _ = a['private_evidence'](state / REPORT, limit)
     need(hashlib.sha256(report_raw).hexdigest() == pin, 'RECONCILIATION_PIN')
     report = b['decode'](report_raw)
@@ -280,7 +294,9 @@ def main():
     def freshness():
         q['evidence_fresh'](report['checkedAt'], d['DB'], datetime.now(timezone.utc))
 
+    set_phase('EVIDENCE_FRESHNESS')
     freshness()
+    set_phase('OWNER_AUTHENTICATION')
     token = b['access_token']()
     base_api = q['ScopedTransport'](token, b, {CALLER})
     original = bases[ROLE]['policy']
@@ -298,6 +314,7 @@ def main():
         need(code == 200, 'MEDIATOR_EXPLANATION_UNAVAILABLE')
         return access_state(explanation)
 
+    set_phase('ACCESS_EXPLANATION')
     disposition = authorize_now()
     if read_only:
         print('MEDIATOR_ACCESS=' + disposition + '; CLOUD_WRITES=0')
@@ -305,10 +322,12 @@ def main():
     need(disposition == 'EXISTING_ALLOW' or GRANT in args[:-1], 'TEMPORARY_INVOKER_APPROVAL_REQUIRED')
     runner = build_runner(q, b, p, x, a, access, api, {ROLE: bases[ROLE]},
                           disposition, freshness, authorize_now)
+    set_phase('MEDIATOR_SNAPSHOT')
     snap = runner.snapshot(ROLE)
     need(p['state'](ROLE, snap['service']) == 'old'
          and q['digest_json'](snap) == report['snapshotSha256'][ROLE], 'MEDIATOR_RECONCILIATION_DRIFT')
     a['canonical'](ROLE, snap['service'], p)
+    set_phase('OWNER_PERMISSIONS')
     runner.owner_permissions()
     sa_path = q['SA_PATH'] + CALLER
     sa = runner.call('GET', q['IAM'], sa_path + q['SA_FIELDS'])
@@ -318,6 +337,7 @@ def main():
     if disposition == 'MISSING_ALLOW':
         required += ('run.services.setIamPolicy',)
     runner.require_permissions(q['RUN'], SERVICE_PATH + ':testIamPermissions', required, 'MEDIATOR_OWNER_PERMISSIONS')
+    set_phase('WORKFLOW_PREVIEW')
     # Verify the workflow contract against both candidate tag forms before consuming the marker.
     preview = copy.deepcopy(snap)
     preview['service']['traffic'] = p['layouts'](ROLE)['tag']
@@ -331,12 +351,16 @@ def main():
             'url': observed[1]['uri'] + '/health', 'timeout': 20,
             'auth': {'type': 'OIDC', 'audience': snap['service']['uri']}}, 'result': 'r'}}
              and len(steps) == 2 and set(steps[1]) == {'report'}, 'MEDIATOR_WORKFLOW_CONTRACT')
+    set_phase('FINAL_FRESHNESS')
     freshness()
+    set_phase('ONE_SHOT_CLAIM')
     b['claim_marker'](marker)
     runner.journal = b['Journal'](str(marker) + '.jsonl')
     try:
         runner.journal.record('MEDIATOR_PREFLIGHT', reconciliationSha256=pin, disposition=disposition)
+        set_phase('PROBE_AND_CLEANUP')
         runner.run_role(ROLE, CALLER)
+        set_phase('FINAL_READBACK')
         final = runner.snapshot(ROLE)
         need(p['state'](ROLE, final['service']) == 'old'
              and b['same_policy'](final['policy'], original, etag=False), 'MEDIATOR_FINAL_STATE')
@@ -346,11 +370,27 @@ def main():
     print('MEDIATOR_PRIVATE_OFF_HEALTH_AND_CLEANUP=PASS; PRODUCT=OFF; PRODUCTION=OFF')
 
 
-if __name__ == '__main__':
+def main():
+    phase = 'ADMISSION'
+
+    def set_phase(value):
+        nonlocal phase
+        phase = value
+
     try:
-        main()
+        run(set_phase)
+        return 0
     except (Exception, KeyboardInterrupt) as exc:
-        label = str(exc)
-        print('MEDIATOR_HOLD=' + (label if re.fullmatch('[A-Z][A-Z0-9_]{2,120}', label)
-                                else 'LOCAL_OR_API_EVIDENCE_UNAVAILABLE') + '; PRESERVE_JOURNALS_NO_REPLAY')
-        sys.exit(1)
+        kind = next((cls.__name__ for cls in (
+            GuardError, KeyboardInterrupt, TimeoutError, OSError, KeyError, ValueError,
+            TypeError, NameError, RuntimeError,
+        ) if isinstance(exc, cls)), 'Exception')
+        message = str(exc)
+        label = (message if isinstance(exc, GuardError) or message in PINNED_HOLD_LABELS
+                 else 'LOCAL_OR_API_EVIDENCE_UNAVAILABLE')
+        print(f'MEDIATOR_HOLD={label}; PHASE={phase}; TYPE={kind}; PRESERVE_JOURNALS_NO_REPLAY')
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

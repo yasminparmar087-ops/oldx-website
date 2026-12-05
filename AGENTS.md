@@ -1,6 +1,11 @@
 # OLDX Agent Instructions
 
 
+## 5 Dec 2026 — A4F owner runner verified in mocks
+
+The owner-only runner uses temporary 0% private tags and same-project authenticated Workflows for Reader, Backend and Gateway. Mediator remains HOLD. Nine focused tests passed. The runner uses both retained A4E journals, requires separate live approval and stops on ambiguous cleanup ownership. Product and Production OFF. [A4F runner evidence and exact flags](docs/BAJUTO_TASK37_A4F_OWNER_RUNNER_SOURCE_VERIFICATION_2026-12-05.md)
+
+
 ## 5 Dec 2026 — A4F private OFF health and rollback plan
 
 A4E recorded four private OFF candidates at 0% shared traffic. Preserve both A4E journals. A4F source verification passed 11 mocked tests. Prefer a separately approved private revision tag with the old pin at 100%. Mediator needs a verified authorized caller. Product and Production OFF. [A4F plan and evidence](docs/BAJUTO_TASK37_A4F_PRIVATE_OFF_HEALTH_AND_TRAFFIC_PLAN_2026-12-05.md)

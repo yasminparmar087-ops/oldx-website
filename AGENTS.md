@@ -1,5 +1,9 @@
 # OLDX Agent Instructions
 
+## 5 Dec 2026 — A3V recovery SUCCESS, post-build-only launcher ready
+
+The retained owner receipt pins the successful Gateway digest and both build attempts are consumed. The hash-pinned Windows launcher uses Artifact Registry's authenticated digest pull and independently checks raw config hashes, signed provenance, image custody, Syft and Grype. Five new offline tests passed. Live verification requires owner WSL and remains HOLD. Automatic sanitized reporting targets Issue #17. Preserve both build markers. Product and Production OFF. [Post-build handoff](docs/BAJUTO_TASK36_A3V_POST_BUILD_VERIFICATION_2026-12-05.md)
+
 ## 4 Dec 2026 — A3V managed request owner-approved, launcher verified offline, execution HOLD
 
 Managed approval is recorded at `311364c1b11661613024c2bf1e7c30bab90aa22a`. Existing owner admission and reporting PASS are preserved. The one-shot launcher passed 12 new synthetic tests. The workspace has no accessible non-root Cloud SDK profile, so no Cloud request, build, marker claim, smoke, publication, new digest, signed provenance verification or scan occurred. The sanitized workspace HOLD reached Issue #17. Use the single hash-verified non-root owner WSL command only with existing scoped access. Stages 2 and 3 remain gated. Product and Production OFF. [Execution handoff and owner command](docs/BAJUTO_TASK36_A3V_MANAGED_EXECUTION_HANDOFF_2026-12-04.md)

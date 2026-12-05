@@ -1,0 +1,140 @@
+"""Offline regressions for the consumed-job continuation."""
+import base64
+from datetime import datetime, timezone
+import io
+import json
+from pathlib import Path
+import runpy
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+import uuid
+
+ROOT = Path(__file__).resolve().parent
+RUNNER = runpy.run_path(str(ROOT / "step05-a3v-post-build.py"))
+G = RUNNER["verify_journal"].__globals__
+REPORT = runpy.run_path(str(ROOT / "step05-a3v-post-build-report.py"))
+
+
+class PostBuildTests(unittest.TestCase):
+    def test_journal_reuses_only_exact_success(self):
+        recipe = json.loads(RUNNER["RECIPE"].read_bytes())
+        job, child = RUNNER["JOB"], RUNNER["CHILD"]
+        build = {"id": job, "status": "SUCCESS", "projectId": RUNNER["PROJECT"],
+                 "serviceAccount": recipe["serviceAccount"], "images": recipe["images"],
+                 "sourceProvenance": {"resolvedGitSource": recipe["source"]["gitSource"]},
+                 "steps": [{**step, "status": "SUCCESS"} for step in recipe["steps"]],
+                 "results": {"images": [{"name": recipe["images"][0], "digest": child}]}}
+        entries = {
+            1: {"phase": "MANAGED_MARKER_CONSUMED", "approval": RUNNER["APPROVAL"]},
+            2: {"phase": "SUBMIT_INTENT", "requestSha256": RUNNER["RECIPE_SHA"]},
+            4: {"phase": "SUBMIT_ACK", "job": job},
+            5: {"phase": "BUILD_TERMINAL_RESPONSE", "build": build},
+            6: {"phase": "BUILD_SMOKE_AND_PUBLICATION_REPORTED", "child": child},
+            7: {"phase": "STOP_NO_RETRY", "reason": "REGISTRY_BLOB_REDIRECT_UNVERIFIED"},
+        }
+        with tempfile.TemporaryDirectory() as work, patch.dict(G, protected=lambda _: True):
+            path = Path(work)
+            read = lambda entry, *args, **kwargs: json.dumps(entries[int(entry.stem)]).encode()
+            RUNNER["verify_journal"](path, recipe, read)
+            build["results"]["images"][0]["digest"] = "sha256:" + "0" * 64
+            with self.assertRaisesRegex(RUNNER["Stop"], "RECOVERY_BUILD_OUTPUT_UNVERIFIED"):
+                RUNNER["verify_journal"](path, recipe, read)
+
+    def test_registry_transport_never_follows_redirect(self):
+        requests = []
+
+        class Response:
+            status = 307
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+
+        class Connection:
+            def __init__(self, host, **_):
+                self.host = host
+
+            def request(self, method, path, *, headers):
+                requests.append((self.host, method, path))
+
+            def getresponse(self):
+                return Response()
+
+            def close(self):
+                pass
+
+        with patch.object(RUNNER["http"].client,
+                          "HTTPSConnection", Connection):
+            api = RUNNER["HTTP"]("synthetic")
+            self.assertEqual(api.get(RUNNER["REGISTRY"], "/exact"), (307, b""))
+            with self.assertRaisesRegex(RUNNER["Stop"], "REGISTRY_HOST_UNVERIFIED"):
+                api.get("storage.example.invalid", "/exact")
+        self.assertEqual(requests, [(RUNNER["REGISTRY"], "GET", "/exact")])
+
+    def test_docker_archive_checks_both_config_layouts_and_rejects_wrong_bytes(self):
+        config = b'{"test":true}'
+        sha = RUNNER["digest"](config)
+        for name in (f"{sha}.json", f"blobs/sha256/{sha}"):
+            for contents in (config, b"wrong"):
+                with self.subTest(name=name, contents=contents):
+                    file = io.BytesIO()
+                    with tarfile.open(fileobj=file, mode="w") as archive:
+                        entry = tarfile.TarInfo(name)
+                        entry.size = len(contents)
+                        archive.addfile(entry, io.BytesIO(contents))
+                    file.seek(0)
+                    if contents == config:
+                        self.assertEqual(RUNNER["archive_config"](file, "sha256:" + sha), config)
+                    else:
+                        with self.assertRaisesRegex(RUNNER["Stop"], "ARCHIVED_CONFIG_DIGEST_MISMATCH"):
+                            RUNNER["archive_config"](file, "sha256:" + sha)
+
+    def test_pinned_syft_metadata_and_grype_db_envelope(self):
+        config = b'{"test":true}'
+        config_id = "sha256:" + RUNNER["digest"](config)
+        ref = RUNNER["REFERENCE"]
+        sbom = {"artifacts": [{}], "descriptor": {"version": "1.57.1"},
+                "source": {"metadata": {"userInput": ref, "imageID": config_id, "os": "linux",
+                                        "architecture": "amd64", "config": base64.b64encode(config).decode()}}}
+        built = datetime.now(timezone.utc).replace(microsecond=0)
+        status = {"valid": True, "built": built.isoformat(), "schemaVersion": "v6.1.3"}
+        scan = {"matches": [{"vulnerability": {"severity": "High"}}],
+                "descriptor": {"version": "0.122.1", "db": {"status": status, "providers": {}}}}
+        args = (json.dumps(sbom).encode(), json.dumps(scan).encode(), ref, config_id)
+        self.assertEqual(RUNNER["scan_summary"](*args, (built, "6.1.3"))["severity"], {"High": 1})
+        with self.assertRaisesRegex(RUNNER["Stop"], "SCAN_DB_CHANGED"):
+            RUNNER["scan_summary"](*args, (built, "6.1.2"))
+
+    def test_automatic_reporting_uses_existing_outbox_and_rejects_raw_payload(self):
+        ns = REPORT["load_reporter"](RUNNER["BASE_REPORTER"].read_bytes())
+        validate = REPORT["validate"]
+        with patch.dict(validate.__globals__, ns=ns, core_validate=ns["validate"]):
+            ns.update(validate=validate, comment=REPORT["comment"])
+            receipt = {"schema": "oldx.task36.report.v1", "event_id": str(uuid.uuid4()),
+                       "stage": "A3V_POST_BUILD", "origin": "ACTUAL_LOCAL", "status": "HOLD",
+                       "exit_code": 1, "phase": "IMAGE_CUSTODY", "reason": "ARCHIVED_CONFIG_DIGEST_MISMATCH"}
+            self.assertEqual(validate(receipt), receipt)
+            with self.assertRaises(ValueError):
+                validate({**receipt, "reason": "https://storage.example/?token=private"})
+            calls = []
+
+            def api(args, payload=None):
+                calls.append(args)
+                if payload is None:
+                    return b"synthetic"
+                return json.dumps({"id": 123, **json.loads(payload), "user": {"login": "synthetic"}}).encode()
+
+            with tempfile.TemporaryDirectory() as work:
+                path = Path(work) / (receipt["event_id"] + ".json")
+                self.assertEqual(ns["handle"](path, receipt, api, reconcile=False), "SENT")
+                self.assertEqual(ns["handle"](path, receipt, api, reconcile=False), "ALREADY_SENT")
+            self.assertEqual(len(calls), 2)
+            self.assertIn(RUNNER["CHILD"], REPORT["comment"](receipt))
+
+
+if __name__ == "__main__":
+    unittest.main()

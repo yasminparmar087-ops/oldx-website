@@ -1,6 +1,11 @@
 # OLDX Agent Instructions
 
 
+## 5 Dec 2026 — A4F private OFF health and rollback plan
+
+A4E recorded four private OFF candidates at 0% shared traffic. Preserve both A4E journals. A4F source verification passed 11 mocked tests. Prefer a separately approved private revision tag with the old pin at 100%. Mediator needs a verified authorized caller. Product and Production OFF. [A4F plan and evidence](docs/BAJUTO_TASK37_A4F_PRIVATE_OFF_HEALTH_AND_TRAFFIC_PLAN_2026-12-05.md)
+
+
 ## 5 Dec 2026 — A4E remaining-role continuation verified in mocks
 
 Reader candidate creation is recorded and Reader is read-only in the continuation. Backend, Gateway and Mediator are the only remaining targets. Ten mocked tests passed, including old-revision traffic at 100% while the candidate is inactive. Preserve the original launcher and receipts. Live execution remains pending and requires fresh evidence within the existing limits. Product and Production OFF. [A4E source verification](docs/BAJUTO_TASK37_A4E_REMAINING_SOURCE_VERIFICATION_2026-12-05.md)

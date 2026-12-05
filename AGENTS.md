@@ -1,5 +1,9 @@
 # OLDX Agent Instructions
 
+## 5 Dec 2026 — OWNER APPROVED Step05 Fast-Track Scope Freeze (current operating direction)
+
+Follow [the approved scope freeze](docs/BAJUTO_STEP05_FAST_TRACK_SCOPE_FREEZE_PROPOSAL_2026-12-05.md), approval commit `0b1f31cec4e024a7dd6a056d293ee193b1ba7071`. Four milestones only; reuse completed evidence, no speculative infrastructure, no repeated historical probes or routine new launchers. One bounded source-only signing/base feasibility and mandatory resource gap closure; independently unblocked P0 Steps06–12 source-only lane now authorized, no competing edits. Existing trust/security acceptance and separate material operational approvals remain binding; no runtime trust downgrade, enabled residual-risk acceptance, provisioning, IAM, secrets, signing, builds, deployments or activation approved. Product/Production OFF; Step05 ACTIVE. This supersedes conflicting historical process/sequencing preferences, not safety requirements.
+
 ## 5 Dec 2026 — Step05 authority evidence gate and Node refresh prepared
 
 The bounded read-only authority launcher binds the retained collision digest, follows exact project ancestry, and captures inherited allow/deny and effective constraints. Its private draft remains unapproved and the scaffold runner now requires fresh reviewed evidence hashes. Four new focused tests and two affected scaffold checks passed. Single-owner signing remains a separate trust decision. The Node refresh is prepared and base submission remains HOLD for the official December release. Preserve completed discovery, collision and four hosted health/cleanup gates. Product and Production OFF. [Authority, custody and Node refresh](docs/BAJUTO_TASK37_V2_AUTHORITY_AND_NODE_REFRESH_2026-12-05.md)

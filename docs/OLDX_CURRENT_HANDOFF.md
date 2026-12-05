@@ -1,6 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
 
+## 5 Dec 2026 — Step05 all four hosted OFF passes and candidate source verified
+
+All four hosted private OFF health checks passed. Preserve all journals and do not replay them. Final Mediator cleanup reconciliation is prepared for owner read-only execution. V2 candidate routing, independent activation and the local six-stage seller-buyer path are source-verified. Eight focused Node checks and nine Python checks passed. All four changed runtime images would require a single separately approved coherent build. Product and Production OFF. [Current Step05 evidence](BAJUTO_TASK37_STEP05_ALL_FOUR_OFF_AND_CANDIDATE_SOURCE_2026-12-05.md)
+
+
 ## 5 Dec 2026 — Step05 post-A4F remaining gates
 
 Owner reported Reader, Backend and Gateway hosted OFF health and cleanup PASS. Preserve both A4F markers and journals and do not repeat the three probes. The read-only reconciliation and four focused mocked tests are ready. Gateway is the first existing Mediator caller candidate to verify. Its incoming Invoker authorization is unestablished. Secure candidate routing, immutable attachment evidence, independent signing, and bounded synthetic integration remain gated. Product and Production OFF. [Consolidated Step05 review](BAJUTO_TASK37_STEP05_POST_A4F_GATE_REVIEW_2026-12-05.md)

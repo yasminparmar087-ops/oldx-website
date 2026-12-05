@@ -1,6 +1,11 @@
 # OLDX Agent Instructions
 
 
+## 5 Dec 2026 — Step05 all four hosted OFF passes and candidate source verified
+
+All four hosted private OFF health checks passed. Preserve all journals and do not replay them. Final Mediator cleanup reconciliation is prepared for owner read-only execution. V2 candidate routing, independent activation and the local six-stage seller-buyer path are source-verified. Eight focused Node checks and nine Python checks passed. All four changed runtime images would require a single separately approved coherent build. Product and Production OFF. [Current Step05 evidence](docs/BAJUTO_TASK37_STEP05_ALL_FOUR_OFF_AND_CANDIDATE_SOURCE_2026-12-05.md)
+
+
 ## 5 Dec 2026 — Mediator entrypoint loader corrected
 
 The original owner attempt stopped before helper download. The new launcher preserves receipts and reports a sanitized phase and exception category. Seven new entrypoint tests and ten existing focused unit tests passed with mocked I/O. Mediator remains HOLD, Product and Production OFF. [Current launcher pin and evidence](docs/BAJUTO_TASK37_MEDIATOR_PRIVATE_OFF_AND_AUTHORITY_DESIGN_2026-12-05.md)

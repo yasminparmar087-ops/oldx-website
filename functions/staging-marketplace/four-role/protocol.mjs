@@ -3,7 +3,7 @@ import {createGoogleGatewayPublicKeyResolver} from '../../../scripts/google-gate
 import {createGatewayAttestationVerifier,GATEWAY_ATTESTATION_HEADER} from '../../../scripts/gateway-attestation.mjs';
 import {c2LifecycleBoundary} from '../../../scripts/c2-h2-lifecycle-boundary.mjs';
 import {parseBoundedJson} from '../../../scripts/bounded-json.mjs';
-import {ROLES,canonical,sha,requireFourRoleAuthority} from './contract.mjs';
+import {ROLES,canonical,sha,requireFourRoleAuthority,candidateRoute} from './contract.mjs';
 export const CONTEXT='x-oldx-h2ah-context',ASSERTION='x-oldx-h2ah-assertion';
 const clients=new WeakMap(),verified=new WeakSet();
 const deny=()=>{throw Error('H2AH_PRIVATE_RPC_DENIED');};
@@ -43,7 +43,7 @@ export function createFourRoleProtocol({enabled=false,authority,role,fetchMetada
  const token=await identity.getWebsiteAttestation({audience,signal});
  if(!(await verify(token.token,role,audience,facts[role].origin,signal))?.verified)deny();
  return Object.freeze({principal:ROLES[role].principal,uid:ROLES[role].uid,image:facts[role].image,
- expiresAtMs:Math.min(authority.configuration.expiresAtMs,token.expiresAtMs)});
+ expiresAtMs:Math.min(authority.expiresAtMs,token.expiresAtMs)});
  },
  async send(to,path,bytes,{operation,reservation,phase='',headers={},signal}={}){
  requireFourRoleAuthority(authority);
@@ -52,8 +52,8 @@ export function createFourRoleProtocol({enabled=false,authority,role,fetchMetada
  !/^[a-f0-9]{64}$/.test(reservation??'')||typeof operation!=='string'||operation.length>80)deny();
  const snapshot=Buffer.from(bytes),outHeaders=new Headers(headers);
  return c2LifecycleBoundary(async sig=>{
- const at=now(),ctx={v:1,purpose:'oldx.h2ah.stage-request.v1',from:role,to,path,operation,phase,
- policyDigest:authority.configuration.policyDigest,reservation,bodySha256:sha(snapshot),issuedAtMs:at,expiresAtMs:at+15000};
+ const at=now(),candidate=authority.configuration.v===2,ctx={v:candidate?2:1,purpose:'oldx.h2ah.stage-request.v1',from:role,to,path,operation,phase,
+ policyDigest:authority.configuration.policyDigest,...(candidate?{authoritySha256:authority.digest}:{}),reservation,bodySha256:sha(snapshot),issuedAtMs:at,expiresAtMs:at+15000};
  const audience=contextAudience(ctx),identity=createC2CloudRunMetadataIdentity({enabled:true,
  serviceAccount:ROLES[role].principal,expectedSubject:ROLES[role].uid,
  invokerAudience:facts[to].origin,assertionAudience:audience,fetchMetadata,now});
@@ -62,7 +62,7 @@ export function createFourRoleProtocol({enabled=false,authority,role,fetchMetada
  const h=new Headers(outHeaders);h.delete('cookie');h.delete('host');h.set('content-type','application/json');
  h.set('x-serverless-authorization','Bearer '+iam.token);h.set(CONTEXT,Buffer.from(canonical(ctx)).toString('base64url'));
  h.set(ASSERTION,assertion.token);
- const url=facts[to].origin+path;
+ const url=candidateRoute(facts[to])+path;
  const response=await fetchPrivate(url,{method:'POST',body:snapshot,headers:h,redirect:'error',
  credentials:'omit',cache:'no-store',signal:sig});
  if(!(response instanceof Response)||response.redirected||response.url&&response.url!==url)deny();
@@ -83,7 +83,8 @@ export function createFourRoleProtocol({enabled=false,authority,role,fetchMetada
  const raw=Buffer.from(encoded,'base64url');if(raw.toString('base64url')!==encoded)deny();
  const parsed=parseBoundedJson(raw,{maxBytes:6144});if(!parsed.ok||canonical(parsed.value)!==raw.toString('utf8'))deny();
  const ctx=parsed.value,at=now();
- if(ctx.v!==1||ctx.purpose!=='oldx.h2ah.stage-request.v1'||ctx.to!==role||
+ const candidate=authority.configuration.v===2;
+ if(ctx.v!==(candidate?2:1)||candidate&&ctx.authoritySha256!==authority.digest||ctx.purpose!=='oldx.h2ah.stage-request.v1'||ctx.to!==role||
  !fromRoles?.includes(ctx.from)||!ROLES[ctx.from]||ctx.path!==path||
  ctx.policyDigest!==authority.configuration.policyDigest||!/^[a-f0-9]{64}$/.test(ctx.reservation??'')||
  !Number.isSafeInteger(ctx.issuedAtMs)||!Number.isSafeInteger(ctx.expiresAtMs)||

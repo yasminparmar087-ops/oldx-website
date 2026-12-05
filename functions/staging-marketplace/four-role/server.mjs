@@ -2,7 +2,9 @@ import {createServer} from 'node:http';
 import {c2LifecycleBoundary} from '../../../scripts/c2-h2-lifecycle-boundary.mjs';
 import {bootstrapFourRole} from './bootstrap.mjs';
 import {readBytes} from './protocol.mjs';
-export function createFourRoleServer({role,runtime={ready:false}}={}){
+import {candidateOrigins} from './contract.mjs';
+export function createFourRoleServer({role,runtime={ready:false},loadRuntime}={}){
+ let activationAttempt;
  const bound=()=>{try{return runtime.ready===true&&typeof runtime.isBound==='function'&&runtime.isBound()===true;}catch{return false;}};
  const server=createServer(async(req,res)=>{
  const abort=new AbortController();req.on('aborted',()=>abort.abort());res.on('close',()=>abort.abort());
@@ -13,9 +15,18 @@ export function createFourRoleServer({role,runtime={ready:false}}={}){
  res.writeHead(200,{'content-type':'application/json','cache-control':'no-store'});
  res.end(JSON.stringify({ok:true,role,state:bound()?'BOUND':'OFF',productReady:false}));return;
  }
- if(!bound()){res.writeHead(503,{'cache-control':'no-store'});res.end();return;}
+ const candidateHost=candidateOrigins(role).some(route=>new URL(route.routeOrigin).host===req.headers.host);
+ if(!bound()&&!(loadRuntime&&candidateHost&&req.method==='POST')){res.writeHead(503,{'cache-control':'no-store'});res.end();return;}
  if(req.method!=='POST'||!req.url.startsWith('/')||req.url.startsWith('//')||req.url.includes('?')||
- req.url.includes('#')||req.headers.cookie){res.writeHead(403);res.end();return;}
+ req.url.includes('#')||req.headers.cookie||
+ runtime.routeOrigin&&req.headers.host!==new URL(runtime.routeOrigin).host){res.writeHead(403);res.end();return;}
+ if(!bound()){
+ activationAttempt??=Promise.resolve().then(loadRuntime).then(value=>{runtime=value;});
+ await activationAttempt;
+ if(!bound()||req.headers.host!==new URL(runtime.routeOrigin).host){
+ res.writeHead(503,{'cache-control':'no-store'});res.end();return;
+ }
+ }
  const result=await c2LifecycleBoundary(async signal=>{
  let size=0;const parts=[];
  for await(const part of req){size+=part.length;if(size>32768)throw Error('SIZE');parts.push(part);}
@@ -42,14 +53,21 @@ export async function closeFourRoleServer(server,runtime,{timeoutMs=4500}={}){
  try{return await Promise.race([closing,deadline]);}finally{clearTimeout(timer);}
 }
 export async function runFourRole(role,{env=process.env}={}){
- const runtime=await bootstrapFourRole(role,{env}),port=env.PORT??'8080';
+ const loadRuntime=env.OLDX_H2AH_ENABLED==='true'?()=>bootstrapFourRole(role,{env}):undefined;
+ let runtime,activation;
+ const port=env.PORT??'8080';
  if(!/^[0-9]{1,5}$/.test(port)||Number(port)>65535)throw Error('PORT');
- const server=createFourRoleServer({role,runtime});
+ const server=createFourRoleServer({role,loadRuntime:loadRuntime&&(()=>(
+ activation??=loadRuntime().then(value=>{runtime=value;return value;})
+ ))});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(Number(port),'0.0.0.0',resolve);});
  if(process.send)process.send({type:'h2ah-listening',role,port:server.address().port,pid:process.pid});
  let stopping=false;
  const stop=()=>{if(stopping)return;stopping=true;
- void closeFourRoleServer(server,runtime).then(result=>{if(result.status!=='CLOSED')process.exit(1);});
+ void closeFourRoleServer(server,{close:async()=>{
+ await activation;
+ await runtime?.close?.();
+ }}).then(result=>{if(result.status!=='CLOSED')process.exit(1);});
  };
  process.once('SIGTERM',stop);process.once('SIGINT',stop);
  return server;

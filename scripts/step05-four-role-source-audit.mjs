@@ -11,7 +11,7 @@ const builtins=new Set(builtinModules.map(x=>x.replace(/^node:/,'')));
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const gitBlob=text=>{const b=Buffer.from(text.replace(/\r\n/g,'\n'));return createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');};
 const nativeFile='functions/staging-marketplace/four-role/firebase-native.mjs',bindingFile='functions/staging-marketplace/four-role/bindings.mjs';
-const roleGatePins={[nativeFile]:'06e151d0453362901ccdda53c1f6f212d1aa7e05',[bindingFile]:'6a543b2485dc0fa22ea13719e21ac3e8542b079a'};
+const roleGatePins={[nativeFile]:'06e151d0453362901ccdda53c1f6f212d1aa7e05',[bindingFile]:'3434c4adfc1a63bcfa3159fd2954adfe38f421ca'};
 const sdkAll=new Set(Object.values(SDK_IMPORTS).flat());
 const clean=p=>p.split(sep).join('/');
 async function exactFile(root,file){

@@ -1,11 +1,11 @@
 // TEST ONLY: ephemeral local keys, SDK-shaped DB/Auth/KMS; never hosted evidence.
 import {generateKeyPairSync,sign} from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
-import {createServer} from 'node:http';
+import {createServer,request as httpRequest} from 'node:http';
 import {once} from 'node:events';
 import {fork} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {createFourRoleAuthority,ROLES,canonical,sha} from '../../functions/staging-marketplace/four-role/contract.mjs';
+import {candidateRoute,createFourRoleAuthority,ROLES,canonical,sha} from '../../functions/staging-marketplace/four-role/contract.mjs';
 import {createFourRoleProtocol,readBytes} from '../../functions/staging-marketplace/four-role/protocol.mjs';
 import {createFourRoleServer} from '../../functions/staging-marketplace/four-role/server.mjs';
 import {createFourRoleRuntime} from '../../functions/staging-marketplace/four-role/bindings.mjs';
@@ -20,6 +20,21 @@ import {H2S_VERSION,H2S_VERSION_URL,H2S_PUBLIC_URL} from '../../scripts/c2-h2-in
 import {c2Crc32c} from '../../scripts/c2-kms-request-signing.mjs';
 import {lifecycleHttpFixture,baseTime,profile,seller,buyer} from './step05-lifecycle-http-fixture.mjs';
 export {baseTime,profile,seller,buyer};
+// Local relay preserves the authority header like the hosted router.
+export function fixtureFetch(url,{method,headers,body,signal}){
+ if(new URL(url).hostname!=='127.0.0.1')throw Error('FIXTURE_LOOPBACK_ONLY');
+ return new Promise((resolve,reject)=>{
+ const req=httpRequest(url,{method,headers:Object.fromEntries(new Headers(headers)),signal},res=>{
+ const chunks=[];
+ res.on('data',chunk=>chunks.push(chunk));
+ res.on('error',reject);
+ res.on('end',()=>resolve(new Response(res.statusCode===204?null:Buffer.concat(chunks),
+ {status:res.statusCode,headers:res.headers})));
+ });
+ req.on('error',reject);
+ req.end(body);
+ });
+}
 export const h=x=>sha(JSON.stringify(x));
 export function makeProposal(){
  return {v:1,purpose:scope.purpose,projectId:scope.projectId,databaseId:scope.databaseId,runId:'batch',
@@ -30,25 +45,60 @@ export function makeProposal(){
  limits:{maxRequests:20,maxActors:2,maxProducts:1,maxPhotos:1},grantServerOnly:true,
  legacyOneSignTombstoneImmutable:true,durableStageLedgerRequired:true};
 }
-export function makeCrypto(){
+export function makeCrypto({candidate=false}={}){
  const controller=generateKeyPairSync('rsa',{modulusLength:2048}),google=generateKeyPairSync('rsa',{modulusLength:2048});
+ const lifecycle=candidate?generateKeyPairSync('rsa',{modulusLength:2048}):controller;
+ const observer=candidate?generateKeyPairSync('rsa',{modulusLength:2048}):null;
+ const spki=pair=>sha(pair.publicKey.export({type:'spki',format:'der'}));
+ const pem=pair=>pair.publicKey.export({type:'spki',format:'pem'});
+
  const proposal=makeProposal(),policy=createC2H2MultiSignLifecyclePolicy({enabled:true,proposal,mode:'bounded-per-request-multisign-v1',maxSignAttempts:6});
  const pub=controller.publicKey.export({type:'spki',format:'pem'}),pin=sha(controller.publicKey.export({type:'spki',format:'der'}));
  const approveBytes=Buffer.from(JSON.stringify({v:1,purpose:'oldx.c2.independent.multisign.approval.v1',
  policyDigest:h(policy),mode:policy.mode,maxSignAttempts:6,startsAtMs:policy.startsAtMs,expiresAtMs:policy.expiresAtMs}));
- const lifecycleApproval={publicKeyPem:pub,publicKeySha256:pin,envelope:{payload:approveBytes.toString('base64url'),
- signature:sign('RSA-SHA256',approveBytes,controller.privateKey).toString('base64url')}};
+ const lifecycleApproval={publicKeyPem:pem(lifecycle),publicKeySha256:spki(lifecycle),envelope:{payload:approveBytes.toString('base64url'),
+ signature:sign('RSA-SHA256',approveBytes,lifecycle.privateKey).toString('base64url')}};
  const facts=Object.fromEntries(Object.entries(ROLES).map(([role,p],i)=>[role,{...p,
  image:'asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/'+p.imageName+'@sha256:'+String(i+3).repeat(64),
  origin:'https://'+role+'.region.run.app',revision:role+'-h2ah-00001',attachmentEvidenceSha256:h(role)}]));
  const configuration={v:1,purpose:'oldx.h2ah.four-private-hosts.v1',projectId:'oldx-staging',databaseId:'(default)',
- sourceRevision:'a'.repeat(40),policyDigest:h(policy),releaseDigest:h('release'),lifecycleApprovalKeySha256:pin,
+ sourceRevision:'a'.repeat(40),policyDigest:h(policy),releaseDigest:h('release'),lifecycleApprovalKeySha256:spki(lifecycle),
  startsAtMs:policy.startsAtMs,expiresAtMs:policy.expiresAtMs,roles:facts,
  network:{ingress:'internal',vpcEgress:'all-traffic',privateGoogleAccess:true,
  vpc:'projects/oldx-staging/global/networks/test-vpc',subnet:'projects/oldx-staging/regions/asia-south1/subnetworks/test-subnet'}};
- const authorityOptions=(patch={})=>{const c={...configuration,...patch},bytes=Buffer.from(canonical(c));
- return {configuration:c,controllerPublicKeyPem:pub,controllerSpkiSha256:pin,
- envelope:{payload:bytes.toString('base64url'),signature:sign('RSA-SHA256',bytes,controller.privateKey).toString('base64url')}};};
+ if(candidate){
+ configuration.v=2;
+ configuration.purpose='oldx.h2ah.candidate-declaration.v2';
+ configuration.activation={bucket:'oldx-staging-fixture',object:'step05/activation/'+'a'.repeat(32)+'.json',
+ spkiSha256:spki(observer)};
+ for(const [index,[role,r]] of Object.entries(facts).entries()){
+ const name=role==='reader'?'oldx-c2-kms-reader-h2ah':ROLES[role].imageName;
+ r.origin='https://'+name+'-lqpaz3pd5a-el.a.run.app';
+ r.routeOrigin='https://oldx-step05-pilot---'+r.origin.slice(8);
+ r.revision=name+'-fixture';
+ r.serviceUid='00000000-0000-0000-0000-00000000000'+index;
+ const version=name=>'projects/oldx-staging/secrets/'+name+'/versions/1';
+ r.attachments={config:version('config'),trust:version('trust'),
+ ...(role==='backend'?{cursor:version('cursor')}:{})};
+ delete r.attachmentEvidenceSha256;
+ }
+ }
+ const signed=(value,key)=>{
+ const bytes=Buffer.from(canonical(value));
+ return {payload:bytes.toString('base64url'),signature:sign('RSA-SHA256',bytes,key.privateKey).toString('base64url')};
+ };
+ const activationFor=(c,patch={})=>{
+ const claim={v:1,purpose:'oldx.h2ah.observed-attachments.v1',declarationSha256:sha(canonical(c)),
+ observedAtMs:policy.startsAtMs,startsAtMs:policy.startsAtMs,expiresAtMs:policy.expiresAtMs,
+ roles:Object.fromEntries(Object.entries(c.roles).map(([role,r])=>[role,{serviceUid:r.serviceUid,
+ revision:r.revision,factsSha256:sha(canonical(r)),readbackSha256:h(role),
+ ingress:'internal',invokerIamDisabled:false,oldPercent:100,candidatePercent:0,
+ oldRevision:r.revision.replace(/fixture$/,'old')}])),...patch};
+ return {claim,envelope:signed(claim,observer),publicKeyPem:pem(observer)};
+ };
+ const authorityOptions=(patch={})=>{const c={...configuration,...patch};
+ return {configuration:c,controllerPublicKeyPem:pub,controllerSpkiSha256:pin,envelope:signed(c,controller),
+ ...(candidate?{activation:activationFor(c)}:{})};};
  const authority=createFourRoleAuthority({enabled:true,...authorityOptions(),now:()=>baseTime});
  const mint=(email,sub,aud)=>{const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url'),
  data=enc({alg:'RS256',kid:'four-role-google'})+'.'+enc({iss:'https://accounts.google.com',email,sub,aud,
@@ -61,7 +111,7 @@ export function makeCrypto(){
  {headers:{'Metadata-Flavor':'Google'}});
  const protocol=(role,fetchPrivate,uid)=>createFourRoleProtocol({enabled:true,authority,role,
  fetchMetadata:metadata(role,uid),fetchGoogleKeys:keys,fetchPrivate,now:()=>baseTime});
- return {controller,google,proposal,policy,lifecycleApproval,facts,configuration,authorityOptions,authority,mint,keys,googleJwk,metadata,protocol};
+ return {controller,google,proposal,policy,lifecycleApproval,facts,configuration,authorityOptions,activationFor,authority,mint,keys,googleJwk,metadata,protocol};
 }
 export function message(child,type){
  return new Promise((resolve,reject)=>{
@@ -72,20 +122,25 @@ export function message(child,type){
  child.on('message',receive);child.once('exit',exit);
  });
 }
-export async function createFourRoleFixture({readerUid}={}){
+export async function createFourRoleFixture({readerUid,candidate=false}={}){
  const ownedServers=[];let ownedChild;
  try{
- const c=makeCrypto(),scopeContext=new AsyncLocalStorage(),servers=ownedServers,addresses={},protocols={};let signs=0;
+ const c=makeCrypto({candidate}),scopeContext=new AsyncLocalStorage(),servers=ownedServers,addresses={},protocols={};let signs=0;
  const durable=lifecycleHttpFixture({wire:()=>{throw Error('UNIT_ONLY');}});
  const binding=createStagingMarketplaceBinding(durable.options.runtimeOptions);
  const verifyLifecycleApproval=createC2H2LifecycleApprovalVerifier({enabled:true,policy:c.policy,...c.lifecycleApproval,now:()=>baseTime});
  const ledger=createC2H2LifecycleStageLedger({enabled:true,binding,policy:c.policy,verifyLifecycleApproval,now:()=>baseTime});
  const relay=async(url,init)=>{
- const role=Object.keys(c.facts).find(r=>c.facts[r].origin===new URL(url).origin);
+ const role=Object.keys(c.facts).find(r=>candidateRoute(c.facts[r])===new URL(url).origin);
  if(!addresses[role])throw Error('NO_TEST_ROUTE');
  const headers=new Headers(init.headers),iam=headers.get('x-serverless-authorization');
- if(iam)headers.set('x-serverless-authorization',iam.split('.').slice(0,2).join('.')+'.');
- const response=await fetch(addresses[role]+new URL(url).pathname,{...init,headers});
+ if(iam){
+ if(candidate&&JSON.parse(Buffer.from(iam.split('.')[1],'base64url')).aud!==c.facts[role].origin)
+ throw Error('CANDIDATE_IAM_AUDIENCE');
+ headers.set('x-serverless-authorization',iam.split('.').slice(0,2).join('.')+'.');
+ }
+ if(candidate)headers.set('host',new URL(c.facts[role].routeOrigin).host);
+ const response=await fixtureFetch(addresses[role]+new URL(url).pathname,{...init,headers});
  return new Response(await response.arrayBuffer(),{status:response.status,headers:response.headers});
  };
  for(const role of ['mediator','gateway','backend'])protocols[role]=c.protocol(role,relay);
@@ -116,7 +171,7 @@ export async function createFourRoleFixture({readerUid}={}){
  const guest=createStagingMarketplaceGuestRate({enabled:true,binding,policy:{windowMs:600000,guestLimit:20,globalLimit:20},now:()=>baseTime});
  const ledgerRpc=createBackendLedgerRpc({policy:c.policy,ledger,protocol:protocols.backend,guestAdmission:guest,now:()=>baseTime});
  const start=async(role,fetchHandler)=>{
- const server=createFourRoleServer({role,runtime:{ready:true,origin:c.facts[role].origin,fetch:fetchHandler}});
+ const server=createFourRoleServer({role,runtime:{ready:true,isBound:()=>c.authority.fresh(),origin:c.facts[role].origin,routeOrigin:c.facts[role].routeOrigin,fetch:fetchHandler}});
  server.listen(0,'127.0.0.1');await once(server,'listening');servers.push(server);
  addresses[role]='http://127.0.0.1:'+server.address().port;
  };

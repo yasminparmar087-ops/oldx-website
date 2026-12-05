@@ -15,7 +15,7 @@ import {createFirebaseNativeBindings} from '../../functions/staging-marketplace/
 import {createRemoteReaderStatus} from '../../functions/staging-marketplace/four-role/remote-status.mjs';
 import {collectFourRoleClosure} from '../../scripts/step05-h2ah-source-package.mjs';
 import {H2S_VERSION,H2S_VERSION_URL} from '../../scripts/c2-h2-independent-kms-version-status.mjs';
-import {makeCrypto,createFourRoleFixture,message,baseTime,profile,seller,buyer,h} from './step05-h2ah-four-role-fixture.mjs';
+import {makeCrypto,createFourRoleFixture,fixtureFetch,message,baseTime,profile,seller,buyer,h} from './step05-h2ah-four-role-fixture.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 
 test('NEW H2AH four executable processes expose OFF health, block Product and terminate',async()=>{
@@ -129,9 +129,17 @@ test('NEW H2AH exact real SPKI pin remains blocked despite well-formed synthetic
  await assert.rejects(status({name:H2S_VERSION}));assert.equal((await f.counts()).calls,2);
  }finally{await f.close();}
 });
-test('NEW H2AH six Seller-Buyer stages cross four HTTP roles with Reader in a separate process and 24 GET slots',async()=>{
- const f=await createFourRoleFixture();
+test('NEW H2AH six Seller-Buyer stages cross v2 tagged HTTP roles with Reader in a separate process and 24 GET slots',async()=>{
+ const f=await createFourRoleFixture({candidate:true});
  try{
+ const wrongHost=await fixtureFetch(f.addresses.mediator+'/api/staging/marketplace/save',{
+ method:'POST',headers:{host:new URL(f.c.facts.mediator.origin).host},body:'{}'});
+ assert.equal(wrongHost.status,403);
+ const wrongActor=await fixtureFetch(f.addresses.mediator+'/api/staging/marketplace/save',{
+ method:'POST',headers:{host:new URL(f.c.facts.mediator.routeOrigin).host,
+ authorization:'Bearer platform-only.payload.', 'x-serverless-authorization':'Bearer operator.payload.'},body:'{}'});
+ assert.equal(wrongActor.status,403);
+ assert.equal(f.signs,0);
  const id='c2_batch_product';let photo;
  for(let i=0;i<6;i++){
  if(i===1)photo=f.app.attach(id);
@@ -140,10 +148,11 @@ test('NEW H2AH six Seller-Buyer stages cross four HTTP roles with Reader in a se
  const body=i===2?{kind:'product',limit:1,category:'',storeId:null,cursor:null}:i===3?{kind:'product',id}:
  {kind:'product',id:i===0?null:id,requestId:'h2ah_'+i,expectedRevision:i===0?0:i===1?1:i===4?2:3,
  publication:i===1?'publish':i===5?'withdraw':'draft',profile:photo??profile};
- const response=await fetch(f.addresses.mediator+'/api/staging/marketplace/'+operation,{
- method:'POST',headers:{authorization:'Bearer '+uid+'.synthetic.token','x-serverless-authorization':'Bearer operator.payload.','content-type':'application/json'},body:JSON.stringify(body)});
- const value=await response.json();
- assert.equal(response.status,200,JSON.stringify({i,value,trace:f.app.trace}));
+ const response=await fixtureFetch(f.addresses.mediator+'/api/staging/marketplace/'+operation,{
+ method:'POST',headers:{host:new URL(f.c.facts.mediator.routeOrigin).host,authorization:'Bearer '+uid+'.synthetic.token','x-serverless-authorization':'Bearer operator.payload.','content-type':'application/json'},body:JSON.stringify(body)});
+ const raw=await response.text();
+ assert.equal(response.status,200,JSON.stringify({i,raw,trace:f.app.trace}));
+ const value=JSON.parse(raw);
  assert.equal(value.ok,true,JSON.stringify(value));
  if(publicRead)assert.doesNotMatch(JSON.stringify(value),/ownerUid|privateContact|processedDigest/);
  }

@@ -16,7 +16,7 @@ import {prepareC2SyntheticCleanupManifest,reconcileC2SyntheticCleanup} from '../
 import {STAGING_MARKETPLACE_COLLECTIONS as c,STAGING_MEDIA_COLLECTIONS as m} from '../../scripts/staging-marketplace-context.mjs';
 import {fakeFirestoreSdk} from './fake-firestore-sdk.mjs';
 const google=generateKeyPairSync('rsa',{modulusLength:2048}),intent=generateKeyPairSync('rsa',{modulusLength:2048});
-const site='https://website.invalid',gw='https://gateway.region.run.app',url='https://backend.region.run.app';
+const site='https://website.invalid',defaultGatewayOrigin='https://gateway.region.run.app',defaultBackendOrigin='https://backend.region.run.app';
 const sa=n=>n+'-runtime@oldx-staging.iam.gserviceaccount.com';
 const issuer='https://accounts.google.com',wa='urn:oldx:synthetic:website',ga='urn:oldx:synthetic:gateway';
 const baseTime=1800000000000,seller='synthetic-c2-batch-seller',buyer='synthetic-c2-batch-buyer';
@@ -28,6 +28,8 @@ const contract=()=>({v:1,purpose:'oldx.c2.enabled-product.synthetic.v1',runId:'b
  limits:{maxRequests:20,maxActors:2,maxProducts:1,maxPhotos:1},actors:{seller,buyer},managedPhotoId:'synthetic_photo_1234567890'});
 export function lifecycleHttpFixture({wire,onSign,onStatus,lifecycle,pins,googleProvider}={}){
  const site=pins?.website?.origin??'https://website.invalid';
+ const gw=pins?.gateway?.origin??defaultGatewayOrigin;
+ const url=pins?.backend?.origin??defaultBackendOrigin;
  const wa=pins?.website?.audience??'urn:oldx:synthetic:website';
  const ga=pins?.gateway?.audience??'urn:oldx:synthetic:gateway';
  const account=n=>pins?.[n]?.principal??sa(n);
@@ -119,4 +121,4 @@ export function lifecycleHttpFixture({wire,onSign,onStatus,lifecycle,pins,google
   revoke:()=>revoked=true,expire:()=>expired=true,time:v=>clock=v,denyBudget:()=>budgetAllowed=false,denyApproval:()=>approvalAllowed=false,lose:()=>lose=true};
 }
 
-export {profile,seller,buyer,site,gw,url,baseTime};
+export {profile,seller,buyer,site,defaultGatewayOrigin as gw,defaultBackendOrigin as url,baseTime};

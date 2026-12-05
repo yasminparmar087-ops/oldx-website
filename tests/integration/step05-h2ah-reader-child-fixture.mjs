@@ -1,3 +1,4 @@
+import {fixtureFetch} from './step05-h2ah-four-role-fixture.mjs';
 import {c2Crc32c} from '../../scripts/c2-kms-request-signing.mjs';
 // LOCAL TEST DOUBLE ONLY. No real Google/Firebase/KMS transport or credentials.
 import {createPrivateKey,sign} from 'node:crypto';
@@ -31,7 +32,15 @@ process.on('message',async message=>{
  const protocol=createFourRoleProtocol({enabled:true,authority,role:'reader',now,fetchMetadata,
  fetchGoogleKeys:async()=>Response.json({keys:[c.googleJwk]},{headers:{'cache-control':'max-age=300'}}),
  fetchPrivate:async(url,init)=>{
- const response=await fetch(c.backendAddress+new URL(url).pathname,init);
+ const headers=new Headers(init.headers);
+ const backend=authority.configuration.roles.backend;
+ if(backend.routeOrigin){
+ if(new URL(url).origin!==backend.routeOrigin||
+ JSON.parse(Buffer.from(headers.get('x-serverless-authorization').split('.')[1],'base64url')).aud!==backend.origin)
+ throw Error('READER_CANDIDATE_TARGET');
+ headers.set('host',new URL(backend.routeOrigin).host);
+ }
+ const response=await fixtureFetch(c.backendAddress+new URL(url).pathname,{...init,headers});
  return new Response(await response.arrayBuffer(),{status:response.status,headers:response.headers});
  }});
  const ledger=createC2H2RemoteLifecycleStageLedger({enabled:true,policy,protocol});
@@ -43,7 +52,7 @@ process.on('message',async message=>{
  pemCrc32c:c2Crc32c(Buffer.from(c.googlePrivateKeyPem))}:c.publicValue:c.versionValue;
  return Response.json({...data,access_token:'MUST_NEVER_LEAK',privateKey:'MUST_NEVER_LEAK'});
  }});
- server=createFourRoleServer({role:'reader',runtime:{...reader,origin:authority.configuration.roles.reader.origin}});
+ server=createFourRoleServer({role:'reader',runtime:{...reader,isBound:()=>authority.fresh(),origin:authority.configuration.roles.reader.origin,routeOrigin:authority.configuration.roles.reader.routeOrigin}});
  server.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  process.send({type:'ready',port:server.address().port,pid:process.pid});
  }catch{process.send({type:'failed'});}

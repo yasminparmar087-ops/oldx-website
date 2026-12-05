@@ -34,7 +34,8 @@ export async function createFourRoleRuntime({enabled=false,role,authority,config
  const policy=createC2H2MultiSignLifecyclePolicy({enabled:true,proposal:configuration.proposal,
  mode:'bounded-per-request-multisign-v1',maxSignAttempts:6});
  if(policy.activationAllowed!==false||!policy.maxSignAttempts||
- sha(JSON.stringify(policy))!==signed.policyDigest)throw Error('POLICY');
+ sha(JSON.stringify(policy))!==signed.policyDigest||
+ signed.v===2&&(authority.startsAtMs<policy.startsAtMs||authority.expiresAtMs>policy.expiresAtMs))throw Error('POLICY');
  const protocol=createFourRoleProtocol({enabled:true,role,authority,fetchMetadata,fetchGoogleKeys,fetchPrivate,now});
  if(!protocol)throw Error('PROTOCOL');
  await protocol.ownRuntimeEvidence();
@@ -55,7 +56,7 @@ export async function createFourRoleRuntime({enabled=false,role,authority,config
  }else ledger=createC2H2RemoteLifecycleStageLedger({enabled:true,policy,protocol});
  if(role==='reader'){
  const reader=createFourRoleReaderHost({enabled:true,authority,policy,ledger,protocol,fetchMetadata,fetchKms,now});
- return Object.freeze({...reader,origin:facts.reader.origin,isBound:()=>authority.fresh(),close:async()=>{}});
+ return Object.freeze({...reader,origin:facts.reader.origin,routeOrigin:facts.reader.routeOrigin,isBound:()=>authority.fresh(),close:async()=>{}});
  }
  if(role==='backend'){
  let budget;
@@ -80,7 +81,7 @@ export async function createFourRoleRuntime({enabled=false,role,authority,config
  runtimeOptions:{...native,projectId:'oldx-staging',deploymentEnvironment:'preview',
  ratePolicy:{windowMs:600000,actorLimit:20,globalLimit:20}},
  guestPolicy:{windowMs:600000,guestLimit:20,globalLimit:20},cursorKey,now});
- return Object.freeze({ready:true,origin:facts[role].origin,isBound:()=>authority.fresh(),close:native.close,async fetch(request){
+ return Object.freeze({ready:true,origin:facts[role].origin,routeOrigin:facts[role].routeOrigin,isBound:()=>authority.fresh(),close:native.close,async fetch(request){
  if(new URL(request.url).pathname==='/internal/ledger')return backendRpc(request);
  try{const ctx=await protocol.receive(request,{fromRoles:['gateway'],path:new URL(request.url).pathname});
  return scope.run(ctx,()=>backend.fetch(new Request(request.url,{method:'POST',headers:request.headers,body:ctx.body,signal:request.signal})));

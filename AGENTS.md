@@ -1,5 +1,9 @@
 # OLDX Agent Instructions
 
+## 5 Dec 2026 — A3V recipe and source serialization continuation ready
+
+The prior owner run passed five signed checks and stopped at recipe and source. The new continuation binds both saved hashes to that receipt and validates observed Google step timing/status, default hosted pool and release, exact Git revision and both worker image dependencies. Five focused offline tests passed. Live owner WSL verification and first scans are pending. Preserve both consumed build markers and both prior verification directories. Product and Production OFF. [Recipe continuation handoff](docs/BAJUTO_TASK36_A3V_RECIPE_CONTINUATION_2026-12-05.md)
+
 ## 5 Dec 2026 — A3V exact HTTPS signed-subject continuation ready
 
 The owner reported one subject, the exact SHA256 and an HTTPS-prefixed approved tag. The continuation reauthenticates the retained envelope, validates all signed claims together, and runs remaining custody and first scans only after provenance passes. Four new offline tests passed. Live owner WSL execution is pending. Preserve both consumed build markers and the prior verification directory. Product and Production OFF. [Signed continuation handoff](docs/BAJUTO_TASK36_A3V_SIGNED_CONTINUATION_2026-12-05.md)

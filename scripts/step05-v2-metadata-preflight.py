@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 import hashlib
 import http.client
+import json
 import os
 from pathlib import Path
 import re
@@ -99,18 +100,41 @@ def secret_resource(value):
     return f'projects/{PROJECT}/secrets/{value["id"]}'
 
 
-def collect(matrix, api):
+class ReadBudget:
+    def __init__(self, clock, total, host_limit, policy_limit):
+        self.clock = clock
+        self.deadline = clock() + total
+        self.limits = {}
+        self.host_limit = host_limit
+        self.policy_limit = policy_limit
+
+    def call(self, api, method, host, path, body):
+        now = self.clock()
+        remaining = self.deadline - now
+        if remaining < 0.05:
+            return 'HOLD_TOTAL_DEADLINE', {}
+        host_limit = self.policy_limit if host == POLICY else self.host_limit
+        available = self.limits.get(host, host_limit)
+        if available < 0.05:
+            return 'HOLD_HOST_BUDGET', {}
+        try:
+            return api(method, host, path, body, min(8, remaining, available))
+        except Exception:
+            return 'UNKNOWN_TRANSPORT', {}
+        finally:
+            self.limits[host] = available - max(0, self.clock() - now)
+
+
+def collect(matrix, api, *, rows=None, budget=None):
     validate(matrix)
-    rows = {}
-    deadline = time.monotonic() + 420
+    rows = {} if rows is None else rows
+    budget = budget or ReadBudget(time.monotonic, 420, 45, 300)
 
     def request(label, host, path, check, body=None):
-        remaining = deadline - time.monotonic()
-        need(remaining > 0 and label not in rows, 'READ_BUDGET')
-        try:
-            code, value = api('GET' if body is None else 'POST', host, path, body, min(8, remaining))
-        except Exception:
-            rows[label] = 'UNKNOWN_TRANSPORT'
+        need(label not in rows, 'DUPLICATE_ROW')
+        code, value = budget.call(api, 'GET' if body is None else 'POST', host, path, body)
+        if isinstance(code, str):
+            rows[label] = code
             return
         try:
             rows[label] = check(code, value) if code in (200, 404) else f'UNKNOWN_HTTP_{code}'
@@ -175,6 +199,18 @@ def collect(matrix, api):
     request('activation_object', 'storage.googleapis.com',
             storage_path+'/o/'+quote(object_name, safe='')+'?fields=bucket,name,generation',
             lambda c,v: 'NOT_VISIBLE_REQUIRES_CREATE_PRECONDITION' if c == 404 else 'HOLD_OBJECT_OCCUPIED')
+    def policy_readback(code, value):
+        if code != 200 or not isinstance(value.get('bindings', []), list) or not value.get('etag'):
+            return 'HOLD_BUCKET_POLICY_UNVERIFIED'
+        if any(member in ('allUsers','allAuthenticatedUsers') for binding in value.get('bindings', [])
+               for member in binding['members']):
+            return 'HOLD_BUCKET_PUBLIC_BINDING'
+        # A local policy hash requires independent inherited-policy and CEL review.
+        pin = hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',', ':')).encode()).hexdigest()
+        return 'HOLD_BUCKET_POLICY_REVIEW_'+pin
+
+    request('activation_bucket_policy','storage.googleapis.com',
+            storage_path+'/iam?optionsRequestedPolicyVersion=3',policy_readback)
     target = 'projects/_/buckets/'+bucket+'/objects/'+object_name
     for label, principal in [(r, p[0]+SUFFIX) for r,p in ROLES.items()] + [('publisher', activation['publisher'])]:
         for verb in ('get', 'create', 'delete', 'update'):
@@ -245,7 +281,8 @@ def transport(helper, token):
             need(method == 'GET' and body is None and ':access' not in path and 'alt=media' not in path, 'GET_SCOPE')
             return base(method,host,path,body,timeout)
         need((host == 'iam.googleapis.com' and method == 'GET' and body is None and
-              path.startswith('/v1/projects/oldx-staging/serviceAccounts/')) or
+              (path.startswith('/v1/projects/oldx-staging/serviceAccounts/') or
+               path.startswith('/v1/projects/oldx-staging/serviceAccounts?pageSize=25&fields='))) or
              (host == POLICY and method == 'POST' and path == POLICY_PATH and keys(body,'accessTuple')), 'IAM_SCOPE')
         old = signal.signal(signal.SIGALRM, helper['deadline_alarm'])
         connection = None
@@ -272,10 +309,7 @@ def transport(helper, token):
     return call
 
 
-def main(args):
-    need(os.geteuid() == 0 and len(args) == 2 and args[0] == APPROVAL and
-         matches(args[1], '--matrix-sha256='+HEX), 'ROOT_EXACT_APPROVAL')
-    h = args[1].split('=',1)[1]
+def load_helpers():
     base = Path(__file__).with_name('step05-post-a3o-private-off-health-once.py')
     raw_helper = base.read_bytes()
     need(hashlib.sha256(raw_helper).hexdigest() == BASE, 'HELPER_PIN')
@@ -287,27 +321,55 @@ def main(args):
     need(hashlib.sha256(raw_a3w).hexdigest() == A3W_PIN, 'RECEIPT_HELPER_PIN')
     a3w_scope = {'__name__': '_step05_metadata_receipt'}
     exec(compile(raw_a3w,str(a3w),'exec'), a3w_scope)
+    return helper, a3w_scope
+
+
+def main(args):
+    phase = 'APPROVAL'
+    try:
+        need(os.geteuid() == 0 and len(args) == 2 and args[0] == APPROVAL and
+             matches(args[1], '--matrix-sha256='+HEX), 'ROOT_EXACT_APPROVAL')
+        phase = 'HELPERS'
+        helper, files = load_helpers()
+        phase = 'MATRIX'
+        return run_matrix(args[1].split('=',1)[1], helper, files)
+    except Exception:
+        print('V2_METADATA_HOLD_PHASE='+phase, file=sys.stderr)
+        return 1
+
+
+def run_matrix(h, helper, files):
     os.umask(0o077)
-    raw = a3w_scope['read'](STATE/'oldx-step05-v2-resource-selection.json', 16384)
+    raw = files['read'](STATE/'oldx-step05-v2-resource-selection.json', 16384)
     need(hashlib.sha256(raw).hexdigest() == h, 'MATRIX_PIN')
     matrix = helper['decode'](raw)
     validate(matrix)
     receipt = STATE/('oldx-step05-v2-metadata-'+h+'.json')
     need(not os.path.lexists(receipt), 'RECEIPT_ALREADY_EXISTS')
     started = datetime.now(timezone.utc).isoformat()
-    rows = collect(matrix, transport(helper,helper['access_token']()))
-    completed = datetime.now(timezone.utc).isoformat()
-    a3w_scope['save'](receipt, {
-        'schema': 'bajuto.step05.v2.metadata.v1', 'checkpoint': EVIDENCE, 'matrixSha256': h,
-        'startedAt': started, 'completedAt': completed, 'results': rows, 'cloudWrites': 0,
-        'productEnabled': False, 'productionEnabled': False, 'executionApproved': False,
-    })
-    print('V2_METADATA_RECEIPT_SAVED_REVIEW_REQUIRED')
+    rows = {}
+    phase = 'AUTH'
+    try:
+        api = transport(helper, helper['access_token']())
+        phase = 'COLLECTION'
+        collect(matrix, api, rows=rows)
+        phase = 'COMPLETE'
+    except Exception:
+        pass
+    held = phase != 'COMPLETE' or any(status != 'VERIFIED' for status in rows.values())
+    try:
+        files['save'](receipt, {
+            'schema': 'bajuto.step05.v2.metadata.v2', 'checkpoint': EVIDENCE, 'matrixSha256': h,
+            'startedAt': started, 'completedAt': datetime.now(timezone.utc).isoformat(),
+            'phase': phase, 'state': 'HOLD' if held else 'REVIEW_REQUIRED', 'results': rows,
+            'cloudWrites': 0, 'productEnabled': False, 'productionEnabled': False, 'executionApproved': False,
+        })
+    except Exception:
+        print('V2_METADATA_HOLD_PHASE=RECEIPT', file=sys.stderr)
+        return 1
+    print('V2_METADATA_RECEIPT_SAVED_'+('HOLD' if held else 'REVIEW_REQUIRED'))
+    return int(held)
 
 
 if __name__ == '__main__':
-    try:
-        main(sys.argv[1:])
-    except Exception:
-        print('V2_METADATA_HOLD_NO_AUTHORIZATION', file=sys.stderr)
-        sys.exit(1)
+    sys.exit(main(sys.argv[1:]))

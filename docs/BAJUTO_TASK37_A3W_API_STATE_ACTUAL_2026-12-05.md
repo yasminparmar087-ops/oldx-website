@@ -1,0 +1,5 @@
+# A3W API state actual — 5 Dec 2026 10:11 IST
+
+Owner screenshot: Service Usage batchGet HTTP200; project 38472235077 policytroubleshooter.googleapis.com ENABLED, secretmanager.googleapis.com DISABLED; CLOUD_WRITES=0. Do not repeat batchGet or A3W. Disabled Secret Manager is a concrete blocker; does not prove absence of secrets. Enabling only this API requires distinct consent; no secret creation/access, IAM or deployment. Google Secret Manager free-tier limits aggregate across billing account, future usage may incur charges.
+
+Policy Troubleshooter 403 remains unexplained. Official REST example https://docs.cloud.google.com/policy-intelligence/docs/troubleshoot-access includes x-goog-user-project header, which previous A3W baseline Transport omitted. Next one representative v3beta query mediator->gateway, explicit x-goog-user-project: oldx-staging, capture sanitized HTTP status/ErrorInfo reason/service/permission or overallAccessState, verify echoed tuple. Do not rerun all six unless corrected method is established. No grant or API enable in diagnostic. A3V complete, Step05 ACTIVE, Product/Production OFF.

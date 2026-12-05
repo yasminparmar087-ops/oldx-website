@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 5 Dec 2026 — Task 37 A3V COMPLETE; A3W read-only findings and Secret Manager enable verified
+
+Actual owner hosted /health HTTP200 OFF, IAM and Workflow cleanup VERIFIED; [A3V actual PASS](BAJUTO_TASK37_A3V_STAGE3_ACTUAL_PASS_2026-12-05.md). A3W six corrected effective IAM evaluations CANNOT_ACCESS; Secret Manager API now ENABLED, complete visible global list count 0 (regional not checked). [Current next gate and exact permission proposal](BAJUTO_TASK37_A3W_SECRET_API_READBACK_NEXT_INVOKER_SCOPE_2026-12-05.md). Do not repeat builds/scans/deployments/health/API enable/metadata list or six unchanged permission queries. Step05 ACTIVE; Product/Production OFF. Next proposed six exact service-scoped Invoker members on three receiving services requires explicit owner grant/rollback consent; no write yet. Shared source revision, independent signed runtime authority, secret custody and enabled acceptance remain HOLD.
+
 ## 4 Dec 2026 - Windows A3V launcher verified, owner tools HOLD
 
 The Windows CMD entry point ran on the existing OLDX-Ubuntu-24.04 distribution as bajuto-dev and published a sanitized HOLD. No protected non-root SDK, private owner SDK profile, Syft or Grype path was found in the checked locations. The Windows launcher and exact path remediation are documented. No Cloud request or one-shot marker claim occurred. Prior PASS evidence is preserved. Product and Production OFF. [Windows launcher handoff](BAJUTO_TASK36_A3V_WINDOWS_LAUNCHER_2026-12-04.md) | [Issue #17 HOLD](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7390337645)

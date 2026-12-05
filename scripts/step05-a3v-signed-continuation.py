@@ -19,7 +19,7 @@ EVIDENCE_LIMIT = 64 * 1024 * 1024
 need = POST_BUILD["need"]
 
 
-def signed_checks(statement, recipe, policy):
+def signed_checks(statement, recipe, policy, *, serialization=None):
     """Return all fixed check outcomes over the authenticated, unmodified DSSE payload."""
     child = CHILD.removeprefix("sha256:")
     tag, = recipe["images"]
@@ -85,8 +85,12 @@ def signed_checks(statement, recipe, policy):
           and definition()["buildType"] == policy["BUILD_TYPE"])
     check("JOB", invocation)
     check("MODE", mode)
-    check("RECIPE", config)
-    check("SOURCE", git_source)
+    if serialization is None:
+        check("RECIPE", config)
+        check("SOURCE", git_source)
+    else:
+        for label, assertion in serialization(definition, external):
+            check(label, assertion)
     return checks
 
 

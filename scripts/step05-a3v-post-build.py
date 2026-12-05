@@ -300,6 +300,7 @@ def verify_journal(path, recipe, read):
     outputs = build["results"]["images"]
     need(len(outputs) == 1 and outputs[0].get("name") == recipe["images"][0]
          and outputs[0].get("digest") == CHILD, "RECOVERY_BUILD_OUTPUT_UNVERIFIED")
+    return build
 
 
 def registry_manifest(api):

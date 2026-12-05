@@ -18,6 +18,7 @@
     },
     "@google-cloud/pubsub": {
       "@opentelemetry/core": "2.8.0"
-    }
+    },
+    "websocket-driver": "0.8.3"
   }
 }

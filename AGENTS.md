@@ -2,7 +2,7 @@
 
 ## 5 Dec 2026 — Task 37 A4A source-only remediation (latest)
 
-A3V hosted HTTP200/cleanup PASS; A3X six effective Invoker CAN_ACCESS; A3Y three-role managed Build SUCCESS; A3Z signed provenance PASS 3/3. Mediator actual scan 63 findings/1 Critical websocket-driver 0.7.5. Backend/Reader old candidate local scans HOLD, defer as new coherent source supersedes. Source-only owner-approved exact 0.8.3 candidate, regenerate two locks and focused tests using local Codex; [current execution instructions](docs/BAJUTO_TASK37_A4A_SOURCE_REMEDIATION_EXECUTION_2026-12-05.md). This supersedes earlier permission/build status entries below. No lock changes or tests executed yet. Do not repeat historical builds/verification or grant IAM again. No base swap, Cloud Build/deploy/secret changes without separate approval. Product/Production OFF; Step05 ACTIVE.
+A4A source verification passed. Mediator and Backend resolve websocket-driver 0.8.3 and websocket-extensions 0.3.0. Both production installs and all six focused tests passed. A3V hosted HTTP200 and cleanup, A3X six effective Invoker checks, A3Y build and A3Z signed provenance remain recorded. Backend and Reader obsolete candidate scans are deferred. Patched Distroless image evidence and image-level disposition remain HOLD. Product and Production OFF. [A4A execution evidence](docs/BAJUTO_TASK37_A4A_SOURCE_REMEDIATION_EXECUTION_2026-12-05.md).
 
 ## 5 Dec 2026 — Task 37 A3V COMPLETE; A3W read-only findings and Secret Manager enable verified
 

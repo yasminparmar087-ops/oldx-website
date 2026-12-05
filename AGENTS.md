@@ -1,6 +1,11 @@
 # OLDX Agent Instructions
 
 
+## 5 Dec 2026 — A4F audience continuation verified in mocks
+
+Reader tag removal is recorded and the original one-shot marker is consumed. Preserve it and both historical receipts. The new continuation checks exact role-bound Cloud Run origins, pins the quota transport and requires a new post-cleanup freshness receipt. Twelve focused tests passed. Live execution needs separate approval. Mediator remains HOLD, Product and Production OFF. [A4F continuation evidence and flags](docs/BAJUTO_TASK37_A4F_AUDIENCE_CONTINUATION_SOURCE_2026-12-05.md)
+
+
 ## 5 Dec 2026 — A4F read-only freshness receipt ready
 
 A4F can issue a separate immutable post-deployment receipt from four exact service, IAM, candidate and rollback snapshots. Live preflight verifies the receipt and current access before claiming its one-shot marker. Historical timestamps and the scan and residual review limits are preserved. Twenty-seven focused tests passed. Mediator HOLD, Product and Production OFF. [A4F receipt mode and runner evidence](docs/BAJUTO_TASK37_A4F_OWNER_RUNNER_SOURCE_VERIFICATION_2026-12-05.md)

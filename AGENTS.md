@@ -1,6 +1,11 @@
 # OLDX Agent Instructions
 
 
+## 5 Dec 2026 — Step05 post-A4F remaining gates
+
+Owner reported Reader, Backend and Gateway hosted OFF health and cleanup PASS. Preserve both A4F markers and journals and do not repeat the three probes. The read-only reconciliation and four focused mocked tests are ready. Gateway is the first existing Mediator caller candidate to verify. Its incoming Invoker authorization is unestablished. Secure candidate routing, immutable attachment evidence, independent signing, and bounded synthetic integration remain gated. Product and Production OFF. [Consolidated Step05 review](docs/BAJUTO_TASK37_STEP05_POST_A4F_GATE_REVIEW_2026-12-05.md)
+
+
 ## 5 Dec 2026 — A4F audience continuation verified in mocks
 
 Reader tag removal is recorded and the original one-shot marker is consumed. Preserve it and both historical receipts. The new continuation checks exact role-bound Cloud Run origins, pins the quota transport and requires a new post-cleanup freshness receipt. Twelve focused tests passed. Live execution needs separate approval. Mediator remains HOLD, Product and Production OFF. [A4F continuation evidence and flags](docs/BAJUTO_TASK37_A4F_AUDIENCE_CONTINUATION_SOURCE_2026-12-05.md)

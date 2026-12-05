@@ -1,5 +1,10 @@
 # OLDX — Current Chat Handoff / Start Here
 
+
+## 5 Dec 2026 — Step05 post-A4F remaining gates
+
+Owner reported Reader, Backend and Gateway hosted OFF health and cleanup PASS. Preserve both A4F markers and journals and do not repeat the three probes. The read-only reconciliation and four focused mocked tests are ready. Gateway is the first existing Mediator caller candidate to verify. Its incoming Invoker authorization is unestablished. Secure candidate routing, immutable attachment evidence, independent signing, and bounded synthetic integration remain gated. Product and Production OFF. [Consolidated Step05 review](BAJUTO_TASK37_STEP05_POST_A4F_GATE_REVIEW_2026-12-05.md)
+
 ## 5 Dec 2026 — Task 37 A4A source-only remediation (latest)
 
 A4A source verification passed. Mediator and Backend resolve websocket-driver 0.8.3 and websocket-extensions 0.3.0. Both production installs and all six focused tests passed. A3V hosted HTTP200 and cleanup, A3X six effective Invoker checks, A3Y build and A3Z signed provenance remain recorded. Backend and Reader obsolete candidate scans are deferred. Patched Distroless image evidence and image-level disposition remain HOLD. Product and Production OFF. [A4A execution evidence](BAJUTO_TASK37_A4A_SOURCE_REMEDIATION_EXECUTION_2026-12-05.md).

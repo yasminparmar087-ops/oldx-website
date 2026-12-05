@@ -20,6 +20,11 @@ READER = 'oldx-a4e-four-private-off-no-traffic-20261205'
 A4E = 'oldx-a4e-remaining-private-off-no-traffic-20261205'
 A3X = 'oldx-a3x-invoker-batch-20261205'
 MARKER = STATE / 'oldx-a4f-private-off-health-20261205'
+REFRESH = '--owner-approved-a4f-read-only-freshness'
+RECEIPT_FLAG = '--freshness-receipt='
+FRESHNESS_SCHEMA = 'bajuto.step05.a4f.post-deployment-freshness.v1'
+FRESHNESS_NAME = r'oldx-a4f-freshness-[0-9a-f]{24}\.json'
+REFRESH_SECONDS = 240
 APPROVAL = '--owner-approved-a4f-private-tags-and-workflows'
 EXCLUSIVE = '--exclusive-a4f-services-and-workflows-window'
 ROLES = ('reader', 'backend', 'gateway')
@@ -64,6 +69,63 @@ def evidence_fresh(checked_at, db_built, now):
         fresh = False
     need(now < RISK_REVIEW_BY, 'RESIDUAL_ACCEPTANCE_REVIEW_DUE')
     need(fresh, 'A4D_EVIDENCE_STALE_OR_INVALID')
+
+
+def digest_json(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'),
+                                     allow_nan=False).encode()).hexdigest()
+
+
+def snapshot_digests(snapshots):
+    return {role: digest_json(snapshot) for role, snapshot in snapshots.items()}
+
+
+def freshness_receipt(historical, bindings, snapshots, started, completed):
+    return {'schema': FRESHNESS_SCHEMA, 'historicalCheckedAt': historical,
+            'historicalReceipts': dict(bindings), 'snapshotSha256': snapshot_digests(snapshots),
+            'startedAt': started.isoformat(), 'completedAt': completed.isoformat(),
+            'cloudWrites': 0}
+
+
+def verify_freshness(receipt, historical, bindings, db_built, now, snapshots=None):
+    need(receipt.get('schema') == FRESHNESS_SCHEMA
+         and receipt.get('historicalCheckedAt') == historical
+         and receipt.get('historicalReceipts') == bindings
+         and type(receipt.get('cloudWrites')) is int and receipt['cloudWrites'] == 0,
+         'FRESHNESS_HISTORICAL_BINDING')
+    evidence_fresh(receipt.get('startedAt'), db_built, now)
+    try:
+        started = datetime.fromisoformat(receipt['startedAt'])
+        completed = datetime.fromisoformat(receipt['completedAt'])
+        historical_time = datetime.fromisoformat(historical)
+        bound = (datetime.fromisoformat(db_built) <= historical_time <= started <= completed <= now
+                 and completed - started <= timedelta(seconds=REFRESH_SECONDS))
+    except (TypeError, ValueError, KeyError):
+        bound = False
+    need(bound, 'FRESHNESS_OBSERVATION_WINDOW')
+    if snapshots is not None:
+        need(receipt.get('snapshotSha256') == snapshot_digests(snapshots),
+             'FRESHNESS_SNAPSHOT_DRIFT')
+
+
+def refresh(runner, historical, bindings, db_built, save, now):
+    started = now()
+    evidence_fresh(started.isoformat(), db_built, started)
+    snapshots = runner.preflight_snapshots()
+    completed = now()
+    receipt = freshness_receipt(historical, bindings, snapshots, started, completed)
+    verify_freshness(receipt, historical, bindings, db_built, completed, snapshots)
+    name = 'oldx-a4f-freshness-' + secrets.token_hex(12) + '.json'
+    save(STATE / name, receipt)
+    return name
+
+
+def read_only_run_transport(api, paths):
+    def get(method, host, path, body, timeout):
+        need(method == 'GET' and host == RUN and path in paths and body is None,
+             'FRESHNESS_GET_ONLY_SCOPE')
+        return api(method, host, path, body, timeout)
+    return get
 
 
 class ScopedTransport:
@@ -227,7 +289,8 @@ class Runner:
         for caller in sorted(set(self.p['CALLER'].values())):
             self.require_permissions(IAM, SA_PATH + self.x['email'](caller) + ':testIamPermissions',
                                      ('iam.serviceAccounts.actAs',), 'OWNER_ACT_AS_PERMISSION')
-        self.journal.record('OWNER_PERMISSIONS_VERIFIED')
+        if self.journal is not None:
+            self.journal.record('OWNER_PERMISSIONS_VERIFIED')
 
     def require_permissions(self, host, path, permissions, label):
         reply = self.call('POST', host, path, {'permissions': list(permissions)})
@@ -243,6 +306,9 @@ class Runner:
                     'rollback': self.call('GET', RUN, path + '/revisions/' + old),
                     'candidate': self.call('GET', RUN, path + '/revisions/' + candidate)}
         self.p['verified_snapshot'](role, self.bases[role], snapshot)
+        conditions = snapshot['candidate'].get('conditions', [])
+        need([c.get('state') for c in conditions if c.get('type') == 'ContainerReady']
+             == ['CONDITION_SUCCEEDED'], 'CANDIDATE_CONTAINER_NOT_READY')
         return snapshot
 
     def authorize(self, role):
@@ -256,7 +322,8 @@ class Runner:
              and sa.get('disabled', False) is False, 'CALLER_IDENTITY')
         reply = self.call('POST', self.access['IAM_HOST'], self.access['IAM_PATH'], {'accessTuple': expected})
         need(self.access['state'](200, reply, expected) == 'CAN_ACCESS', 'CALLER_INVOKER_UNVERIFIED')
-        self.journal.record('CALLER_VERIFIED', role=role, caller=caller)
+        if self.journal is not None:
+            self.journal.record('CALLER_VERIFIED', role=role, caller=caller)
         return email
 
     def operation(self, host, version, initial, label, deadline):
@@ -407,21 +474,42 @@ class Runner:
             self.call('GET', WF, path, status=404)
             self.journal.record('WORKFLOW_REMOVAL_VERIFIED', role=role)
 
-    def run(self):
-        self.p['initial_preflight'](self.bases, {role: self.snapshot(role) for role in self.p['ORDER']})
+    def preflight_snapshots(self):
+        snapshots = {role: self.snapshot(role) for role in self.p['ORDER']}
+        self.p['initial_preflight'](self.bases, snapshots)
+        return snapshots
+
+    def run(self, verify_snapshots, claim_and_open_journal):
+        self.check_freshness()
+        snapshots = self.preflight_snapshots()
+        verify_snapshots(snapshots)
         self.owner_permissions()
         callers = {role: self.authorize(role) for role in ROLES}
-        for role in ROLES:
-            self.run_role(role, callers[role])
-        self.journal.record('A4F_PASS', roles=list(ROLES), mediator='HOLD',
-                            productEnabled=False, productionEnabled=False)
+        self.check_freshness()
+        journal = claim_and_open_journal()
+        self.journal = journal
+        try:
+            journal.record('OWNER_AND_CALLERS_PREFLIGHT_VERIFIED', roles=list(ROLES),
+                           snapshotSha256=snapshot_digests(snapshots))
+            for role in ROLES:
+                self.run_role(role, callers[role])
+            journal.record('A4F_PASS', roles=list(ROLES), mediator='HOLD',
+                           productEnabled=False, productionEnabled=False)
+        finally:
+            journal.close()
 
 
 def main():
-    need(os.geteuid() == 0 and not sys.flags.optimize
-         and sys.argv[1:] == [APPROVAL, EXCLUSIVE, RISK_RECONFIRMED], 'OWNER_EXACT_SCOPE')
+    args = sys.argv[1:]
+    readonly = args == [REFRESH]
+    named = (len(args) == 4 and args[:3] == [APPROVAL, EXCLUSIVE, RISK_RECONFIRMED]
+             and args[3].startswith(RECEIPT_FLAG)
+             and re.fullmatch(FRESHNESS_NAME, args[3][len(RECEIPT_FLAG):]))
+    need(os.geteuid() == 0 and not sys.flags.optimize and (readonly or named), 'OWNER_EXACT_SCOPE')
     os.umask(0o077)
-    need(not os.path.lexists(MARKER), 'ONE_SHOT_CONSUMED')
+    if not readonly:
+        need(not os.path.lexists(MARKER) and not os.path.lexists(str(MARKER) + '.jsonl'),
+             'ONE_SHOT_CONSUMED')
     p = pinned(VERIFIED, 'step05-a4f-private-off-traffic-plan',
                '12fbc836ecede70c9841efd2a9f56b1afd9fa4a16429acc4ef044da99f56ddf3')
     d = pinned('3530e6a7a7fc0e30b22387a1c08aafa21eb40a7e', 'step05-a4d-private-off-preflight-name-recovery',
@@ -434,23 +522,44 @@ def main():
                'befd245ac45791d74beb7977cc27f581646a1874368b0e510d4d4b15d37ae759')
     access = pinned('bb62a319d4dc953457193d80625726c5f957e4bb', 'step05-a3w-iam-secret-metadata-once',
                     '24f873a80270a63e91c8556406d4e370a574222c116d271ecde5a9b94406ec09')
+    bindings = {}
+
     def read(folder, name):
-        return b['decode'](d['read'](STATE / folder / name, LIMIT))
+        raw = d['read'](STATE / folder / name, LIMIT)
+        bindings[folder + '/' + name] = hashlib.sha256(raw).hexdigest()
+        return b['decode'](raw)
 
     bases, checked = receipts(read, p, d, e, x, b, access)
+    now = lambda: datetime.now(timezone.utc)
+    if readonly:
+        start = now()
+        evidence_fresh(start.isoformat(), d['DB'], start)
+        paths = set()
+        for role in p['ORDER']:
+            path = x['path'](role)
+            paths.update((path, x['policy_path'](role)))
+            paths.update(path + '/revisions/' + rev for rev in p['revisions'](role))
+        api = read_only_run_transport(b['Transport'](b['access_token']()), paths)
+        runner = Runner(api, None, p, b, x, access, bases)
+        name = refresh(runner, checked, bindings, d['DB'], access['save'], now)
+        print('A4F_FRESHNESS_RECEIPT=' + name + '; CLOUD_WRITES=0')
+        return
 
-    def freshness():
-        evidence_fresh(checked, d['DB'], datetime.now(timezone.utc))
+    receipt_name = args[3][len(RECEIPT_FLAG):]
+    receipt = b['decode'](d['read'](STATE / receipt_name, LIMIT))
+
+    def freshness(snapshots=None):
+        verify_freshness(receipt, checked, bindings, d['DB'], now(), snapshots)
 
     freshness()
-    b['claim_marker'](MARKER)
-    journal = b['Journal'](str(MARKER) + '.jsonl')
-    try:
-        callers = {x['email'](role) for role in p['CALLER'].values()}
-        api = ScopedTransport(b['access_token'](), b, callers)
-        Runner(api, journal, p, b, x, access, bases, freshness=freshness).run()
-    finally:
-        journal.close()
+    callers = {x['email'](role) for role in p['CALLER'].values()}
+    api = ScopedTransport(b['access_token'](), b, callers)
+
+    def claim():
+        b['claim_marker'](MARKER)
+        return b['Journal'](str(MARKER) + '.jsonl')
+
+    Runner(api, None, p, b, x, access, bases, freshness=freshness).run(freshness, claim)
     print('A4F=PASS_THREE_PRIVATE_OFF_TAG_CLEANUPS; MEDIATOR=HOLD; PRODUCT=OFF; PRODUCTION=OFF')
 
 

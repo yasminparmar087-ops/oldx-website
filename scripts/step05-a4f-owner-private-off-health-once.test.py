@@ -1,5 +1,5 @@
 import copy
-from datetime import datetime
+from datetime import datetime, timedelta
 import http.client
 import hashlib
 import json
@@ -44,6 +44,8 @@ class RunnerTests(unittest.TestCase):
         fixture = traffic_tests['TrafficTests']()
         self.bases = {role: fixture.snapshot(role) for role in planner['ORDER']}
         self.tag_snapshot = fixture.snapshot(ROLE, 'tag')
+        for snap in [*self.bases.values(), self.tag_snapshot]:
+            snap['candidate']['conditions'].append({'type': 'ContainerReady', 'state': 'CONDITION_SUCCEEDED'})
         self.runner = module['Runner'](self.api, self.journal, planner, transport,
                                        invoker, access, self.bases, sleep=lambda _: None)
 
@@ -201,7 +203,6 @@ class RunnerTests(unittest.TestCase):
             snap['rollback']['containers'][0]['startupProbe'] = {'httpGet': {'path': '/healthz'}}
             snap['service']['template']['containers'][0]['startupProbe'] = {'httpGet': {'path': '/health'}}
             snap['candidate']['containers'][0]['startupProbe'] = {'httpGet': {'path': '/health'}}
-            snap['candidate']['conditions'].append({'type': 'ContainerReady', 'state': 'CONDITION_SUCCEEDED'})
             request = a4e['plan'](before, old, candidate, snap['candidate']['containers'][0]['image'])
             rows.append({**note, 'previousRevision': old, 'uid': before['uid'], 'generation': '1'})
             for name, value in (('before', before), ('policy', snap['policy']),
@@ -386,6 +387,120 @@ class TimeGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'API_DEADLINE_EXCEEDED'):
             runner.operation(module['RUN'], '/v2/', operation, 'TEST', deadline=8)
         self.assertEqual(calls, [('GET', '/v2/' + operation['name'], 5)])
+
+
+class FreshnessReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.historical = '2026-12-05T10:00:00+00:00'
+        self.started = datetime.fromisoformat('2026-12-05T12:15:00+00:00')
+        self.completed = self.started + timedelta(seconds=45)
+        self.bindings = {'history/summary.json': 'a' * 64}
+        fixture = traffic_tests['TrafficTests']()
+        self.snapshots = {role: fixture.snapshot(role) for role in planner['ORDER']}
+        for snap in self.snapshots.values():
+            snap['candidate']['conditions'].append({'type': 'ContainerReady', 'state': 'CONDITION_SUCCEEDED'})
+        self.receipt = module['freshness_receipt'](
+            self.historical, self.bindings, self.snapshots, self.started, self.completed)
+
+    def verify(self, receipt, snapshots=None, now=None, bindings=None):
+        module['verify_freshness'](receipt, self.historical, bindings or self.bindings,
+                                   a4d['DB'], now or self.completed, snapshots)
+
+    def test_refresh_accepts_old_historical_timestamp_and_binds_new_observation(self):
+        before = copy.deepcopy(self.snapshots)
+        read_only = MagicMock()
+        read_only.preflight_snapshots.return_value = self.snapshots
+        save = MagicMock()
+        clock = iter((self.started, self.completed))
+        name = module['refresh'](read_only, self.historical, self.bindings, a4d['DB'],
+                                 save, lambda: next(clock))
+        save.assert_called_once_with(module['STATE'] / name, self.receipt)
+        self.assertRegex(name, module['FRESHNESS_NAME'])
+        self.assertEqual(self.snapshots, before)
+        self.verify(self.receipt, self.snapshots)
+
+    def test_refresh_failure_does_not_save(self):
+        read_only = MagicMock()
+        read_only.preflight_snapshots.side_effect = ValueError('IAM_DRIFT')
+        save = MagicMock()
+        with self.assertRaisesRegex(ValueError, 'IAM_DRIFT'):
+            module['refresh'](read_only, self.historical, self.bindings, a4d['DB'],
+                              save, lambda: self.started)
+        save.assert_not_called()
+
+    def test_refresh_expiry_is_counted_from_start_and_checks_historical_hashes(self):
+        with self.assertRaisesRegex(ValueError, 'A4D_EVIDENCE_STALE_OR_INVALID'):
+            self.verify(self.receipt, now=self.started + timedelta(hours=2, seconds=1))
+        with self.assertRaisesRegex(ValueError, 'FRESHNESS_HISTORICAL_BINDING'):
+            self.verify(self.receipt, bindings={'history/summary.json': 'b' * 64})
+        late = self.started + timedelta(seconds=module['REFRESH_SECONDS'] + 1)
+        with self.assertRaisesRegex(ValueError, 'FRESHNESS_OBSERVATION_WINDOW'):
+            self.verify({**self.receipt, 'completedAt': late.isoformat()}, now=late)
+
+    def test_exact_snapshot_drift_rejects_before_marker(self):
+        self.snapshots['gateway']['service']['etag'] = 'different'
+        runner = module['Runner'](MagicMock(), None, planner, transport, invoker, access, self.snapshots)
+        runner.preflight_snapshots = MagicMock(return_value=self.snapshots)
+        runner.owner_permissions = MagicMock()
+        claim = MagicMock()
+        with self.assertRaisesRegex(ValueError, 'FRESHNESS_SNAPSHOT_DRIFT'):
+            runner.run(lambda snaps: self.verify(self.receipt, snaps), claim)
+        runner.owner_permissions.assert_not_called()
+        claim.assert_not_called()
+
+    def test_permission_denial_cannot_consume_marker(self):
+        runner = module['Runner'](MagicMock(), None, planner, transport, invoker, access, self.snapshots)
+        runner.preflight_snapshots = MagicMock(return_value=self.snapshots)
+        runner.owner_permissions = MagicMock(side_effect=ValueError('OWNER_WORKFLOW_PERMISSIONS'))
+        claim = MagicMock()
+        with self.assertRaisesRegex(ValueError, 'OWNER_WORKFLOW_PERMISSIONS'):
+            runner.run(lambda snaps: self.verify(self.receipt, snaps), claim)
+        claim.assert_not_called()
+
+    def test_marker_is_between_all_checks_and_first_write(self):
+        runner = module['Runner'](MagicMock(), None, planner, transport, invoker, access, self.snapshots)
+        stages = MagicMock()
+        stages.snapshots.return_value = self.snapshots
+        runner.preflight_snapshots = stages.snapshots
+        runner.owner_permissions = stages.permissions
+        runner.authorize = stages.authorize
+        runner.run_role = stages.forward
+        runner.run(stages.verify, stages.claim)
+        self.assertEqual([call[0] for call in stages.mock_calls][:7],
+                         ['snapshots', 'verify', 'permissions', 'authorize', 'authorize', 'authorize', 'claim'])
+        self.assertEqual(stages.forward.call_count, 3)
+        stages.claim.return_value.close.assert_called_once()
+
+    def test_four_role_snapshot_reads_exact_uris_and_rejects_traffic_drift(self):
+        replies = {}
+        for role, snap in self.snapshots.items():
+            path = invoker['path'](role)
+            old, candidate = planner['revisions'](role)
+            replies.update({path: snap['service'], invoker['policy_path'](role): snap['policy'],
+                            path + '/revisions/' + old: snap['rollback'],
+                            path + '/revisions/' + candidate: snap['candidate']})
+        api = MagicMock(side_effect=lambda method, host, path, body, timeout: (200, replies[path]))
+        runner = module['Runner'](module['read_only_run_transport'](api, replies), None,
+                                   planner, transport, invoker, access, copy.deepcopy(self.snapshots))
+        self.assertEqual(runner.preflight_snapshots(), self.snapshots)
+        self.assertEqual([call.args for call in api.call_args_list],
+                         [('GET', module['RUN'], path, None, 12) for path in replies])
+        self.snapshots['mediator']['service']['trafficStatuses'][0]['percent'] = 99
+        with self.assertRaisesRegex(ValueError, 'TRAFFIC_RECONCILIATION_UNKNOWN'):
+            runner.preflight_snapshots()
+
+    def test_refresh_transport_allows_only_exact_bodyless_run_reads(self):
+        api = MagicMock()
+        path = invoker['path']('reader')
+        read = module['read_only_run_transport'](api, {path})
+        read('GET', module['RUN'], path, None, 12)
+        for invalid in (('PATCH', module['RUN'], path, None, 12),
+                        ('GET', module['RUN'], path + ':getIamPolicy', None, 12),
+                        ('GET', module['WF'], path, None, 12),
+                        ('GET', module['RUN'], path, {}, 12)):
+            with self.assertRaisesRegex(ValueError, 'FRESHNESS_GET_ONLY_SCOPE'):
+                read(*invalid)
+        api.assert_called_once_with('GET', module['RUN'], path, None, 12)
 
 
 if __name__ == '__main__':

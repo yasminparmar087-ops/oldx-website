@@ -1,6 +1,11 @@
 # OLDX Agent Instructions
 
 
+## 5 Dec 2026 — A4F read-only freshness receipt ready
+
+A4F can issue a separate immutable post-deployment receipt from four exact service, IAM, candidate and rollback snapshots. Live preflight verifies the receipt and current access before claiming its one-shot marker. Historical timestamps and the scan and residual review limits are preserved. Twenty-seven focused tests passed. Mediator HOLD, Product and Production OFF. [A4F receipt mode and runner evidence](docs/BAJUTO_TASK37_A4F_OWNER_RUNNER_SOURCE_VERIFICATION_2026-12-05.md)
+
+
 ## 5 Dec 2026 — A4F owner runner verified in mocks
 
 The owner-only runner uses temporary 0% private tags and same-project authenticated Workflows for Reader, Backend and Gateway. Mediator remains HOLD. Nineteen focused tests passed, including the scoped IAM transport and owner permission preflight. The runner uses both retained A4E journals and requires current evidence, explicit residual-risk reconfirmation and separate live approval. Ambiguous cleanup ownership yields HOLD. Product and Production OFF. [A4F runner evidence and exact flags](docs/BAJUTO_TASK37_A4F_OWNER_RUNNER_SOURCE_VERIFICATION_2026-12-05.md)

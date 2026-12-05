@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Owner-approved, one-shot A4F tag-only health checks. No IAM or promotion path."""
+from datetime import datetime, timedelta, timezone
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import sys
 import time
 from urllib.request import urlopen
@@ -23,6 +26,18 @@ ROLES = ('reader', 'backend', 'gateway')
 VERIFIED = '5dfa72fcfddff5c1bd6dc855a6acd952cc82422c'
 RUN, WF, EXEC = 'run.googleapis.com', 'workflows.googleapis.com', 'workflowexecutions.googleapis.com'
 LIMIT = 262144
+IAM = 'iam.googleapis.com'
+CRM = 'cloudresourcemanager.googleapis.com'
+PROJECT_PERMISSIONS_PATH = '/v1/projects/oldx-staging:testIamPermissions'
+WORKFLOW_PERMISSIONS = ('workflows.workflows.create', 'workflows.workflows.get',
+                        'workflows.workflows.delete', 'workflows.operations.get',
+                        'workflows.executions.create', 'workflows.executions.get')
+SA_PATH = '/v1/projects/oldx-staging/serviceAccounts/'
+SA_FIELDS = '?fields=email,uniqueId,disabled,projectId'
+RISK_RECONFIRMED = '--owner-reconfirmed-a4d-private-off-residual-risk'
+RISK_REVIEW_BY = datetime.fromisoformat('2026-12-12T00:00:00+05:30')
+CALL_SECONDS, OP_SECONDS, EXEC_SECONDS = 12, 120, 150
+POLL_SECONDS, OP_POLLS, EXEC_POLLS = 3, 9, 12
 
 
 def need(ok, label):
@@ -37,6 +52,68 @@ def pinned(revision, name, digest):
     namespace = {'__name__': '_verified_a4f_helper'}
     exec(compile(raw, name, 'exec'), namespace)
     return namespace
+
+
+def evidence_fresh(checked_at, db_built, now):
+    try:
+        checked, database = map(datetime.fromisoformat, (checked_at, db_built))
+        fresh = (timedelta(0) <= now - checked <= timedelta(hours=2)
+                 and timedelta(0) <= now - database <= timedelta(days=2)
+                 and database <= checked)
+    except (TypeError, ValueError):
+        fresh = False
+    need(now < RISK_REVIEW_BY, 'RESIDUAL_ACCEPTANCE_REVIEW_DUE')
+    need(fresh, 'A4D_EVIDENCE_STALE_OR_INVALID')
+
+
+class ScopedTransport:
+    """Delegate ordinary calls to A3O, with only explicit read-only IAM/CRM exceptions."""
+
+    def __init__(self, token, helper, callers):
+        self.token, self.helper = token, helper
+        self.base = helper['Transport'](token)
+        self.accounts = {SA_PATH + caller for caller in callers}
+
+    def __call__(self, method, host, path, body, timeout):
+        need(0 < timeout <= CALL_SECONDS, 'API_TIMEOUT_OUT_OF_SCOPE')
+        if host == CRM:
+            need((method, path, body) == ('POST', PROJECT_PERMISSIONS_PATH,
+                                         {'permissions': list(WORKFLOW_PERMISSIONS)}),
+                 'PROJECT_PERMISSION_REQUEST_SCOPE')
+        elif host == IAM:
+            account_get = (method == 'GET' and body is None
+                           and path in {account + SA_FIELDS for account in self.accounts})
+            act_as = (method == 'POST'
+                      and path in {account + ':testIamPermissions' for account in self.accounts}
+                      and body == {'permissions': ['iam.serviceAccounts.actAs']})
+            need(account_get or act_as, 'IAM_READ_REQUEST_SCOPE')
+        else:
+            need(host in (RUN, WF, EXEC, 'policytroubleshooter.googleapis.com'), 'API_HOST_OUT_OF_SCOPE')
+            return self.base(method, host, path, body, timeout)
+
+        old_handler = signal.signal(signal.SIGALRM, self.helper['deadline_alarm'])
+        connection = None
+        try:
+            signal.setitimer(signal.ITIMER_REAL, timeout)
+            connection = http.client.HTTPSConnection(host, timeout=timeout, context=self.base.context)
+            connection.request(method, path, body=None if body is None else self.helper['encode'](body),
+                               headers={'Authorization': 'Bearer ' + self.token,
+                                        'Accept': 'application/json', 'Content-Type': 'application/json'})
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    return response.status, {}
+                raw = response.read(LIMIT + 1)
+            need(len(raw) <= LIMIT, 'PERMISSION_RESPONSE_TOO_LARGE')
+            value = self.helper['decode'](raw)
+            need(isinstance(value, dict), 'PERMISSION_RESPONSE_SHAPE')
+            return 200, value
+        except (OSError, OverflowError, RecursionError, http.client.HTTPException) as exc:
+            raise ValueError('PERMISSION_READ_UNCERTAIN') from exc
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old_handler)
+            if connection is not None:
+                connection.close()
 
 
 def receipts(read, p, d, e, x, b, access):
@@ -107,7 +184,7 @@ def receipts(read, p, d, e, x, b, access):
         i = access['EDGES'].index(edge) + 1
         need(read(A3X, f'post-edge-{i}.json') == {'edge': list(edge), 'result': 'CAN_ACCESS', 'http': 200},
              'A3X_EDGE_RECEIPT')
-    return bases
+    return bases, prior['checkedAt']
 
 
 def workflow_source(probe, role):
@@ -124,14 +201,39 @@ def workflow_source(probe, role):
 
 
 class Runner:
-    def __init__(self, api, journal, p, b, x, access, baselines, sleep=time.sleep):
+    def __init__(self, api, journal, p, b, x, access, baselines, sleep=time.sleep, clock=time.monotonic, freshness=None):
         self.api, self.journal, self.p, self.b = api, journal, p, b
         self.x, self.access, self.bases, self.sleep = x, access, baselines, sleep
+        self.clock, self.freshness = clock, freshness
 
-    def call(self, method, host, path, body=None, status=200):
-        code, value = self.api(method, host, path, body, 12)
+    def call(self, method, host, path, body=None, status=200, deadline=None):
+        timeout = CALL_SECONDS if deadline is None else min(CALL_SECONDS, deadline - self.clock())
+        need(timeout > 0, 'API_DEADLINE_EXCEEDED')
+        code, value = self.api(method, host, path, body, timeout)
         need(code == status, 'API_HTTP_' + str(code))
         return value
+
+    def poll_pause(self, deadline):
+        need(deadline - self.clock() > POLL_SECONDS, 'API_DEADLINE_EXCEEDED')
+        self.sleep(POLL_SECONDS)
+
+    def check_freshness(self):
+        if self.freshness is not None:
+            self.freshness()
+
+    def owner_permissions(self):
+        self.require_permissions(CRM, PROJECT_PERMISSIONS_PATH, WORKFLOW_PERMISSIONS,
+                                 'OWNER_WORKFLOW_PERMISSIONS')
+        for caller in sorted(set(self.p['CALLER'].values())):
+            self.require_permissions(IAM, SA_PATH + self.x['email'](caller) + ':testIamPermissions',
+                                     ('iam.serviceAccounts.actAs',), 'OWNER_ACT_AS_PERMISSION')
+        self.journal.record('OWNER_PERMISSIONS_VERIFIED')
+
+    def require_permissions(self, host, path, permissions, label):
+        reply = self.call('POST', host, path, {'permissions': list(permissions)})
+        actual = reply.get('permissions')
+        need(isinstance(actual, list) and all(isinstance(item, str) for item in actual)
+             and len(actual) == len(permissions) and set(actual) == set(permissions), label)
 
     def snapshot(self, role):
         path = self.x['path'](role)
@@ -148,8 +250,7 @@ class Runner:
         expected = self.access['request'](caller, role)
         email = self.x['email'](caller)
         need(expected['principal'] == email, 'CALLER_SCOPE')
-        sa = self.call('GET', 'iam.googleapis.com', '/v1/projects/oldx-staging/serviceAccounts/'
-                       + email + '?fields=email,uniqueId,disabled,projectId')
+        sa = self.call('GET', IAM, SA_PATH + email + SA_FIELDS)
         need(sa.get('email') == email and sa.get('projectId') == 'oldx-staging'
              and sa.get('uniqueId') == self.x['ROLES'][caller][1]
              and sa.get('disabled', False) is False, 'CALLER_IDENTITY')
@@ -158,26 +259,28 @@ class Runner:
         self.journal.record('CALLER_VERIFIED', role=role, caller=caller)
         return email
 
-    def operation(self, host, version, initial, label):
+    def operation(self, host, version, initial, label, deadline):
         name = self.b['operation_name'](initial.get('name'))
         self.journal.record(label + '_ACK', operation=name)
         response = initial
-        for index in range(9):
+        for index in range(OP_POLLS):
+            need(self.clock() < deadline, 'API_DEADLINE_EXCEEDED')
             need(response.get('name') == name and 'error' not in response
                  and type(response.get('done', False)) is bool, 'OPERATION_FAILED_OR_DRIFT')
             if response.get('done') is True:
                 need(isinstance(response.get('response'), dict), 'OPERATION_RESPONSE')
                 self.journal.record(label + '_TERMINAL', operation=name)
                 return response['response']
-            if index < 8:
-                self.sleep(3)
-                response = self.call('GET', host, version + name)
+            if index < OP_POLLS - 1:
+                self.poll_pause(deadline)
+                response = self.call('GET', host, version + name, deadline=deadline)
         raise ValueError('OPERATION_PENDING_HOLD')
 
     def patch_tag(self, role, proposal, label):
         self.journal.record(label + '_INTENT', role=role, request=proposal)
-        reply = self.call('PATCH', RUN, proposal['path'], proposal['body'])
-        result = self.operation(RUN, '/v2/', reply, label)
+        deadline = self.clock() + OP_SECONDS
+        reply = self.call('PATCH', RUN, proposal['path'], proposal['body'], deadline=deadline)
+        result = self.operation(RUN, '/v2/', reply, label, deadline)
         need(result.get('name') in (self.x['service'](role),
                                    self.x['service'](role).replace(self.x['LOC'], self.x['NUMLOC'], 1)),
              'TAG_OPERATION_TARGET_DRIFT')
@@ -202,6 +305,7 @@ class Runner:
     def run_role(self, role, caller):
         before = self.snapshot(role)
         proposal = self.p['plan'](role, self.bases[role], before, 'old', 'tag')
+        self.check_freshness()
         ownership = None
         try:
             result = self.patch_tag(role, proposal, 'TAG_ADD')
@@ -243,12 +347,15 @@ class Runner:
                  and isinstance(created, str) and created, 'WORKFLOW_IDENTITY')
             return revision, created
 
+        self.check_freshness()
         self.journal.record('WORKFLOW_CREATE_INTENT', role=role, workflow=names[0], body=body)
         owned = None
         attempted = terminal = False
         try:
-            result = self.operation(WF, '/v1/', self.call('POST', WF, '/v1/' + self.x['LOC']
-                                    + '/workflows?workflowId=' + workflow_id, body), 'WORKFLOW_CREATE')
+            deadline = self.clock() + OP_SECONDS
+            created = self.call('POST', WF, '/v1/' + self.x['LOC'] + '/workflows?workflowId=' + workflow_id,
+                                body, deadline=deadline)
+            result = self.operation(WF, '/v1/', created, 'WORKFLOW_CREATE', deadline)
             need(result.get('name') in names, 'WORKFLOW_CREATE_TARGET_DRIFT')
             observed = identity(self.call('GET', WF, path))
             need(result.get('revisionId') == observed[0] and result.get('createTime') == observed[1],
@@ -259,17 +366,19 @@ class Runner:
             need((int(service['generation']), service['etag']) == ownership
                  and self.p['probe'](role, self.bases[role], tagged, 'tag') == probe,
                  'TAG_DRIFT_BEFORE_EXECUTION')
+            self.check_freshness()
             self.journal.record('EXECUTION_INTENT', role=role, workflow=names[0], revision=owned[0])
             attempted = True
+            deadline = self.clock() + EXEC_SECONDS
             reply = self.call('POST', EXEC, path + '/executions',
                               {'callLogLevel': 'LOG_NONE', 'executionHistoryLevel': 'EXECUTION_HISTORY_BASIC',
-                               'disableConcurrencyQuotaOverflowBuffering': True})
+                               'disableConcurrencyQuotaOverflowBuffering': True}, deadline=deadline)
             name = reply.get('name')
             need(isinstance(name, str) and any(re.fullmatch(re.escape(n) + r'/executions/[A-Za-z0-9-]{1,120}',
                                                            name) for n in names), 'EXECUTION_ID_SCOPE')
             self.journal.record('EXECUTION_ACK', execution=name)
-            for index in range(12):
-                reply = self.call('GET', EXEC, '/v1/' + name)
+            for index in range(EXEC_POLLS):
+                reply = self.call('GET', EXEC, '/v1/' + name, deadline=deadline)
                 need(reply.get('name') == name and reply.get('workflowRevisionId') == owned[0],
                      'EXECUTION_ID_DRIFT')
                 state = reply.get('state')
@@ -284,20 +393,23 @@ class Runner:
                     need(passed, 'HOSTED_OFF_HEALTH_FAILED')
                     return
                 need(state in ('QUEUED', 'ACTIVE'), 'EXECUTION_STATE_UNKNOWN')
-                if index < 11:
-                    self.sleep(3)
+                if index < EXEC_POLLS - 1:
+                    self.poll_pause(deadline)
             raise ValueError('EXECUTION_PENDING_HOLD')
         finally:
             need(owned is not None and (not attempted or terminal), 'WORKFLOW_CLEANUP_OWNERSHIP_HOLD')
             need(identity(self.call('GET', WF, path)) == owned, 'WORKFLOW_CLEANUP_DRIFT')
             self.journal.record('WORKFLOW_DELETE_INTENT', workflow=names[0], revision=owned[0])
-            result = self.operation(WF, '/v1/', self.call('DELETE', WF, path), 'WORKFLOW_DELETE')
+            deadline = self.clock() + OP_SECONDS
+            deleted = self.call('DELETE', WF, path, deadline=deadline)
+            result = self.operation(WF, '/v1/', deleted, 'WORKFLOW_DELETE', deadline)
             need(result in ({}, {'@type': 'type.googleapis.com/google.protobuf.Empty'}), 'WORKFLOW_DELETE_RESULT')
             self.call('GET', WF, path, status=404)
             self.journal.record('WORKFLOW_REMOVAL_VERIFIED', role=role)
 
     def run(self):
         self.p['initial_preflight'](self.bases, {role: self.snapshot(role) for role in self.p['ORDER']})
+        self.owner_permissions()
         callers = {role: self.authorize(role) for role in ROLES}
         for role in ROLES:
             self.run_role(role, callers[role])
@@ -307,7 +419,7 @@ class Runner:
 
 def main():
     need(os.geteuid() == 0 and not sys.flags.optimize
-         and sys.argv[1:] == [APPROVAL, EXCLUSIVE], 'OWNER_EXACT_SCOPE')
+         and sys.argv[1:] == [APPROVAL, EXCLUSIVE, RISK_RECONFIRMED], 'OWNER_EXACT_SCOPE')
     os.umask(0o077)
     need(not os.path.lexists(MARKER), 'ONE_SHOT_CONSUMED')
     p = pinned(VERIFIED, 'step05-a4f-private-off-traffic-plan',
@@ -322,12 +434,21 @@ def main():
                'befd245ac45791d74beb7977cc27f581646a1874368b0e510d4d4b15d37ae759')
     access = pinned('bb62a319d4dc953457193d80625726c5f957e4bb', 'step05-a3w-iam-secret-metadata-once',
                     '24f873a80270a63e91c8556406d4e370a574222c116d271ecde5a9b94406ec09')
-    bases = receipts(lambda folder, name: b['decode'](d['read'](STATE / folder / name, LIMIT)),
-                    p, d, e, x, b, access)
+    def read(folder, name):
+        return b['decode'](d['read'](STATE / folder / name, LIMIT))
+
+    bases, checked = receipts(read, p, d, e, x, b, access)
+
+    def freshness():
+        evidence_fresh(checked, d['DB'], datetime.now(timezone.utc))
+
+    freshness()
     b['claim_marker'](MARKER)
     journal = b['Journal'](str(MARKER) + '.jsonl')
     try:
-        Runner(b['Transport'](b['access_token']()), journal, p, b, x, access, bases).run()
+        callers = {x['email'](role) for role in p['CALLER'].values()}
+        api = ScopedTransport(b['access_token'](), b, callers)
+        Runner(api, journal, p, b, x, access, bases, freshness=freshness).run()
     finally:
         journal.close()
     print('A4F=PASS_THREE_PRIVATE_OFF_TAG_CLEANUPS; MEDIATOR=HOLD; PRODUCT=OFF; PRODUCTION=OFF')

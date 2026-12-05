@@ -3,7 +3,7 @@
 
 ## 5 Dec 2026 — A4F owner runner verified in mocks
 
-The owner-only runner uses temporary 0% private tags and same-project authenticated Workflows for Reader, Backend and Gateway. Mediator remains HOLD. Nine focused tests passed. The runner uses both retained A4E journals, requires separate live approval and stops on ambiguous cleanup ownership. Product and Production OFF. [A4F runner evidence and exact flags](docs/BAJUTO_TASK37_A4F_OWNER_RUNNER_SOURCE_VERIFICATION_2026-12-05.md)
+The owner-only runner uses temporary 0% private tags and same-project authenticated Workflows for Reader, Backend and Gateway. Mediator remains HOLD. Nineteen focused tests passed, including the scoped IAM transport and owner permission preflight. The runner uses both retained A4E journals and requires current evidence, explicit residual-risk reconfirmation and separate live approval. Ambiguous cleanup ownership yields HOLD. Product and Production OFF. [A4F runner evidence and exact flags](docs/BAJUTO_TASK37_A4F_OWNER_RUNNER_SOURCE_VERIFICATION_2026-12-05.md)
 
 
 ## 5 Dec 2026 — A4F private OFF health and rollback plan

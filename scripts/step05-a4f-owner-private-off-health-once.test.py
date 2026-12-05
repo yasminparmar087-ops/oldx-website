@@ -1,10 +1,13 @@
 import copy
+from datetime import datetime
+import http.client
 import hashlib
 import json
 from pathlib import Path
 import runpy
 import subprocess
 import unittest
+from unittest.mock import MagicMock, patch
 
 HERE = Path(__file__).parent
 module = runpy.run_path(str(HERE / 'step05-a4f-owner-private-off-health-once.py'))
@@ -155,6 +158,13 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn('workflow-delete', self.writes)
         self.assertEqual(self.writes[-1], 'restore')
 
+    def test_evidence_expiry_after_tag_still_restores_owned_traffic(self):
+        self.runner.freshness = MagicMock(side_effect=[None, ValueError('A4D_EVIDENCE_STALE_OR_INVALID')])
+        with self.assertRaisesRegex(ValueError, 'A4D_EVIDENCE_STALE_OR_INVALID'):
+            self.check_role()
+        self.assertEqual(self.writes, ['tag', 'restore'])
+        self.assertFalse(self.tagged)
+
     def test_caller_must_have_fresh_effective_access(self):
         self.policy_state = 'CANNOT_ACCESS'
         with self.assertRaisesRegex(ValueError, 'CALLER_INVOKER_UNVERIFIED'):
@@ -169,6 +179,7 @@ class RunnerTests(unittest.TestCase):
         files = {
             (prior, 'summary.json'): {'result': 'PASS_FOUR_PRIVATE_OFF_PREFLIGHT', 'source': a4d['SOURCE'],
                                      'job': a4d['JOB'], 'cloudWrites': 0, 'roles': rows,
+                                     'checkedAt': '2026-12-05T10:00:00+00:00',
                                      'productEnabled': False, 'productionEnabled': False},
             (original, 'intent.json'): expected,
             (remaining, 'intent.json'): {**expected, 'order': list(planner['ORDER'][1:])},
@@ -219,7 +230,8 @@ class RunnerTests(unittest.TestCase):
                                   a4d, a4e, x, transport, access)
 
     def test_receipt_schema_binds_reader_and_remaining_roles(self):
-        self.assertEqual(self.bind_receipts(self.receipt_fixture()), self.bases)
+        self.assertEqual(self.bind_receipts(self.receipt_fixture()),
+                         (self.bases, '2026-12-05T10:00:00+00:00'))
 
     def test_receipt_rejects_changed_historical_operation(self):
         files = self.receipt_fixture()
@@ -246,6 +258,134 @@ class RunnerTests(unittest.TestCase):
                          'timeout': 20, 'auth': {'type': 'OIDC', 'audience': probe['oidcAudience']}},
                          'result': 'r'}})
         self.assertIn('len(keys(r.body)) == 4', steps[1]['report']['return']['exactOffBody'])
+
+
+class PermissionTransportTests(unittest.TestCase):
+    def setUp(self):
+        self.connection = MagicMock()
+        self.response = self.connection.getresponse.return_value.__enter__.return_value
+        self.response.status = 200
+        self.response.read.return_value = b'{}'
+        connection = patch.object(http.client, 'HTTPSConnection', return_value=self.connection)
+        self.https = connection.start()
+        self.addCleanup(connection.stop)
+        self.accounts = {invoker['email'](role) for role in planner['CALLER'].values()}
+        self.api = module['ScopedTransport']('mock-owner-token', transport, self.accounts)
+
+    def test_real_iam_get_transport_accepts_body_none_without_lint_clock(self):
+        account = invoker['email']('gateway')
+        path = module['SA_PATH'] + account + module['SA_FIELDS']
+        self.response.read.return_value = json.dumps({'email': account}).encode()
+        self.assertEqual(self.api('GET', module['IAM'], path, None, 12), (200, {'email': account}))
+        self.assertEqual(self.connection.request.call_args.args, ('GET', path))
+        self.assertIsNone(self.connection.request.call_args.kwargs['body'])
+        self.response.getheader.assert_not_called()
+        self.connection.close.assert_called_once()
+
+    def test_historical_transport_still_validates_iam_lint_date(self):
+        self.response.getheader.return_value = 'synthetic-server-date'
+        condition = {'title': 'historical-test'}
+        # Patch only the clock verifier to prove the original dispatch still calls it.
+        with patch.dict(transport['Transport'].__call__.__globals__, {'verify_lint_clock': MagicMock()}):
+            verify_clock = transport['Transport'].__call__.__globals__['verify_lint_clock']
+            transport['Transport']('mock-owner-token')(
+                'POST', module['IAM'], '/v1/iamPolicies:lintPolicy', {'condition': condition}, 12)
+            verify_clock.assert_called_once_with('synthetic-server-date', condition)
+
+    def test_owner_preflight_uses_exact_project_and_two_act_as_reads(self):
+        self.response.read.side_effect = [
+            json.dumps({'permissions': list(reversed(module['WORKFLOW_PERMISSIONS']))}).encode(),
+            b'{"permissions":["iam.serviceAccounts.actAs"]}',
+            b'{"permissions":["iam.serviceAccounts.actAs"]}',
+        ]
+        runner = module['Runner'](self.api, Journal(), planner, transport, invoker, access, {})
+        runner.owner_permissions()
+        expected_paths = [module['PROJECT_PERMISSIONS_PATH']] + [
+            module['SA_PATH'] + account + ':testIamPermissions' for account in sorted(self.accounts)]
+        calls = self.connection.request.call_args_list
+        self.assertEqual([call.args for call in calls], [('POST', path) for path in expected_paths])
+        self.assertEqual([json.loads(call.kwargs['body']) for call in calls], [
+            {'permissions': list(module['WORKFLOW_PERMISSIONS'])},
+            {'permissions': ['iam.serviceAccounts.actAs']},
+            {'permissions': ['iam.serviceAccounts.actAs']},
+        ])
+        self.assertEqual(runner.journal.events, [('OWNER_PERMISSIONS_VERIFIED', {})])
+
+    def test_missing_owner_permissions_fail_closed_at_each_gate(self):
+        runner = module['Runner'](self.api, Journal(), planner, transport, invoker, access, {})
+        with self.assertRaisesRegex(ValueError, 'OWNER_WORKFLOW_PERMISSIONS'):
+            runner.owner_permissions()
+        self.assertEqual(self.connection.request.call_count, 1)
+        self.connection.reset_mock()
+        self.response.read.side_effect = [
+            json.dumps({'permissions': list(module['WORKFLOW_PERMISSIONS'])}).encode(), b'{}']
+        with self.assertRaisesRegex(ValueError, 'OWNER_ACT_AS_PERMISSION'):
+            runner.owner_permissions()
+        self.assertEqual(self.connection.request.call_count, 2)
+        self.assertEqual(runner.journal.events, [])
+
+    def test_iam_mutation_and_unapproved_account_rejected_before_socket(self):
+        for method, path, body in (
+            ('POST', '/v1/iamPolicies:lintPolicy', {'condition': {}}),
+            ('GET', module['SA_PATH'] + invoker['email']('backend') + module['SA_FIELDS'], None),
+        ):
+            with self.assertRaisesRegex(ValueError, 'IAM_READ_REQUEST_SCOPE'):
+                self.api(method, module['IAM'], path, body, 12)
+        self.https.assert_not_called()
+
+    def test_real_permission_transport_bounds_and_closes_response(self):
+        self.response.read.return_value = b' ' * (module['LIMIT'] + 1)
+        with self.assertRaisesRegex(ValueError, 'PERMISSION_RESPONSE_TOO_LARGE'):
+            self.api('GET', module['IAM'], module['SA_PATH'] + invoker['email']('gateway')
+                     + module['SA_FIELDS'], None, 2)
+        self.response.read.assert_called_once_with(module['LIMIT'] + 1)
+        self.assertEqual(self.https.call_args.kwargs['timeout'], 2)
+        self.connection.close.assert_called_once()
+
+    def test_real_permission_transport_fails_closed_on_timeout(self):
+        self.response.read.side_effect = TimeoutError()
+        with self.assertRaisesRegex(ValueError, 'PERMISSION_READ_UNCERTAIN'):
+            self.api('GET', module['IAM'], module['SA_PATH'] + invoker['email']('gateway')
+                     + module['SA_FIELDS'], None, 2)
+        self.connection.close.assert_called_once()
+
+
+class TimeGuardTests(unittest.TestCase):
+    def test_evidence_age_and_residual_review_deadline(self):
+        fresh = module['evidence_fresh']
+        now = datetime.fromisoformat('2026-12-05T11:00:00+00:00')
+        fresh('2026-12-05T10:00:00+00:00', a4d['DB'], now)
+        for checked, database in (
+            ('2026-12-05T08:59:59+00:00', a4d['DB']),
+            ('2026-12-05T10:00:00+00:00', '2026-12-03T10:59:59+00:00'),
+            ('2026-12-05T11:00:01+00:00', a4d['DB']),
+            ('2026-12-05T10:00:00', a4d['DB']),
+        ):
+            with self.subTest(checked=checked, database=database), self.assertRaisesRegex(
+                    ValueError, 'A4D_EVIDENCE_STALE_OR_INVALID'):
+                fresh(checked, database, now)
+        with self.assertRaisesRegex(ValueError, 'RESIDUAL_ACCEPTANCE_REVIEW_DUE'):
+            fresh('2026-12-11T23:00:00+05:30', '2026-12-11T00:00:00+05:30',
+                  module['RISK_REVIEW_BY'])
+
+    def test_operation_respects_deadline_and_caps_poll_timeout(self):
+        now = [0]
+        calls = []
+        operation = {'name': invoker['LOC'] + '/operations/fixture'}
+
+        def api(method, host, path, body, timeout):
+            calls.append((method, path, timeout))
+            now[0] += timeout
+            return 200, operation
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        runner = module['Runner'](api, Journal(), planner, transport, invoker, access, {},
+                                   clock=lambda: now[0], sleep=sleep)
+        with self.assertRaisesRegex(ValueError, 'API_DEADLINE_EXCEEDED'):
+            runner.operation(module['RUN'], '/v2/', operation, 'TEST', deadline=8)
+        self.assertEqual(calls, [('GET', '/v2/' + operation['name'], 5)])
 
 
 if __name__ == '__main__':

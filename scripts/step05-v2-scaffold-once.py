@@ -13,7 +13,8 @@ APPROVAL='--owner-approved-step05-v2-create-empty-scaffolding'
 COLLISION_SHA='4c3c2f73ff71359c71d07c3dca44d7c00ac48924f3231d7282aaaeeddd44be58'
 COLLISION_PIN='3746a32df96119d40798e1c0cdf377904efa6030282cb20e17df7cd7986da157'
 A3V_PIN='8041388ba9ee5467885144905adbf5a8032a4a3c7c608c685bf6c659c95af070'
-CHECKPOINT='f325cb242e15fcc9dfa43a1d27f94148614c243a'
+CHECKPOINT='1e370de8c4ed671ea4c51878fbece64687930d87'
+AUTHORITY_PIN='fca563a255bb3ecefea90c9df3ecafcc2ea9d6278d19e712bf1b04a5f9573b30'
 PROJECT='oldx-staging'
 NUMBER='38472235077'
 LOCATION='asia-south1'
@@ -81,14 +82,13 @@ def approval_record(pin,files,decode):
     raw=files['read'](STATE/'oldx-step05-v2-scaffold-approval.json',16384)
     require(sha(raw)==pin,'APPROVAL_PIN')
     value=decode(raw)
-    require(set(value)=={'schema','checkpoint','collisionSha256','owner','attempt','approvedAt','expiresAt',
-                         'verifiedSlots','exactParent','constraintsReviewed','existingAccessReviewed','createOnlyApproved'}
-            and value['schema']=='bajuto.step05.v2.scaffold.approval.v1'
+    require(set(value)=={'schema','checkpoint','collisionSha256','authoritySha256','reviewSha256','owner',
+                         'attempt','approvedAt','expiresAt','createOnlyApproved'}
+            and value['schema']=='bajuto.step05.v2.scaffold.approval.v2'
             and value['checkpoint']==CHECKPOINT and value['collisionSha256']==COLLISION_SHA and value['owner']==OWNER
-            and re.fullmatch(r'[a-f0-9]{32}',value['attempt']) and value['verifiedSlots']==list(SLOTS)
-            and value['exactParent']=='projects/'+PROJECT
-            and all(value[key] is True for key in ('constraintsReviewed','existingAccessReviewed','createOnlyApproved')),
-            'APPROVAL_SCOPE')
+            and re.fullmatch(r'[a-f0-9]{32}',value['attempt'])
+            and all(re.fullmatch(r'[a-f0-9]{64}',value[k]) for k in ('authoritySha256','reviewSha256'))
+            and value['createOnlyApproved'] is True,'APPROVAL_SCOPE')
     fresh(value)
     return value
 
@@ -164,6 +164,10 @@ def main(args):
         phase='RECEIPTS'
         proposals=bind_receipts(collision,discovery,preflight,helper,files)
         approved=approval_record(approval_pin,files,helper['decode'])
+        authority=pinned('step05-v2-scaffold-authority',AUTHORITY_PIN)
+        reviewed,expires=authority['evidence'](files,helper['decode'],approved['authoritySha256'],approved['reviewSha256'])
+        require(reviewed<=instant(approved['approvedAt']) and instant(approved['expiresAt'])<=expires,
+                'APPROVAL_EVIDENCE_FRESHNESS')
         directory=STATE/('oldx-step05-v2-scaffold-'+COLLISION_SHA)
         require(not os.path.lexists(directory),'ONE_SHOT_ALREADY_CLAIMED')
         os.umask(0o077)
@@ -175,7 +179,8 @@ def main(args):
         fresh(approved)
         phase='CLAIM'
         write=journal(directory,files,{'collisionSha256':COLLISION_SHA,'approvalSha256':approval_pin,
-                                        'attempt':approved['attempt']})
+                                        'attempt':approved['attempt'],'authoritySha256':approved['authoritySha256'],
+                                        'reviewSha256':approved['reviewSha256']})
         for slot,host,path,body,name in operations(proposals,approved['attempt']):
             phase=slot.upper()
             fresh(approved)

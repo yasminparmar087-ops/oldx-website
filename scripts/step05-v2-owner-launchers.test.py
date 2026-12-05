@@ -84,13 +84,14 @@ class OwnerLaunchers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             state=Path(tmp)
             (state/('oldx-step05-v2-collision-'+collision['DRAFT_SHA']+'.json')).write_bytes(retained)
-            approved={'schema':'bajuto.step05.v2.scaffold.approval.v1','checkpoint':S['CHECKPOINT'],
+            approved={'schema':'bajuto.step05.v2.scaffold.approval.v2','checkpoint':S['CHECKPOINT'],
                       'collisionSha256':receipt_pin,'owner':S['OWNER'],'attempt':'b'*32,
-                      'verifiedSlots':list(S['SLOTS']),'exactParent':'projects/oldx-staging',
-                      'constraintsReviewed':True,'existingAccessReviewed':True,'createOnlyApproved':True,**timestamps(FIXED)}
+                      'authoritySha256':'a'*64,'reviewSha256':'b'*64,'createOnlyApproved':True,**timestamps(FIXED)}
             args=flags(S['APPROVAL'],state/'oldx-step05-v2-scaffold-approval.json',approved)
             with patch.dict(scope,{'STATE':state,'COLLISION_SHA':receipt_pin,'now':lambda:FIXED,
-                                   'pinned':lambda name,_:collision if 'collision' in name else a3v}), \
+                                   'pinned':lambda name,_:collision if 'collision' in name else
+                                   ({'evidence':lambda *_:(FIXED-timedelta(minutes=2),FIXED+timedelta(hours=1))}
+                                    if 'authority' in name else a3v)}), \
                  patch.object(os,'geteuid',return_value=0), \
                  patch.object(a3v['http'].client,'HTTPSConnection',return_value=wire_mock(respond)):
                 self.assertEqual(S['main'](args),int(collision_slot is not None))

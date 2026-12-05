@@ -1,5 +1,10 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 5 Dec 2026 — Step05 authority evidence gate and Node refresh prepared
+
+The bounded read-only authority launcher binds the retained collision digest, follows exact project ancestry, and captures inherited allow/deny and effective constraints. Its private draft remains unapproved and the scaffold runner now requires fresh reviewed evidence hashes. Four new focused tests and two affected scaffold checks passed. Single-owner signing remains a separate trust decision. The Node refresh is prepared and base submission remains HOLD for the official December release. Preserve completed discovery, collision and four hosted health/cleanup gates. Product and Production OFF. [Authority, custody and Node refresh](BAJUTO_TASK37_V2_AUTHORITY_AND_NODE_REFRESH_2026-12-05.md)
+
+
 ## 5 Dec 2026 — Step05 scaffolding and base-only launchers ready for separate decisions
 
 The create-only launcher binds the retained collision receipt and fresh owner approval for seven empty staging resources. The one-shot custom-base launcher binds the 124-package closure and independent verifier; submission is HOLD on the announced December 9 Node security release. Five focused mocked tests passed. No scaffolding, build, scan, IAM, signing or deployment ran. Preserve discovery, collision and the four completed health/cleanup gates. Product and Production OFF. [Scaffolding, signing custody and base launcher handoff](BAJUTO_TASK37_V2_SCAFFOLD_AND_BASE_LAUNCHERS_2026-12-05.md)

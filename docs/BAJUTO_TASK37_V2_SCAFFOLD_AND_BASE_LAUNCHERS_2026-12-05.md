@@ -4,6 +4,8 @@ Prepared from `f325cb242e15fcc9dfa43a1d27f94148614c243a`. The retained collision
 
 ## Decision A — empty staging scaffolding
 
+The later evidence-bound workflow supersedes the approval schema below. [Current scaffold authority and approval workflow](BAJUTO_TASK37_V2_AUTHORITY_AND_NODE_REFRESH_2026-12-05.md)
+
 The [execution-disabled decision packet](../deployment/four-role/v2-owner-launchers-proposal.json) pins the launcher files and all seven proposed resources.
 
 | Count | Exact targets | Initial settings |

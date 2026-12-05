@@ -309,14 +309,19 @@ def registry_manifest(api):
     need(tag.get("name") == TAG_PATH.removeprefix("/v1/")
          and tag.get("version") == f"{PACKAGE}/versions/{CHILD}", "PUBLISHED_TAG_CHILD_MISMATCH")
     status, data = api.get(REGISTRY, DOCKER_PATH + "/manifests/" + CHILD, accept=ACCEPT)
-    need(status == 200 and "sha256:" + digest(data) == CHILD, "REGISTRY_MANIFEST_UNVERIFIED")
+    need(status == 200, "REGISTRY_MANIFEST_UNVERIFIED")
+    return data, manifest_descriptor(data)
+
+
+def manifest_descriptor(data):
+    need("sha256:" + digest(data) == CHILD, "REGISTRY_MANIFEST_UNVERIFIED")
     manifest = decode(data)
     need(manifest.get("schemaVersion") == 2 and manifest.get("mediaType") in ACCEPT.split(",")
          and "manifests" not in manifest, "DIRECT_CHILD_REQUIRED")
     config = manifest["config"]
     need(isinstance(config["digest"], str) and HEX.fullmatch(config["digest"])
          and type(config["size"]) is int and 0 < config["size"] <= SMALL, "CHILD_DESCRIPTOR_UNVERIFIED")
-    return data, config
+    return config
 
 
 def archive_config(file, config_id):
@@ -375,6 +380,22 @@ def run_verification(work, phase):
     pinned(BASE_REPORTER, BASE_REPORTER_SHA)
     verify_journal(JOURNAL, recipe, policy["bounded_read"])
 
+    sdk, sdk_env, env, token = owner_tools(phase)
+
+    phase("REGISTRY_MANIFEST")
+    manifest, descriptor = registry_manifest(HTTP(token.decode("ascii")))
+    save(work / "manifest.json", manifest)
+    phase("SIGNED_PROVENANCE")
+    bundle = evidence_call([*sdk, "artifacts", "docker", "images", "describe", REFERENCE,
+                            "--show-provenance", "--format=json"], sdk_env, work / "provenance.json", 90)
+    statement = policy["authenticated_statement"](policy["decode"](bundle), key)
+    policy["verify_statement"](statement, recipe, CHILD.removeprefix("sha256:"), JOB)
+    evidence(work, "signed-provenance-verified", {"envelopeSha256": digest(bundle), "digest": CHILD, "job": JOB})
+
+    return verify_custody_and_scan(work, phase, policy, recipe, manifest, descriptor, env, token)
+
+
+def owner_tools(phase):
     phase("TOOLS")
     need(all(protected(path) and os.access(path, os.X_OK) for path in (SDK, CONFIG, SYFT, GRYPE))
          and CONFIG.is_dir() and not CONFIG.stat().st_mode & 0o077, "OWNER_TOOL_PATH_UNVERIFIED")
@@ -388,16 +409,10 @@ def run_verification(work, phase):
     token = capture([*sdk, "auth", "print-access-token"], sdk_env, 45).strip()
     need(re.fullmatch(rb"[A-Za-z0-9._~+/-]{20,8192}={0,2}", token), "OWNER_SDK_AUTH_UNVERIFIED")
 
-    phase("REGISTRY_MANIFEST")
-    manifest, descriptor = registry_manifest(HTTP(token.decode("ascii")))
-    save(work / "manifest.json", manifest)
-    phase("SIGNED_PROVENANCE")
-    bundle = evidence_call([*sdk, "artifacts", "docker", "images", "describe", REFERENCE,
-                            "--show-provenance", "--format=json"], sdk_env, work / "provenance.json", 90)
-    statement = policy["authenticated_statement"](policy["decode"](bundle), key)
-    policy["verify_statement"](statement, recipe, CHILD.removeprefix("sha256:"), JOB)
-    evidence(work, "signed-provenance-verified", {"envelopeSha256": digest(bundle), "digest": CHILD, "job": JOB})
+    return sdk, sdk_env, env, token
 
+
+def verify_custody_and_scan(work, phase, policy, recipe, manifest, descriptor, env, token):
     phase("IMAGE_CUSTODY")
     config_id = descriptor["digest"]
     # Use Google's documented Docker digest pull. The temporary credential is scoped to
@@ -457,14 +472,14 @@ def publish(work, event, phase, reason, summary):
     return result.returncode == 0
 
 
-def main():
+def main(*, state=STATE, verify=run_verification):
     if os.geteuid() != 0 or sys.argv[1:]:
         print("A3V_POST_BUILD_STOP=OWNER_ROOT_REQUIRED")
         return 1
     os.umask(0o077)
     try:
-        need(protected(STATE.parent), "OWNER_STATE_PARENT_UNVERIFIED")
-        STATE.mkdir(mode=0o700)
+        need(protected(state.parent), "OWNER_STATE_PARENT_UNVERIFIED")
+        state.mkdir(mode=0o700)
     except (OSError, Stop):
         print("A3V_POST_BUILD_STOP=CONTINUATION_ALREADY_EXISTS_OR_UNAVAILABLE")
         return 1
@@ -475,13 +490,13 @@ def main():
     def phase(name):
         nonlocal current
         current = name
-        evidence(STATE, "phase-" + name, {"phase": name, "digest": CHILD, "event": event})
+        evidence(state, "phase-" + name, {"phase": name, "digest": CHILD, "event": event})
         print("A3V_POST_BUILD_PHASE=" + name, flush=True)
 
     summary = None
     try:
         phase(current)
-        summary = run_verification(STATE, phase)
+        summary = verify(state, phase)
         current, reason = "COMPLETE", "SECURITY_DISPOSITION_PENDING"
         print("A3V_POST_BUILD_SCAN=" + json.dumps(summary, sort_keys=True), flush=True)
     except (Exception, KeyboardInterrupt) as exc:
@@ -490,7 +505,7 @@ def main():
                   else "EVIDENCE_UNAVAILABLE")
         print("A3V_POST_BUILD_STOP=" + reason, flush=True)
     try:
-        sent = publish(STATE, event, current, reason, summary)
+        sent = publish(state, event, current, reason, summary)
     except (OSError, Stop, KeyError, subprocess.SubprocessError, KeyboardInterrupt):
         sent = False
     print("A3V_POST_BUILD_REPORT=" + ("SENT" if sent else "PENDING_OR_UNKNOWN"))

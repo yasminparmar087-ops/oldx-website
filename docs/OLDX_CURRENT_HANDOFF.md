@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 5 Dec 2026 — Task 37 A4A source-only remediation (latest)
+
+A3V hosted HTTP200/cleanup PASS; A3X six effective Invoker CAN_ACCESS; A3Y three-role managed Build SUCCESS; A3Z signed provenance PASS 3/3. Mediator actual scan 63 findings/1 Critical websocket-driver 0.7.5. Backend/Reader old candidate local scans HOLD, defer as new coherent source supersedes. Source-only owner-approved exact 0.8.3 candidate, regenerate two locks and focused tests using local Codex; [current execution instructions](BAJUTO_TASK37_A4A_SOURCE_REMEDIATION_EXECUTION_2026-12-05.md). This supersedes earlier permission/build status entries below. No lock changes or tests executed yet. Do not repeat historical builds/verification or grant IAM again. No base swap, Cloud Build/deploy/secret changes without separate approval. Product/Production OFF; Step05 ACTIVE.
+
 ## 5 Dec 2026 — Task 37 A3V COMPLETE; A3W read-only findings and Secret Manager enable verified
 
 Actual owner hosted /health HTTP200 OFF, IAM and Workflow cleanup VERIFIED; [A3V actual PASS](BAJUTO_TASK37_A3V_STAGE3_ACTUAL_PASS_2026-12-05.md). A3W six corrected effective IAM evaluations CANNOT_ACCESS; Secret Manager API now ENABLED, complete visible global list count 0 (regional not checked). [Current next gate and exact permission proposal](BAJUTO_TASK37_A3W_SECRET_API_READBACK_NEXT_INVOKER_SCOPE_2026-12-05.md). Do not repeat builds/scans/deployments/health/API enable/metadata list or six unchanged permission queries. Step05 ACTIVE; Product/Production OFF. Next proposed six exact service-scoped Invoker members on three receiving services requires explicit owner grant/rollback consent; no write yet. Shared source revision, independent signed runtime authority, secret custody and enabled acceptance remain HOLD.

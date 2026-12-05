@@ -1,6 +1,11 @@
 # OLDX Agent Instructions
 
 
+## 5 Dec 2026 — Mediator private OFF health runner prepared
+
+Gateway-to-Mediator returned CANNOT_ACCESS with no policy explanation. The source-only Mediator runner requires a missing allow with clear deny and boundary checks before any separately approved grant. Ten focused mocked tests passed. The candidate routing and signed attachment designs have explicit source prerequisites. Mediator HOLD, Product and Production OFF. [Runner and remaining authority design](docs/BAJUTO_TASK37_MEDIATOR_PRIVATE_OFF_AND_AUTHORITY_DESIGN_2026-12-05.md)
+
+
 ## 5 Dec 2026 — Step05 post-A4F remaining gates
 
 Owner reported Reader, Backend and Gateway hosted OFF health and cleanup PASS. Preserve both A4F markers and journals and do not repeat the three probes. The read-only reconciliation and four focused mocked tests are ready. Gateway is the first existing Mediator caller candidate to verify. Its incoming Invoker authorization is unestablished. Secure candidate routing, immutable attachment evidence, independent signing, and bounded synthetic integration remain gated. Product and Production OFF. [Consolidated Step05 review](docs/BAJUTO_TASK37_STEP05_POST_A4F_GATE_REVIEW_2026-12-05.md)

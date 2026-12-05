@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 5 Dec 2026 — OWNER APPROVED Fast-Track Scope Freeze (current)
+
+Owner approved all four process decisions in [the approved scope freeze](BAJUTO_STEP05_FAST_TRACK_SCOPE_FREEZE_PROPOSAL_2026-12-05.md) at `0b1f31cec4e024a7dd6a056d293ee193b1ba7071`; current AGENTS direction at `3000c448c07e32f29859a04ce802dc5d74f97c6a`. The fixed Step05 hosted Product exit and G2/G4/G8 remain binding. Next: one bounded source-only gap closure selecting the simplest eligible signed base and staging signing model, exact mandatory resource/config deltas only, and in parallel one highest-priority independently unblocked P0 Steps06–12 source-only task, starting with Product UI. Reuse proven code and receipts; no speculative expansion, duplicate historical checks, routine new launchers, competing architecture rewrite or plan-on-plan. If no safe simplification exists, retain fallback and report exact blocker; do not change trust policy without explicit security review and approval. Separate material operational approvals remain. Product/Production OFF; Step05 ACTIVE. No cloud actions or tests executed by this documentation update.
+
 ## 5 Dec 2026 — Step05 authority evidence gate and Node refresh prepared
 
 The bounded read-only authority launcher binds the retained collision digest, follows exact project ancestry, and captures inherited allow/deny and effective constraints. Its private draft remains unapproved and the scaffold runner now requires fresh reviewed evidence hashes. Four new focused tests and two affected scaffold checks passed. Single-owner signing remains a separate trust decision. The Node refresh is prepared and base submission remains HOLD for the official December release. Preserve completed discovery, collision and four hosted health/cleanup gates. Product and Production OFF. [Authority, custody and Node refresh](BAJUTO_TASK37_V2_AUTHORITY_AND_NODE_REFRESH_2026-12-05.md)

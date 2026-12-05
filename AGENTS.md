@@ -1,5 +1,9 @@
 # OLDX Agent Instructions
 
+## 5 Dec 2026 — Task 37 A3V COMPLETE; A3W read-only findings and Secret Manager enable verified
+
+Actual owner hosted /health HTTP200 OFF, IAM and Workflow cleanup VERIFIED; [A3V actual PASS](docs/BAJUTO_TASK37_A3V_STAGE3_ACTUAL_PASS_2026-12-05.md). A3W six corrected effective IAM evaluations CANNOT_ACCESS; Secret Manager API now ENABLED, complete visible global list count 0 (regional not checked). [Current next gate and exact permission proposal](docs/BAJUTO_TASK37_A3W_SECRET_API_READBACK_NEXT_INVOKER_SCOPE_2026-12-05.md). Do not repeat builds/scans/deployments/health/API enable/metadata list or six unchanged permission queries. Step05 ACTIVE; Product/Production OFF. Next proposed six exact service-scoped Invoker members on three receiving services requires explicit owner grant/rollback consent; no write yet. Shared source revision, independent signed runtime authority, secret custody and enabled acceptance remain HOLD.
+
 ## 5 Dec 2026 — A3V recipe and source serialization continuation ready
 
 The prior owner run passed five signed checks and stopped at recipe and source. The new continuation binds both saved hashes to that receipt and validates observed Google step timing/status, default hosted pool and release, exact Git revision and both worker image dependencies. Five focused offline tests passed. Live owner WSL verification and first scans are pending. Preserve both consumed build markers and both prior verification directories. Product and Production OFF. [Recipe continuation handoff](docs/BAJUTO_TASK36_A3V_RECIPE_CONTINUATION_2026-12-05.md)

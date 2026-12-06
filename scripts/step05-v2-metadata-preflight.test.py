@@ -25,6 +25,25 @@ def matrix():
 
 
 class Metadata(unittest.TestCase):
+    def test_iam_echo_requires_requested_fields_and_a_definitive_state(self):
+        cases = (
+            ('CAN_ACCESS', {}, 'VERIFIED'),
+            ('CANNOT_ACCESS', {}, 'HOLD_IAM_MISMATCH'),
+            ('CAN_ACCESS', {'principal': 'different'}, 'UNKNOWN_IAM'),
+            ('CAN_ACCESS', {'fullResourceName': 'different'}, 'UNKNOWN_IAM'),
+            ('CAN_ACCESS', {'permission': 'different'}, 'UNKNOWN_IAM'),
+            ('UNKNOWN_CONDITIONAL', {}, 'UNKNOWN_IAM'),
+        )
+        for state, override, expected in cases:
+            with self.subTest(state=state, override=override):
+                def api(method, host, path, body, timeout):
+                    if host == S['POLICY']:
+                        echo = {**body['accessTuple'], 'conditionContext': {}, **override}
+                        return 200, dict(accessTuple=echo, overallAccessState=state)
+                    return 404, {}
+
+                self.assertEqual(S['collect'](matrix(), api)['backend_cursor_access'], expected)
+
     def test_exact_read_methods_and_permissions(self):
         calls = []
 

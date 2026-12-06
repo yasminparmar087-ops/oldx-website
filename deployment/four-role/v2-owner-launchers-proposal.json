@@ -7,12 +7,12 @@
   "productEnabled": false,
   "productionEnabled": false,
   "pins": {
-    "scripts/step05-v2-scaffold-once.py": "9085881546aa740f5b3946efe30db6f0bed7ed6ac6971202b928bae1d10283a8",
-    "scripts/step05-v2-base-build-once.py": "8ce513f7b788e52b57d8371840d676308f76e934f5841d250988c73569123deb",
-    "scripts/step05-v2-verify-built-base.py": "3257d344785f965b36056b907d721014ae9b1dee9872575253b542063bb34026",
+    "scripts/step05-v2-scaffold-once.py": "b057a3494eb49ffbc070aa9057ed0ad4a9ee4adbd992b564420e3ad4752b5b42",
+    "scripts/step05-v2-base-build-once.py": "78b49d121ea422ba78e02d3bfe41b74482ffe79b27ea6cdcc358a0d25e0a6502",
+    "scripts/step05-v2-verify-built-base.py": "3f8597baf8bf87dfe70a4cecd961a6d8ac11de10115f543d7964e895dcb4c56f",
     "deployment/four-role/v2-custom-base-stage-inputs.mjs": "3ef00fdd9bc32b279e8877e6d786f2c57bf50c026577ec74da56af0a8e2c04c6",
     "deployment/four-role/v2-custom-base-smoke.mjs": "f41a7544fba32b5e77e834b81875f4a35405b56e80be7a6f7345d978ce8f2eac",
-    "scripts/step05-v2-scaffold-authority.py": "fca563a255bb3ecefea90c9df3ecafcc2ea9d6278d19e712bf1b04a5f9573b30",
+    "scripts/step05-v2-scaffold-authority.py": "2eedc4a368284974ef056951687bbd8955bf6030be6077a3ad455908b9d8a375",
     "scripts/step05-v2-node-refresh-candidate.py": "14aa5423f954ec5457f97f4c16b7ab1725651657b361092128b884030383ee07"
   },
   "scaffold": {

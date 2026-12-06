@@ -12,7 +12,7 @@ from urllib.parse import quote
 APPROVAL = '--owner-approved-step05-v2-collision-read-only'
 CHECKPOINT = '22a01c27d98b35026d1314468ec6f97cca7b484e'
 DRAFT_SHA = 'f2413f8efc26af452b84f6b5255343dcae89ef8ec076b2086487fa2d435ca2f3'
-DISCOVERY_PIN = '7242d5de3efa8e280e1509ec3ffef02f56c0368590c552c7b99d791bbafeacd6'
+DISCOVERY_PIN = '329b20420b0d661cf0d8ac38d3ab010ffea114d23b7abaddc80a781f5dff2cc9'
 APIS = ('secretmanager.googleapis.com','iam.googleapis.com','storage.googleapis.com','cloudkms.googleapis.com',
         'identitytoolkit.googleapis.com','cloudresourcemanager.googleapis.com','serviceusage.googleapis.com')
 CREATE = ('secretmanager.secrets.create','iam.serviceAccounts.create','storage.buckets.create',

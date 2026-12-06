@@ -12,7 +12,7 @@ from urllib.parse import quote
 STATE=Path('/root/.local/state')
 CHECKPOINT='1e370de8c4ed671ea4c51878fbece64687930d87'
 COLLISION_SHA='4c3c2f73ff71359c71d07c3dca44d7c00ac48924f3231d7282aaaeeddd44be58'
-COLLISION_PIN='3746a32df96119d40798e1c0cdf377904efa6030282cb20e17df7cd7986da157'
+COLLISION_PIN='387e460c8972483d08911d0523bd30d5aeae21db446efebb4a40cbb49ab732a1'
 TRANSPORT_PIN='8041388ba9ee5467885144905adbf5a8032a4a3c7c608c685bf6c659c95af070'
 READ='--owner-approved-step05-v2-authority-read-only'
 DRAFT='--draft-step05-v2-scaffold-approval'

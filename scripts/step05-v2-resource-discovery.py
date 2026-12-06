@@ -21,7 +21,7 @@ PURPOSES = ('controller', 'observer', 'lifecycle')
 PREFIX = 'step05/v2/synthetic/'
 READ_COUNT = 2
 BASELINE = Path(__file__).with_name('step05-v2-metadata-preflight.py')
-BASELINE_SHA256 = 'e04d84d91e4d8547c86832e0a6f03b5a050fa0a61cb89af1cb4e9f767bbf479b'
+BASELINE_SHA256 = '14d3fc501e0ca4acc794ad95d91be35012b28550dc7220a66cc79d98089b8b14'
 
 
 def inventory(api, preflight, draft, budget):

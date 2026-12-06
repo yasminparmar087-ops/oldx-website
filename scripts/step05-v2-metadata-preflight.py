@@ -150,7 +150,9 @@ def collect(matrix, api, *, rows=None, budget=None):
     def decision(label, principal, host, target, permission, expected='CAN_ACCESS'):
         tup = dict(principal=principal, fullResourceName='//'+host+'/'+target, permission=permission)
         def check(code, value):
-            if code == 200 and value.get('accessTuple') == tup:
+            echoed = value.get('accessTuple')
+            if code == 200 and isinstance(echoed, dict) and all(echoed.get(key) == expected_value
+                                                               for key, expected_value in tup.items()):
                 state = value.get('overallAccessState')
                 if state in ('CAN_ACCESS', 'CANNOT_ACCESS'):
                     return 'VERIFIED' if state == expected else 'HOLD_IAM_MISMATCH'

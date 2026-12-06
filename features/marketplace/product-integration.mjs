@@ -21,7 +21,12 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
  const snapshot=()=>structuredClone({readAcknowledgement:ack.snapshot(),command,chatCommandCanRetry:!!chatCommandCanRetry(),owner,canWithdraw:!!(owner&&committedProfile),storeLinked:!!(owner?.storeId??draftStoreId),detail,items,nextCursor,authenticated:!!session,inbox,inboxCursor,historyHasMore,thread:privateThread,statuses});
  const emit=()=>onChange(snapshot());
  function clearReads(){ack.clear();delivery=null;for(const r of readers.values())r.clear();readers.clear();items=[];nextCursor=null;detail=null;inbox=[];inboxCursor=null;privateThread=null;historyAfter=0;historyHasMore=false;onOwnerDraft(null);onPrivate(null);for(const k of Object.keys(statuses))delete statuses[k];}
- function invalidate({logout=false}={}){epoch++;commandRead?.clear();commandRead=null;clearReads();if(logout){pending=null;owner=null;committedProfile=null;draftStoreId=null;}command={status:pending?'unknown':enabled?'idle':'disabled',canRetry:!!pending};emit();}
+ function invalidate({logout=false}={}){
+  epoch++;
+  if(logout){session=null;pending=null;owner=null;committedProfile=null;draftStoreId=null;}
+  command={status:pending?'unknown':enabled?'idle':'disabled',canRetry:!!pending};
+  commandRead?.clear();commandRead=null;clearReads();emit();
+ }
  async function load(channel,request,project){
   if(!enabled||!online||typeof ports[channel]!=='function')return;readers.get(channel)?.clear();const version=epoch;
   const reader=createBoundedRead({timeoutMs,read:(r,context)=>ports[channel](r,{...context,session:session&&{...session}}),project,onChange:state=>{if(version!==epoch)return;statuses[channel]=state.status;
@@ -48,7 +53,7 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
  return Object.freeze({snapshot,acknowledgeVisible:()=>delivery?.readReceipt?ack.accept({threadId:delivery.thread.id,readReceipt:delivery.readReceipt},delivery.throughSequence??delivery.messages.at(-1)?.sequence):Promise.resolve(),retryReadAcknowledgement:()=>ack.retry(),
   setSession(value){const next=value&&id(value.uid)&&id(value.sessionId)?{uid:value.uid,sessionId:value.sessionId}:null;if(JSON.stringify(next)!==JSON.stringify(session)){invalidate({logout:true});session=next;emit();}},
   startDraft(storeId=null){if(!enabled||!session||storeId!==null&&!id(storeId))return false;if(!pending){owner=null;committedProfile=null;draftStoreId=storeId;}invalidate();return !pending;},
-  changeScope(){draftStoreId=null;committedProfile=null;invalidate();},setOnline(value){online=value===true;if(!online)invalidate();},clear(){invalidate({logout:true});session=null;},retry:()=>pending?dispatch():ack.retry(),
+  changeScope(){draftStoreId=null;committedProfile=null;invalidate();},setOnline(value){online=value===true;if(!online)invalidate();},clear(){invalidate({logout:true});},retry:()=>pending?dispatch():ack.retry(),
   pendingReceipt(){return pending?.operation==='save'?{id:pending.body.id,requestId:pending.body.requestId}:null;},
   loadOwner(productId,{requestId=null}={}){if(!session){command={status:'denied',canRetry:false};onOwnerDraft(null);emit();return Promise.resolve();}if(pending||productId!==null&&!id(productId)||requestId!==null&&!id(requestId))return Promise.resolve();committedProfile=null;clearReads();command={status:'idle',canRetry:false};return load('owner',{kind:'product',id:productId,requestId},r=>{
    if(!exact(r,['ok','id','revision','profile','published','publicationRevision','receipt'])||r.ok!==true||!id(r.id)||productId!==null&&r.id!==productId||!rev(r.revision)||typeof r.published!=='boolean'||!Number.isSafeInteger(r.publicationRevision)||r.publicationRevision<0||r.publicationRevision>r.revision||!exact(r.profile,['title','description','category','locationLabel','basePrice','isSold','storeId','photos']))return null;

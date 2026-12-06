@@ -15,6 +15,22 @@ test('existing Product UI controller composes SDK draft edit publish discover en
 test('pending uncertain commands retain original request/body, prevent duplicates and clear on account change',async()=>{
  const calls=[];let fail=true,keys=0;const ui=createProductIntegration({enabled:true,makeRequestId:()=> 'key-'+(++keys),ports:{save:async body=>{calls.push(body);return fail?{ok:false,code:'OUTCOME_UNKNOWN'}:{ok:true,id:'product',revision:1};}}});ui.setSession(identity('seller'));await ui.save(profile);await ui.save({...profile,title:'Different'});assert.equal(calls.length,1);fail=false;await ui.retry();assert.deepEqual(calls[0],calls[1]);assert.equal(keys,1);ui.setSession(identity('foreign'));assert.equal(ui.snapshot().owner,null);await ui.retry();assert.equal(calls.length,2);
 });
+test('session teardown publishes only signed-out snapshots without owner controls',async()=>{
+ const states=[];
+ const ui=createProductIntegration({enabled:true,onChange:value=>states.push(value),
+  makeRequestId:()=> 'owner-save',ports:{save:async()=>({ok:true,id:'owned',revision:1})}});
+ ui.setSession(identity('seller'));
+ await ui.save(profile);
+ assert.equal(ui.snapshot().canWithdraw,true);
+ states.length=0;
+ ui.clear();
+ assert.ok(states.length>0);
+ for(const state of states){
+  assert.equal(state.authenticated,false);
+  assert.equal(state.owner,null);
+  assert.equal(state.canWithdraw,false);
+ }
+});
 test('withdrawal uses the last accepted owner profile and retries the same revision and request',async()=>{
  const calls=[];
  const ui=createProductIntegration({enabled:true,makeRequestId:()=> 'withdraw-'+calls.length,ports:{

@@ -17,7 +17,7 @@ export function createProviderMediaHttpTransport({enabled=false,fetch:send,origi
    while(true){const result=await Promise.race([reader.read(),cancelled]);if(result.done)break;size+=result.value.byteLength;if(size>16384)return {status:202};text+=decoder.decode(result.value,{stream:true});}text+=decoder.decode();
    const value=JSON.parse(text);return {status:response.status,body:value};
   }catch{return {status:202,body:{ok:false,error:{code:'OUTCOME_UNKNOWN'}}};}
-  finally{clearTimeout(timer);controller.abort();await reader?.cancel().catch(()=>{});auth.signal?.removeEventListener('abort',abort);}
+  finally{clearTimeout(timer);controller.abort();auth.signal?.removeEventListener('abort',abort);void reader?.cancel().catch(()=>{});}
  }
  return Object.freeze({sendCommand(operation,body,auth){if(!commands.has(operation))return Promise.resolve(unavailable());let json;try{json=JSON.stringify(body);}catch{return Promise.resolve(unavailable());}if(new TextEncoder().encode(json).length>16384)return Promise.resolve(unavailable());return request(operation,json,auth);},sendUpload(intent,bytes,auth){
   if(!(bytes instanceof Uint8Array)||bytes.length<1||bytes.length>2*1024*1024||!['image/jpeg','image/png','image/webp'].includes(intent?.contentType))return Promise.resolve({status:400});

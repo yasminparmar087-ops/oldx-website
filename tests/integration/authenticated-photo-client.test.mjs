@@ -52,3 +52,17 @@ test('Provider HTTP transport is same-origin, bounded, authenticated and no redi
  const large=createProviderMediaHttpTransport({enabled:true,origin:'https://preview.invalid',fetch:async()=>new Response('x'.repeat(17000),{headers:{'content-type':'application/json'}})});assert.equal((await large.sendCommand('status',{}, {credential:'fixture.token.only'})).status,202);
  const timeout=createProviderMediaHttpTransport({enabled:true,timeoutMs:1,origin:'https://preview.invalid',fetch:()=>new Promise(()=>{})});assert.equal((await timeout.sendCommand('status',{}, {credential:'fixture.token.only'})).status,202);
 });
+
+test('Provider media timeout settles even if stream cancellation never finishes', {timeout:1000}, async()=>{
+ const {createProviderMediaHttpTransport}=await import('../../features/media/provider-media-http-client.mjs');
+ let cancelled=false,reading=false;
+ const transport=createProviderMediaHttpTransport({enabled:true,origin:'https://preview.invalid',timeoutMs:10,
+  fetch:async()=>({headers:new Headers({'content-type':'application/json'}),body:{getReader:()=>({
+   read(){reading=true;return new Promise(()=>{});},
+   cancel(){cancelled=true;return new Promise(()=>{});}
+  })}})});
+ const result=await transport.sendCommand('status',{}, {credential:'fixture.token.only'});
+ assert.equal(reading,true);
+ assert.equal(cancelled,true);
+ assert.equal(result.body.error.code,'OUTCOME_UNKNOWN');
+});

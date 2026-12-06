@@ -44,8 +44,10 @@ function photoClient({enabled=false,getToken,sendUpload,sendCommand}={},provider
   upload(r,context={}){return run(r,context,async(auth,current)=>{
    if(typeof sendUpload!=='function'||!(r.bytes instanceof Uint8Array)||r.bytes.length<1||r.bytes.length>(provider?2:3)*1024*1024)return failed('INVALID_IMAGE');
    if(pending.has(r.requestId)){const restored=await recoverStatus(r,auth,current);if(restored.ok||restored.code!=='RESERVED'){if(restored.ok)pending.delete(r.requestId);return restored;}}
-   if(!current()||pending.size>=6&&!pending.has(r.requestId))return failed('UNAVAILABLE');pending.add(r.requestId);
+   if(!current()||pending.size>=6&&!pending.has(r.requestId))return failed('UNAVAILABLE');
    context.onProgress?.(0);
+   if(!current())return failed('CANCELLED');
+   pending.add(r.requestId);
    const intent={requestId:r.requestId,kind:r.kind,parentId:r.parentId,expectedParentRevision:r.expectedParentRevision,contentType:r.contentType,byteSize:r.bytes.length,count:1,...(provider?{service:r.service}:{})};
    const response=await sendUpload(intent,new Uint8Array(r.bytes),auth);if(!current())return failed('CANCELLED');
    const value=response?.body;

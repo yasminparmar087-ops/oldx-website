@@ -1,5 +1,13 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 6 Dec 2026 — Storage effective verification HOLD
+
+The legacy builder's conditional policy delta remains verified. Do not replay or roll it back. The retained follow-up returned two bucket HTTP 200 conditional/PAB unknowns, eight object HTTP 400 INVALID_ARGUMENT responses, and one build-create HTTP 403 PERMISSION_DENIED. Inspect the owner-local error messages and condition explanations offline. The pinned CEL excludes both exact bucket identities and their object prefixes and leaves the project branch applicable. This is policy evidence. Effective isolation and retained build-create access still require evidence.
+
+If missing bucket resource context is confirmed and a condition-only result is useful, the supported Troubleshooter input is the exact bucket with explicit resource service, name and type. Context does not resolve hidden PAB evidence. Hold rejected object tuples until their exact API errors establish a supported correction. Build-create is evaluated on the project. A caller authorization error requires existing authorized evidence rather than another request under the same access. No policy change, uploads or builds. [Owner follow-up](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7463817740) · [Troubleshooter condition context](https://docs.cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot#ConditionContext)
+
+Authenticated photo uploads now recheck scope after the initial progress notification. A cancellation there stops dispatch and leaves the request key available for a clean retry. The focused regression passed. V3.8 checksum matched. Step05 ACTIVE. Node and normal V2 security HOLD. Product and Production OFF.
+
 ## 6 Dec 2026 — Legacy builder policy update complete
 
 The owner verified the exact legacy builder conditional binding on the project policy. Freeze the update and preserve the private plan and readback. Do not replay or automatically roll it back. Activation and Media population remain HOLD until the effective boundary is established. The bounded owner verification is eleven exact tuples for the legacy principal: list on the two selected buckets, get/create/update/delete on the two exact reserved objects, and project build-create. Preserve full allow, deny and principal access boundary explanations privately. Inconclusive results stay HOLD. No fresh bucket policy read, build, impersonation, diagnostic grant or upload is required for this batch. [Owner policy readback](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7463715545)

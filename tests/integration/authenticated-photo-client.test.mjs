@@ -13,6 +13,17 @@ test('scope switch aborts and rejects late responses; mismatched identity/defaul
  let release,signal;const p=createAuthenticatedPhotoClient({enabled:true,getToken:async s=>identity(s),sendUpload:async(_r,_b,auth)=>{signal=auth.signal;return new Promise(r=>release=r);}});p.setScope(scope);const pending=p.upload(request);await new Promise(r=>setTimeout(r,0));p.setScope({...scope,uid:'other'});assert.equal(signal.aborted,true);release(ok);assert.equal((await pending).ok,false);
  const wrong=createAuthenticatedPhotoClient({enabled:true,getToken:async()=>identity({...scope,uid:'other'}),sendUpload:()=>assert.fail('dispatch')});wrong.setScope(scope);assert.equal((await wrong.upload(request)).code,'AUTH_REQUIRED');assert.equal((await createAuthenticatedPhotoClient().upload(request)).ok,false);
 });
+test('cancellation during initial photo progress prevents dispatch and preserves a clean retry',async()=>{
+ const abort=new AbortController();
+ let sends=0;
+ const client=createAuthenticatedPhotoClient({enabled:true,getToken:async s=>identity(s),
+  sendUpload:async()=>{sends++;return ok;},sendCommand:()=>assert.fail('no upload was dispatched to recover')});
+ client.setScope(scope);
+ assert.equal((await client.upload(request,{signal:abort.signal,onProgress:()=>abort.abort()})).code,'CANCELLED');
+ assert.equal(sends,0);
+ assert.equal((await client.upload(request)).ok,true);
+ assert.equal(sends,1);
+});
 test('refresh restores metadata only and recovers without original file or re-upload',async()=>{
  let sends=0;const client=createAuthenticatedPhotoClient({enabled:true,getToken:async s=>identity(s),sendUpload:async()=>{sends++;return ok;},sendCommand:async()=>ok});client.setScope(scope);
  const model=createMandatoryPhotos({enabled:true,kind:'product',upload:client.upload,recover:client.recover});model.setScope(scope);assert.equal(model.restoreReceipts([{requestId:'request-1'}]),true);const key=model.snapshot().items[0].key;assert.equal(await model.retry(key),true);assert.equal(sends,0);assert.deepEqual(model.references(),[{kind:'managed',imageId}]);assert.deepEqual(model.pendingReceipts(),[{requestId:'request-1'}]);model.setScope(null);client.setScope(null);assert.deepEqual(model.references(),[]);

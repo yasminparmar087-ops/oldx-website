@@ -91,7 +91,7 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
     if(pending?.operation==='changeBlock'&&pending.body.threadId===threadId){emit();return;}
     await load('blockState',{threadId},r=>exact(r,['ok','blocked','revision'])&&r.ok===true&&
      typeof r.blocked==='boolean'&&rev(r.revision)&&r.revision<10000?{threadId,blocked:r.blocked,revision:r.revision}:null);
-    if(version!==epoch||block?.blocked)return;
+    if(version!==epoch||block?.threadId!==threadId||block.blocked)return;
    }
    await load('thread',{threadId},r=>{const t=thread(r?.thread);return r?.ok===true&&t?.id===threadId?{thread:t}:null;});
    if(version===epoch&&privateThread?.id===threadId)await this.loadThread(privateThread);

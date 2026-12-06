@@ -8,10 +8,10 @@ const profile={title:'ગુજરાતી नमूना Product',description
 const identity=uid=>({uid,sessionId:uid+'-session'});
 test('Product privacy commands use scoped HTTP, hide history during retry, and retain unblock access',async()=>{
  const thread={id:'thread',productId:'product',productRevision:1,revision:2,role:'buyer'};
- const mutations=[],views=[];let blocked=false,deleted=false,reads=0;
+ const mutations=[],views=[];let blocked=false,deleted=false,reads=0,threadReads=0,blockStateAvailable=false;
  const repository={
-  blockState:()=>({ok:true,blocked,revision:2}),
-  thread:()=>blocked?{ok:false,code:'DENIED'}:{ok:true,thread},
+  blockState:()=>blockStateAvailable?{ok:true,blocked,revision:2}:{ok:false,code:'OUTCOME_UNKNOWN'},
+  thread:()=>{threadReads++;return blocked?{ok:false,code:'DENIED'}:{ok:true,thread};},
   read:()=>{reads++;return {ok:true,thread,messages:[
    {sequence:1,senderRole:'seller',text:'Received'},
    ...(deleted?[]:[{sequence:2,senderRole:'buyer',text:'Sent'}]),
@@ -34,6 +34,8 @@ test('Product privacy commands use scoped HTTP, hide history during retry, and r
  const ui=createProductIntegration({...config,visibilityEnabled:true,deleteForEveryoneEnabled:true,blockEnabled:true,
   ports,makeRequestId:()=> 'privacy-'+(++sequence),onPrivate:view=>views.push(view)});
  ui.setSession(identity('buyer'));await ui.restoreThread('thread');
+ assert.equal(threadReads,0);assert.equal(reads,0);assert.equal(ui.snapshot().thread,null);
+ blockStateAvailable=true;await ui.restoreThread('thread');
  await ui.deleteMessageForEveryone(1);assert.equal(mutations.length,0);
  await ui.deleteMessageForEveryone(2);assert.equal(views.at(-1),null);
  assert.equal(ui.snapshot().chatCommandCanRetry,true);

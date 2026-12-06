@@ -1,11 +1,24 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createProductIntegration} from '../../features/marketplace/product-integration.mjs';
+import {readExistingProductForm} from '../../features/marketplace/product-integration-dom.mjs';
 import {createIsolatedMarketplaceRepository,MARKETPLACE_TEST_SCHEMA as m} from '../../scripts/firebase-marketplace-repository.mjs';
 import {createIsolatedProductConversationRepository,PRODUCT_CONVERSATION_TEST_SCHEMA as c,productConversationBlockKey} from '../../scripts/firebase-product-conversation-repository.mjs';
 import {fakeFirestoreSdk} from './fake-firestore-sdk.mjs';
 import {createProductConversationHttp} from '../../scripts/product-conversation-http.mjs';
 const profile={title:'ગુજરાતી नमूना Product',description:'Authored text',category:'cars',locationLabel:'Ahmedabad',basePrice:123,isSold:false,storeId:null,photos:[]};
 const identity=uid=>({uid,sessionId:uid+'-session'});
+test('Product save keeps the submitted form values while photo references resolve',async()=>{
+ const fields={adTitle:'Submitted title',adDesc:'Submitted description',adDistrict:'Ahmedabad',adState:'Gujarat',adPrice:'125'};
+ const root={getElementById:id=>({value:fields[id]})};
+ let releasePhotos,category='cars';
+ const result=readExistingProductForm({root,getCategory:()=>category,
+  readPhotoReferences:()=>new Promise(resolve=>{releasePhotos=resolve;})});
+ fields.adTitle='Later edit';fields.adPrice='200';category='mobiles';
+ const photos=[{kind:'managed',imageId:'image_12345678901234567890'}];
+ releasePhotos(photos);
+ assert.deepEqual(await result,{title:'Submitted title',description:'Submitted description',
+  category:'cars',locationLabel:'Ahmedabad, Gujarat',basePrice:125,isSold:false,storeId:null,photos});
+});
 test('Product history requires block state even without a block mutation port',async()=>{
  const thread={id:'thread',productId:'product',productRevision:1,revision:1,role:'buyer'};
  let blocked=true,threadReads=0,historyReads=0;

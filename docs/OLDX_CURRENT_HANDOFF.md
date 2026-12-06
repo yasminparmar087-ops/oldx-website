@@ -1,5 +1,13 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 6 Dec 2026 — Storage diagnostics frozen and Product form snapshot
+
+The applied legacy builder policy is frozen. Owner offline review found `INVALID_RESOURCE_NAME` on `accessTuple.fullResourceName` in all eight object responses, a caller-permission error on build-create, and conditional/PAB unknowns on both buckets. Preserve the applied policy and private receipts. Effective Storage isolation and build-create remain HOLD. No repeat requests, expanded diagnostic access or rollback. Independently prepare the selected synthetic WebP fixture's producer assignment and offline digest/manifest evidence. Object population stays gated on effective isolation and separate approval. [Owner offline error review](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7464060851)
+
+Product draft and publish preparation now snapshot the submitted form values before awaiting photo references. A focused regression verified that later edits cannot change the in-flight submission. The V3.8 reference remains unchanged.
+
+Remaining hosted completion requires accepted Product, Store and Provider transport and repositories, mixed Inbox/runtime acceptance, approved media custody and generation evidence, authorized Admin and privacy processing decisions, and real-device accessibility and Maps evidence. Step05 still requires the authenticated Node base, independent signing custody and hosted security acceptance. Product and Production OFF.
+
 ## 6 Dec 2026 — Storage effective verification HOLD
 
 Freeze the eleven failed or inconclusive Storage/build diagnostics. The owner-local error messages and full condition explanations are the remaining source of a specific correction. No more diagnostic calls without a retained result establishing the precise defect and a supported remedy. Effective Storage isolation and legacy build-create access remain HOLD. Independently continue the existing synthetic Media fixture and producer selection, offline digest and manifest preparation, and mandatory trusted Product, Store, Provider, Chat and media source fixes. Population, mounted Config/Trust values, independent signing, authenticated Node base and hosted acceptance keep their own gates.

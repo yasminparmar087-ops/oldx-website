@@ -11,8 +11,8 @@ const bindings=new WeakMap();
 export async function readExistingProductForm({root=document,getCategory,readPhotoReferences,owner=null}={}){
  const value=id=>root.getElementById(id)?.value??'';
  if(typeof getCategory!=='function'||typeof readPhotoReferences!=='function')throw new Error('Inactive form ports');
- const photos=await readPhotoReferences();
- return {title:value('adTitle'),description:value('adDesc'),category:getCategory(),locationLabel:[value('adDistrict'),value('adState')].filter(Boolean).join(', '),basePrice:Number(value('adPrice')),isSold:owner?.isSold??false,storeId:owner?.storeId??null,photos};
+ const profile={title:value('adTitle'),description:value('adDesc'),category:getCategory(),locationLabel:[value('adDistrict'),value('adState')].filter(Boolean).join(', '),basePrice:Number(value('adPrice')),isSold:owner?.isSold??false,storeId:owner?.storeId??null};
+ return {...profile,photos:await readPhotoReferences()};
 }
 export function mountProductIntegration({root=document,enabled=false,ports,readProfile,translate=key=>key,managedRoutes=false,media,...options}={}){
  bindings.get(root)?.destroy();if(enabled!==true)return Object.freeze({destroy(){}});

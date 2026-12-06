@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 6 Dec 2026 — Empty scaffold decision and Product Chat scope
+
+The frozen seven-resource create-only review remains HOLD pending one accountable security disposition. Classify the surviving Owner, provider/service-agent and key administration paths for the empty resources under the existing gate. The legacy project Cloud Build builder role retains bucket and object permissions. Dedicated builder selection, public access prevention and uniform bucket-level access do not remove that inherited path. If the gate requires exclusivity at creation, hold for an exact scoped mitigation. Any clearance for empty resources leaves populated-bucket isolation, secret custody, independent signing and activation under their existing separate gates. No further IAM discovery or freshness collection at this checkpoint. [Owner role mapping](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7460893717) · [Cloud Build permissions](https://docs.cloud.google.com/build/docs/cloud-build-service-account)
+
+Product Chat now applies the matching verified block-state guard to direct history reads, replies and message visibility actions when the existing privacy options are enabled. The existing UI reports failed block reads and disables the block control when the host exposes read-only ports. Two focused tests passed. V3.8 checksum verified. Node base and independent security review HOLD. Product and Production OFF.
+
 ## 6 Dec 2026 — Step05 seven-target decision and account request retry
 
 The owner reconciled the seven reserved scaffold targets against complete project inventories and found no verified eligible reuse. The create-only scope remains seven empty resources, with provider-side bucket collision handling. The old authority receipt is outside the launcher window. A fresh receipt and six evidence-backed assessments are required before preparing the launcher approval. Independent security review and Node base remain HOLD. [Owner scope decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7458057832)

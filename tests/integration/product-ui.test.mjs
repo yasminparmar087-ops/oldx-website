@@ -8,14 +8,21 @@ const profile={title:'ગુજરાતી नमूना Product',description
 const identity=uid=>({uid,sessionId:uid+'-session'});
 test('Product history requires block state even without a block mutation port',async()=>{
  const thread={id:'thread',productId:'product',productRevision:1,revision:1,role:'buyer'};
- let blocked=true,threadReads=0;
+ let blocked=true,threadReads=0,historyReads=0;
  const ui=createProductIntegration({enabled:true,readStateEnabled:true,reconciledHistoryEnabled:true,blockEnabled:true,
-  ports:{blockState:()=>({ok:true,blocked,revision:1}),thread:()=>{threadReads++;return {ok:true,thread};}}});
+  ports:{blockState:()=>({ok:true,blocked,revision:1}),thread:()=>{threadReads++;return {ok:true,thread};},
+   read:()=>{historyReads++;return {ok:true,thread,messages:[{sequence:1,senderRole:'seller',text:'Message'}],
+    hasMore:false,readReceipt:'receipt'};}}});
  ui.setSession(identity('buyer'));
+ await ui.loadThread(thread);
+ assert.equal(historyReads,0);
  await ui.restoreThread(thread.id);
  assert.equal(threadReads,0);assert.equal(ui.snapshot().block.blocked,true);
+ await ui.loadThread(thread);assert.equal(historyReads,0);
  blocked=false;await ui.restoreThread(thread.id);
- assert.equal(threadReads,1);
+ assert.equal(threadReads,1);assert.equal(historyReads,1);
+ await ui.loadThread({...thread,id:'another-thread'});assert.equal(historyReads,1);
+ ui.changeScope();await ui.loadThread(thread);assert.equal(historyReads,1);
 });
 test('Product privacy commands use scoped HTTP, hide history during retry, and retain unblock access',async()=>{
  const thread={id:'thread',productId:'product',productRevision:1,revision:2,role:'buyer'};

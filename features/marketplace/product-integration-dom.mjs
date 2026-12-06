@@ -36,7 +36,9 @@ export function mountProductIntegration({root=document,enabled=false,ports,readP
  const productOwnsInbox=()=>root.documentElement.dataset.oldxUnifiedInbox!=='true';
  function status(state){
   if(recoveringRevision!==formRevision&&!exiting&&sessionScope){const ticket=model.pendingReceipt();const old=view.history.state??{};if(ticket)view.history.replaceState({...old,oldxProductRecovery:{scope:sessionScope,...ticket}},'');else if(state.command.status==='saved'&&old.oldxProductRecovery){const {oldxProductRecovery,...rest}=old;view.history.replaceState(rest,'');}}
-text('productPortStatus','market.product.'+(state.command.status==='idle'?(state.statuses.owner??state.statuses.read??state.statuses.thread??state.statuses.detail??state.statuses.list??'idle'):state.command.status));
+  const blockReadStatus=state.statuses.blockState;
+  const pendingBlockStatus=blockReadStatus==='ready'||blockReadStatus==='idle'?undefined:blockReadStatus;
+  text('productPortStatus','market.product.'+(state.command.status==='idle'?(state.statuses.owner??state.statuses.read??state.statuses.thread??pendingBlockStatus??state.statuses.detail??state.statuses.list??'idle'):state.command.status));
   if($('productStoreDraftNotice'))$('productStoreDraftNotice').hidden=!state.authenticated||!state.storeLinked;
   const blocked=state.command.status==='loading'||state.command.canRetry||state.statuses.owner==='loading';
   const chatBlocked=blocked||options.blockEnabled===true&&!enquiryMode&&(!state.thread||state.block?.blocked);
@@ -45,7 +47,7 @@ text('productPortStatus','market.product.'+(state.command.status==='idle'?(state
   if($('chatSendButton'))$('chatSendButton').disabled=chatBlocked||!state.authenticated;
   if($('productChatBlock')){
    $('productChatBlock').hidden=!state.block;
-   $('productChatBlock').disabled=blocked;
+   $('productChatBlock').disabled=blocked||typeof ports?.changeBlock!=='function';
    if(state.block)text('productChatBlock',state.block.blocked?'market.provider.unblock':'market.provider.block');
   }
   if($('productNext'))$('productNext').disabled=!state.nextCursor||state.statuses.list==='loading';if($('productStoreLink')){$('productStoreLink').hidden=!state.detail?.storeId||typeof options.openStore!=='function';}

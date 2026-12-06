@@ -615,6 +615,22 @@
       </div>
       <p id="trustedStoreStatus" hidden role="status" aria-live="polite" class="p-3 text-sm break-words"></p>
       <button type="button" id="trustedStoreReload" hidden data-i18n="market.store.reloadPublic">Retry storefront</button>
+      <fieldset id="trustedCatalogueFilters" hidden class="max-w-5xl mx-auto px-4">
+        <legend data-i18n="store.catalogue">Products</legend>
+        <p id="trustedCatalogueScope" data-i18n="market.store.pageScope">Filters and sorting apply to this page.</p>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <label><span data-i18n="store.searchLabel">Find a product</span><input id="trustedCatalogueSearch" type="search" maxlength="80" aria-describedby="trustedCatalogueScope" class="block w-full border rounded-xl p-2"></label>
+          <label><span data-i18n="store.category">Category</span><select id="trustedCatalogueCategory" class="block w-full border rounded-xl p-2"></select></label>
+          <label><span data-i18n="store.sort">Sort products</span><select id="trustedCatalogueSort" class="block w-full border rounded-xl p-2">
+            <option value="" data-i18n="market.store.pageOrder">Catalogue order</option>
+            <option value="name" data-i18n="store.nameSort">Product name</option>
+            <option value="price-low" data-i18n="store.priceLow">Price: low to high</option>
+            <option value="price-high" data-i18n="store.priceHigh">Price: high to low</option>
+            <option value="available" data-i18n="store.availableSort">Available first</option>
+          </select></label>
+        </div>
+        <label class="flex items-center gap-2 py-2"><input id="trustedCatalogueAvailable" type="checkbox"><span data-i18n="store.availableOnly">Available products only</span></label>
+      </fieldset>
       <button type="button" id="trustedStoreNext" hidden data-i18n="market.product.next">Next page</button>
       <div id="storePublicWrap" class="max-w-5xl mx-auto p-4 md:p-6" style="display:none"></div>
     </section>

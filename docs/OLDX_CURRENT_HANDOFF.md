@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 6 Dec 2026 — Step07 trusted catalogue controls
+
+The existing Store page now searches, filters by category and availability, and sorts the accepted current product page. Search handles normalized Unicode, price order uses exact public prices, and the default preserves server order. Controls label the page scope and clear when the storefront is lost. Browsing later pages still uses the existing server cursor. No extra reads are made by filter changes. English, Gujarati and Hindi copy is included. The V3.8 checksum verified. Focused catalogue, locale and static package suites passed locally. The existing 320px Gujarati browser journey covers sorting, combined filters and no extra reads in normal CI.
+
+Remaining hosted Store acceptance, approved Provider and Chat repositories, media custody, production admin/privacy and real-device acceptance retain their own gates. Step05 independent review, exact private authority/configuration evidence and authenticated Node fix remain pending as recorded below. No operational changes ran. Product and Production OFF. [Master roadmap](OLDX_SINGLE_EXECUTION_PLAN_2026-11-13.md)
+
 ## 6 Dec 2026 — Step07 trusted Store sharing
 
 The existing Store page now shares a verified public storefront through the device share sheet, clipboard, or a selectable link. It strips query parameters, matches the accepted Store to the same-origin route, and clears share state when the public view is lost. The existing card export uses the same canonical link rule. English, Gujarati and Hindi labels are included. The V3.8 reference checksum verified. Focused link, card, share transport, locale and static package suites passed locally. The existing browser acceptance covers the new default path and runs in normal CI. Step07 source advanced. Approved hosted transport and hosted acceptance remain gated.

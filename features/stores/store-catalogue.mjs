@@ -13,6 +13,22 @@ export const STORE_CATEGORY_IDS = Object.freeze([
   "furniture", "fashion", "books", "pets", "jobs", "services"
 ]);
 const CATEGORY_IDS = new Set(STORE_CATEGORY_IDS);
+
+// Refine one already-validated public page without changing its server cursor.
+export function refinePublicStorePage(items, {query='', category='', availableOnly=false, sort='', locale='en'}={}) {
+  const search = query.normalize('NFC').trim().toLocaleLowerCase(locale);
+  const visible = items.filter(item =>
+    (!category || item.category === category) &&
+    (!availableOnly || !item.isSold) &&
+    (!search || item.title.normalize('NFC').toLocaleLowerCase(locale).includes(search)));
+  if (sort === 'name') {
+    const collator = new Intl.Collator(locale, {sensitivity:'base', numeric:true});
+    visible.sort((a,b) => collator.compare(a.title,b.title));
+  } else if (sort === 'price-low') visible.sort((a,b) => a.basePrice-b.basePrice);
+  else if (sort === 'price-high') visible.sort((a,b) => b.basePrice-a.basePrice);
+  else if (sort === 'available') visible.sort((a,b) => Number(a.isSold)-Number(b.isSold));
+  return visible;
+}
 const SORT_MODES = new Set(["newest", "name", "price-low", "price-high", "available"]);
 const MAX_BATCH = 100;
 const MAX_PAGE_SIZE = 24;

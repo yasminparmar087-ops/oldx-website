@@ -1,6 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildStoreCataloguePage } from "./store-catalogue.mjs";
+import { buildStoreCataloguePage, refinePublicStorePage } from "./store-catalogue.mjs";
+
+test("trusted catalogue controls refine the current server page without changing its order", () => {
+  const page = [
+    {id:"a",title:"Cafe\u0301 Reader",category:"electronics",isSold:true,basePrice:10.25},
+    {id:"b",title:"ગુજરાતી પુસ્તક",category:"books",isSold:false,basePrice:10.5},
+    {id:"c",title:"Café Camera",category:"electronics",isSold:false,basePrice:8.75},
+  ];
+  const ids = options => refinePublicStorePage(page, options).map(item => item.id);
+  assert.deepEqual(ids({query:"  CAFÉ "}), ["a","c"]);
+  assert.deepEqual(ids({query:"café",category:"electronics",availableOnly:true}), ["c"]);
+  assert.deepEqual(ids({sort:"price-low"}), ["c","a","b"]);
+  assert.deepEqual(ids({sort:"price-high"}), ["b","a","c"]);
+  assert.deepEqual(ids({sort:"available"}), ["b","c","a"]);
+  assert.deepEqual(ids({locale:"gu",query:"પુસ્તક"}), ["b"]);
+  assert.deepEqual(ids(), ["a","b","c"]);
+});
 
 const listing = (id, overrides = {}) => ({
   id, sellerUid: "seller-A", title: "Item " + id, category: "furniture",

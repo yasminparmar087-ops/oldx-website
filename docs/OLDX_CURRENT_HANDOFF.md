@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 6 Dec 2026 — Approved empty-only clarification
+
+The owner accepted documented authorized Owner, provider and legacy builder access for the seven empty staging targets. The existing gate still requires six substantive findings, evidence addressing public or untrusted access and applicable creation restrictions, one fresh receipt when execution-ready, an exclusive no-drift window and separate create-only approval. Retained findings are consolidated. Applicable untrusted access and restrictions still need accountable disposition. No execution draft was generated.
+
+The separate owner-operated synthetic model is ready for technical review as a proposal. A named risk owner and review of common-owner compromise, production exclusion and the existing bounded controls are still needed before a separate implementation decision. Ordinary V2, independent security and production custody requirements remain in force. Node base HOLD. Step05 ACTIVE. Product and Production OFF. [Owner approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7461134874) · [Authority dispositions and staging proposal](BAJUTO_TASK37_V2_AUTHORITY_AND_NODE_REFRESH_2026-12-05.md)
+
 ## 6 Dec 2026 — Empty scaffold decision and Product Chat scope
 
 The frozen seven-resource create-only review remains HOLD pending one accountable security disposition. Classify the surviving Owner, provider/service-agent and key administration paths for the empty resources under the existing gate. The legacy project Cloud Build builder role retains bucket and object permissions. Dedicated builder selection, public access prevention and uniform bucket-level access do not remove that inherited path. If the gate requires exclusivity at creation, hold for an exact scoped mitigation. Any clearance for empty resources leaves populated-bucket isolation, secret custody, independent signing and activation under their existing separate gates. No further IAM discovery or freshness collection at this checkpoint. [Owner role mapping](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7460893717) · [Cloud Build permissions](https://docs.cloud.google.com/build/docs/cloud-build-service-account)

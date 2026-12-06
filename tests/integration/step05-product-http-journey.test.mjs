@@ -16,6 +16,22 @@ test('Product HTTP rejects an oversized reply even if stream cancellation stalls
  await assert.rejects(transport.sendRead('list',{}),/INVALID_RESPONSE/);
  assert.equal(cancelled,true);
 });
+
+test('Product HTTP abort cancels a pending response-body read', {timeout:1000}, async()=>{
+ const abort=new AbortController();
+ let reading,cancelled=false;
+ const entered=new Promise(resolve=>{reading=resolve;});
+ const transport=createMarketplaceHttpTransport({enabled:true,origin:'https://oldx-staging.invalid',
+  fetchRequest:()=>new Response(new ReadableStream({
+   pull(){reading();return new Promise(()=>{});},
+   cancel(){cancelled=true;return new Promise(()=>{});}
+  }),{headers:{'content-type':'application/json'}})});
+ const reply=transport.sendRead('list',{}, {signal:abort.signal});
+ await entered;
+ abort.abort();
+ await assert.rejects(reply,/CANCELLED/);
+ assert.equal(cancelled,true);
+});
 import {createAuthenticatedMarketplaceCommands} from '../../features/marketplace/authenticated-command-client.mjs';
 import {createMarketplacePublicClient} from '../../features/marketplace/public-read-client.mjs';
 import {createProductIntegration} from '../../features/marketplace/product-integration.mjs';

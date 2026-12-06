@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 6 Dec 2026 — Legacy builder policy update complete
+
+The owner verified the exact legacy builder conditional binding on the project policy. Freeze the update and preserve the private plan and readback. Do not replay or automatically roll it back. Activation and Media population remain HOLD until the effective boundary is established. The bounded owner verification is eleven exact tuples for the legacy principal: list on the two selected buckets, get/create/update/delete on the two exact reserved objects, and project build-create. Preserve full allow, deny and principal access boundary explanations privately. Inconclusive results stay HOLD. No fresh bucket policy read, build, impersonation, diagnostic grant or upload is required for this batch. [Owner policy readback](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7463715545)
+
+Product HTTP now cancels a pending response-body read when its scope aborts, even if the underlying stream cleanup stalls. The focused cancellation and oversized-response cases passed. V3.8 checksum matched. Step05 ACTIVE. Node and normal V2 runtime security HOLD. Product and Production OFF.
+
 ## 6 Dec 2026 — Nine runtime secret grants verified
 
 The owner verified the exact Config and Trust policy deltas and all eight positive effective results. Together with the verified Backend-only cursor grant, all nine runtime secret access tuples are complete. Freeze all three grant operations and never replay them. Config and Trust have no payloads. Cursor version 1 is ENABLED. Keep populated custody, actual numeric mounts, signing, Node and normal V2 runtime acceptance under their existing gates. [Config and Trust readback](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7463254122) · [Cursor version](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7462759880)

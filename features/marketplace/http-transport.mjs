@@ -20,8 +20,11 @@ export function createMarketplaceHttpTransport({enabled=false,origin,fetchReques
   if(!(answer instanceof Response)||answer.redirected||!/^application\/json(?:;\s*charset=utf-8)?$/i.test(answer.headers.get('content-type')??''))throw Error('INVALID_RESPONSE');
   const reader=answer.body?.getReader();if(!reader)throw Error('INVALID_RESPONSE');
   const chunks=[];let size=0;
+  const cancel=()=>{void reader.cancel().catch(()=>{});};
+  signal?.addEventListener('abort',cancel,{once:true});
+  if(signal?.aborted)cancel();
   try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>65536)throw Error('INVALID_RESPONSE');chunks.push(value);if(signal?.aborted)throw Error('CANCELLED');}}
-  finally{void reader.cancel().catch(()=>{});}
+  finally{signal?.removeEventListener('abort',cancel);if(!signal?.aborted)cancel();}
   const bytes=new Uint8Array(size);let offset=0;for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength;}
   if(signal?.aborted)throw Error('CANCELLED');
   return {status:answer.status,body:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))};

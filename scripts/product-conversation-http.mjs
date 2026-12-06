@@ -47,12 +47,27 @@ export function createPrivateConversationHttp({enabled=false,verifyFirebaseToken
  }});
 }
 
+export function projectConversationPrivacyMutation(value){
+ const result=copyRecord(value,['ok','status']);
+ return result?.ok===true&&['changed','replayed'].includes(result.status)?result:null;
+}
+export function projectConversationBlockState(value){
+ const result=copyRecord(value,['ok','blocked','revision']);
+ return result?.ok===true&&typeof result.blocked==='boolean'&&Number.isSafeInteger(result.revision)&&
+  result.revision>0&&result.revision<10000?result:null;
+}
+
 export function createProductConversationHttp(options={}){
  const readState=options.readStateEnabled===true;
+ const visibility=readState&&options.reconciledHistoryEnabled===true&&options.legacyMutationsEnabled===true;
  return createPrivateConversationHttp({...options,contract:{
-  keys:readState?{...keys,acknowledge:['threadId','readReceipt']}:keys,
-  projection:(op,value)=>projection(op,value,{readState,reconciled:options.reconciledHistoryEnabled===true}),
-  mutations:readState?['open','send','acknowledge']:['open','send'],
+  keys:readState?{...keys,acknowledge:['threadId','readReceipt'],
+   ...(visibility?{changeVisibility:['threadId','requestId','expectedRevision','sequence','action'],
+    blockState:['threadId'],changeBlock:['threadId','requestId','expectedRevision','expectedBlocked','blocked']}:{})}:keys,
+  projection:(op,value)=>['changeVisibility','changeBlock'].includes(op)?projectConversationPrivacyMutation(value):
+   op==='blockState'?projectConversationBlockState(value):
+   projection(op,value,{readState,reconciled:options.reconciledHistoryEnabled===true}),
+  mutations:['open','send',...(readState?['acknowledge']:[]),...(visibility?['changeVisibility','changeBlock']:[])],
   prefix:'product.conversation.'
  }});
 }

@@ -35,6 +35,15 @@ function timestampParts(value) {
   return { seconds: value.seconds, nanoseconds: value.nanoseconds };
 }
 
+// Project field values as well as field names. Legacy documents may contain
+// maps or arrays under names that the directory expects to be plain text.
+function projectField(field,value) {
+  const text=v=>typeof v==="string"&&v.length<=2048;
+  if(field==="createdAt") return timestampParts(value);
+  if(field==="categories") return Array.isArray(value)&&value.length<=24&&value.every(text)?[...value]:undefined;
+  return text(value)?value:undefined;
+}
+
 /**
  * Executes a fixed, least-privilege Admin list query using an injected Firestore
  * Admin instance. This module never initializes Firebase or accepts caller paths.
@@ -94,7 +103,9 @@ export async function executeAdminReadPage({
     timestampParts(raw.createdAt);
     const item = { id: doc.id };
     for (const field of definition.fields) {
-      if (Object.hasOwn(raw, field)) item[field] = raw[field];
+      if (!Object.hasOwn(raw, field)) continue;
+      const value=projectField(field,raw[field]);
+      if(value!==undefined)item[field]=value;
     }
     return item;
   });

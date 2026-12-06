@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 6 Dec 2026 — Product Chat privacy, media and Admin data boundary
+
+Product Chat now has opt-in long-press and keyboard message actions for hide-for-self and confirmed sender deletion, plus scoped block/unblock. The existing server mutations enforce authorization and replay, and the block-state reply supplies only the caller's state and thread revision. Pending changes clear history, keep the original request on an uncertain response and reload through the trusted ports. Media views reject an entire malformed manifest before starting byte reads and stop cancelled delivery before the final readback. The Admin directory adapter now projects bounded field values and omits unexpected nested data. Locale, package, Product UI and repository privacy, Provider parity and Admin adapter tests passed locally. V3.8 reference checksum verified.
+
+These remain source-only paths. Hosted Chat reconciliation and media custody/byte-delivery acceptance still require their approved infrastructure. Account export and deletion have source policy validators, with no trusted request repository, worker or retention evidence established here. Step05 authority, independent review, base and hosted acceptance gates remain in force. Product and Production OFF. [Master roadmap](OLDX_SINGLE_EXECUTION_PLAN_2026-11-13.md)
+
 ## 6 Dec 2026 — Step08/09 Provider message deletion
 
 Provider Chat now connects the sender's confirmed **Delete for everyone** action to the existing scoped visibility command. The action requires an explicit opt-in on top of reconciled read state and visibility. It clears the displayed history during the mutation and reuses the request ID on an uncertain retry. The existing server transaction still authorizes the sender, tombstones the message and invalidates both inbox inventories. English, Gujarati and Hindi copy is included. Focused Provider client, server parity and locale suites passed. The browser acceptance adds cancellation, sender-only control, disappearance after server reread and default-OFF coverage. The V3.8 reference checksum verified.

@@ -17,6 +17,18 @@ class Timestamp { constructor(seconds, nanoseconds) { this.seconds = seconds; th
 const documentIdField = { name: "__name__" };
 const doc = (id, data) => ({ id, data: () => data });
 
+test("Admin directory responses omit unexpected nested private values inside allowed fields", async () => {
+  const createdAt={seconds:1,nanoseconds:0,privateNote:"omit"};
+  const firestore=makeFirestore([doc("shop",{
+    shopName:"ગુજરાતી Shop",ownerName:{privateEmail:"omit"},
+    address:"Ahmedabad",categories:["cars",{privatePhone:"omit"}],createdAt
+  })]);
+  const result=await executeAdminReadPage({firestore,operation:"stores.list",enabledOperations:["stores.list"],
+    Timestamp,documentIdField});
+  assert.deepEqual(result.items,[{id:"shop",shopName:"ગુજરાતી Shop",address:"Ahmedabad",
+    createdAt:{seconds:1,nanoseconds:0}}]);
+});
+
 test("requires explicit readiness allowlist before any Firestore query", async () => {
   const db = makeFirestore([]);
   await assert.rejects(() => executeAdminReadPage({

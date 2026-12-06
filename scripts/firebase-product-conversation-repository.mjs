@@ -17,7 +17,7 @@ const fail=code=>({ok:false,code}),revision=v=>Number.isSafeInteger(v)&&v>0&&v<1
 // Server-only, default off, demo-project/loopback locked. No SDK initialization,
 // endpoint, credential handling, persistence in the browser or production mode.
 export function createIsolatedProductConversationRepository({enabled=false,firestore,sdk,schema,marketplaceSchema,authenticate,readCursor,issueCursor,readStateEnabled=false,notificationOutbox=null,inboxIndex=null,legacyMutationsEnabled=false,reconciledHistoryEnabled=false,reconciledNotificationsEnabled=false,timeoutMs=5000,now=Date.now}={}){
- if(enabled!==true)return Object.freeze(Object.fromEntries(['open','send','read','inbox','inboxPage','inboxSummaries','thread','summary','acknowledge','changeVisibility','changeBlock'].map(k=>[k,async()=>fail('UNAVAILABLE')])));
+ if(enabled!==true)return Object.freeze(Object.fromEntries(['open','send','read','inbox','inboxPage','inboxSummaries','thread','summary','acknowledge','changeVisibility','changeBlock','blockState'].map(k=>[k,async()=>fail('UNAVAILABLE')])));
  if(typeof reconciledNotificationsEnabled!=='boolean'||reconciledNotificationsEnabled&&!reconciledHistoryEnabled)throw Error('Explicit reconciled notification gate requires history/index');
  if(typeof reconciledHistoryEnabled!=='boolean')throw Error('Explicit reconciled-history gate required');
  if(reconciledHistoryEnabled&&(!readStateEnabled||!inboxIndex))throw Error('Reconciled history requires trusted state/index');
@@ -160,6 +160,21 @@ export function createIsolatedProductConversationRepository({enabled=false,fires
   messageRef:(id,n)=>ref(c,'messages',hash([id,n])),async readBlock(raw,from,to){const v=await canonicalBlock(raw,from,to);if(!v)return null;const {committedAt,...facts}=v;return facts;}
  });
  return Object.freeze({notificationReaders,migrationReaders,changeVisibility:(r,o)=>legacyMutation('visibility',r,o),changeBlock:(r,o)=>legacyMutation('block',r,o),open:(r,o)=>mutate('open',r,o),send:(r,o)=>mutate('send',r,o),
+  async blockState(request,options){
+   if(!legacyMutationsEnabled||!readStateEnabled||!inboxIndex)return fail('UNAVAILABLE');
+   const input=copyRecord(request,['threadId']);
+   if(!input||!safeId(input.threadId))return fail('INVALID_REQUEST');
+   return bounded(options,context=>sdk.runTransaction(db,async raw=>{
+    check(context);
+    const thread=await get(raw,ref(c,'threads',input.threadId));
+    if(thread?.id!==input.threadId||thread.inboxIndexed!==true||!validReadState(thread)||
+       !await authority(raw,thread,context.actorUid,{checkBlocks:false,checkIndex:false}))return fail('DENIED');
+    const other=context.actorUid===thread.buyerUid?thread.sellerUid:thread.buyerUid;
+    const edge=await get(raw,ref(c,'blocks',hash([context.actorUid,other])));
+    if(edge?.blockerUid!==context.actorUid||edge.blockedUid!==other||typeof edge.blocked!=='boolean')return fail('DENIED');
+    check(context);return {ok:true,blocked:edge.blocked,revision:thread.revision};
+   },{maxAttempts:3}));
+  },
   async read(request,options){const input=copyRecord(request,['threadId','expectedRevision','afterSequence','limit']);if(!input||!safeId(input.threadId)||!revision(input.expectedRevision)||!Number.isInteger(input.afterSequence)||input.afterSequence<0||input.afterSequence>=input.expectedRevision||!Number.isInteger(input.limit)||input.limit<1||input.limit>20)return fail('INVALID_REQUEST');
    return bounded(options,async context=>{const result=await sdk.runTransaction(db,async raw=>{check(context);const thread=await get(raw,ref(c,'threads',input.threadId));if(!await authority(raw,thread,context.actorUid,{allowReconciled:reconciledHistoryEnabled}))return fail('DENIED');if(thread.revision!==input.expectedRevision)return fail('REVISION_CONFLICT');if(readStateEnabled&&!validReadState(thread))return fail('READ_STATE_UNAVAILABLE');const row=await reconciledRow(raw,thread,context.actorUid);if(row)return readReconciled(raw,thread,row,input,context);const messages=[];let delivery=null,incomingBefore=0;if(readStateEnabled&&input.afterSequence>0){const anchor=await get(raw,ref(c,'messages',hash([thread.id,input.afterSequence]))),prefix=copyRecord(anchor?.readPrefix,['buyerReceived','sellerReceived']);if(anchor?.threadId!==thread.id||anchor.sequence!==input.afterSequence||!prefix||!['buyer','seller'].every(role=>Number.isSafeInteger(prefix[role+'Received'])&&prefix[role+'Received']>=0&&prefix[role+'Received']<=thread.readState[role+'Received'])||prefix.buyerReceived+prefix.sellerReceived!==input.afterSequence)return fail('READ_STATE_UNAVAILABLE');incomingBefore=prefix[roleOf(thread,context.actorUid)+'Received'];}
     for(let n=input.afterSequence+1;n<=Math.min(thread.messageCount,input.afterSequence+input.limit);n++){const msg=await get(raw,ref(c,'messages',hash([thread.id,n])));if(!productMessageVisible(msg,thread,context.actorUid))return fail('READ_STATE_UNAVAILABLE');if(msg?.threadId!==thread.id||msg.sequence!==n||![thread.buyerUid,thread.sellerUid].includes(msg.senderUid)||normalizeMessageDraft(msg.text)!==msg.text)return fail('UNAVAILABLE');if(readStateEnabled){const prefix=copyRecord(msg.readPrefix,['buyerReceived','sellerReceived']);if(!prefix||!['buyer','seller'].every(role=>Number.isSafeInteger(prefix[role+'Received'])&&prefix[role+'Received']>=0&&prefix[role+'Received']<=thread.readState[role+'Received'])||prefix.buyerReceived+prefix.sellerReceived!==n)return fail('READ_STATE_UNAVAILABLE');delivery={scope:deliveryScope(thread,context.actorUid),afterSequence:input.afterSequence,incomingBefore,throughSequence:n,incomingCount:prefix[roleOf(thread,context.actorUid)+'Received']};}messages.push({sequence:n,senderRole:msg.senderUid===thread.buyerUid?'buyer':'seller',text:msg.text});}check(context);return {ok:true,thread:dto(thread,context.actorUid),messages,hasMore:input.afterSequence+messages.length<thread.messageCount,...(readStateEnabled?{delivery}:{} )};},{maxAttempts:3});

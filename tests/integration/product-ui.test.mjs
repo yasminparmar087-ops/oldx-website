@@ -3,8 +3,51 @@ import {createProductIntegration} from '../../features/marketplace/product-integ
 import {createIsolatedMarketplaceRepository,MARKETPLACE_TEST_SCHEMA as m} from '../../scripts/firebase-marketplace-repository.mjs';
 import {createIsolatedProductConversationRepository,PRODUCT_CONVERSATION_TEST_SCHEMA as c,productConversationBlockKey} from '../../scripts/firebase-product-conversation-repository.mjs';
 import {fakeFirestoreSdk} from './fake-firestore-sdk.mjs';
+import {createProductConversationHttp} from '../../scripts/product-conversation-http.mjs';
 const profile={title:'ગુજરાતી नमूना Product',description:'Authored text',category:'cars',locationLabel:'Ahmedabad',basePrice:123,isSold:false,storeId:null,photos:[]};
 const identity=uid=>({uid,sessionId:uid+'-session'});
+test('Product privacy commands use scoped HTTP, hide history during retry, and retain unblock access',async()=>{
+ const thread={id:'thread',productId:'product',productRevision:1,revision:2,role:'buyer'};
+ const mutations=[],views=[];let blocked=false,deleted=false,reads=0;
+ const repository={
+  blockState:()=>({ok:true,blocked,revision:2}),
+  thread:()=>blocked?{ok:false,code:'DENIED'}:{ok:true,thread},
+  read:()=>{reads++;return {ok:true,thread,messages:[
+   {sequence:1,senderRole:'seller',text:'Received'},
+   ...(deleted?[]:[{sequence:2,senderRole:'buyer',text:'Sent'}]),
+  ],hasMore:false,throughSequence:2,readReceipt:'receipt'};},
+  changeVisibility:body=>{mutations.push(body);deleted=true;return mutations.length===1?
+   {ok:false,code:'OUTCOME_UNKNOWN'}:{ok:true,status:'replayed'};},
+  changeBlock:body=>{mutations.push(body);blocked=body.blocked;return {ok:true,status:'changed'};},
+ };
+ const config={enabled:true,readStateEnabled:true,reconciledHistoryEnabled:true,
+  verifyFirebaseToken:()=>({uid:'buyer'}),consumeRateLimit:()=>({allowed:true}),createRepository:()=>repository};
+ const http=createProductConversationHttp({...config,legacyMutationsEnabled:true});
+ const request=body=>({method:'POST',headers:{authorization:'Bearer buyer.test.token',
+  'content-type':'application/json'},body:JSON.stringify(body)});
+ assert.equal((await createProductConversationHttp(config).handle('blockState',request({threadId:'thread'}))).status,404);
+ const ports=Object.fromEntries(Object.keys(repository).map(op=>[op,async body=>{
+  const result=await http.handle(op,request(body));
+  return result.body.ok?result.body:{ok:false,code:result.body.error.code};
+ }]));
+ let sequence=0;
+ const ui=createProductIntegration({...config,visibilityEnabled:true,deleteForEveryoneEnabled:true,blockEnabled:true,
+  ports,makeRequestId:()=> 'privacy-'+(++sequence),onPrivate:view=>views.push(view)});
+ ui.setSession(identity('buyer'));await ui.restoreThread('thread');
+ await ui.deleteMessageForEveryone(1);assert.equal(mutations.length,0);
+ await ui.deleteMessageForEveryone(2);assert.equal(views.at(-1),null);
+ assert.equal(ui.snapshot().chatCommandCanRetry,true);
+ await ui.loadThread(thread);assert.equal(reads,1);
+ await ui.retry();assert.deepEqual(mutations[0],mutations[1]);
+ await ui.loadThread(thread);assert.deepEqual(views.at(-1).messages.map(m=>m.sequence),[1]);
+ await ui.changeBlock();assert.equal(views.at(-1),null);
+ await ui.restoreThread('thread');assert.equal(ui.snapshot().block.blocked,true);
+ assert.equal(ui.snapshot().thread,null);assert.equal(reads,2);
+ await ui.changeBlock();await ui.restoreThread('thread');
+ assert.equal(ui.snapshot().block.blocked,false);
+ assert.equal(reads,3);
+ ui.setSession(null);assert.equal(ui.snapshot().block,null);
+});
 test('existing Product UI controller composes SDK draft edit publish discover enquiry inbox reply, public/private separation',async()=>{
  const f=fakeFirestoreSdk();let uid='seller',n=0;f.seed(m.actors,uid,{uid,canWrite:true,canPublish:true,suspended:false});f.seed(m.generations,'current',{value:0});for(const actor of ['seller','buyer'])f.seed(c.actors,actor,{uid:actor,canInteract:true,suspended:false});for(const [a,b]of [['seller','buyer'],['buyer','seller']])f.seed(c.blocks,productConversationBlockKey(a,b),{blockerUid:a,blockedUid:b,blocked:false});
  const market=createIsolatedMarketplaceRepository({enabled:true,firestore:f.db,sdk:f.sdk,schema:m,authenticate:()=>({uid}),allocateId:()=> 'ui-product',issueCursor:()=>null,readCursor:()=>null}),chat=createIsolatedProductConversationRepository({enabled:true,firestore:f.db,sdk:f.sdk,schema:c,marketplaceSchema:m,authenticate:()=>({uid})});

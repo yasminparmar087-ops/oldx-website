@@ -525,3 +525,57 @@ test('opt-in Product host opens Sell through the existing wizard and saves throu
   assert.deepEqual(remote,[]);
  }finally{await context.close();}
 });
+
+test('trusted Product Chat offers long-press and keyboard message privacy with scoped unblock',async()=>{
+ const {context,page,remote}=await fixture(320,'gu');
+ try{
+  await page.evaluate(async()=>{
+   binding.destroy();
+   const {mountProductIntegration}=await import('/features/marketplace/product-integration-dom.mjs');
+   const thread={id:'privacy',productId:'product',productRevision:1,revision:2,role:'buyer'};
+   let blocked=false,deleted=false;
+   window.privacyCalls=[];
+   window.binding=mountProductIntegration({enabled:true,root:document,readStateEnabled:true,
+    reconciledHistoryEnabled:true,visibilityEnabled:true,deleteForEveryoneEnabled:true,blockEnabled:true,
+    makeRequestId:()=> 'privacy-'+privacyCalls.length,ports:{
+     blockState:()=>({ok:true,blocked,revision:2}),
+     thread:()=>blocked?{ok:false,code:'DENIED'}:{ok:true,thread},
+     read:()=>({ok:true,thread,messages:[
+      {sequence:1,senderRole:'seller',text:'Received text'},
+      ...(deleted?[]:[{sequence:2,senderRole:'buyer',text:'Sent text'}]),
+     ],throughSequence:2,hasMore:false,readReceipt:'receipt'}),
+     acknowledge:()=>({ok:true,status:'unchanged',readSequence:2}),
+     changeVisibility:body=>{privacyCalls.push(body);deleted=true;return {ok:true,status:'changed'};},
+     changeBlock:body=>{privacyCalls.push(body);blocked=body.blocked;return {ok:true,status:'changed'};}
+    }});
+   await binding.setSession({uid:'buyer',sessionId:'privacy-session'});
+   await binding.navigate('thread','privacy');
+  });
+  const received=page.locator('#fullChatMessages [data-sender-role=seller]');
+  await received.getByRole('button',{name:'market.chatOptions'}).press('Enter');
+  assert.equal(await received.getByRole('button',{name:'market.provider.deleteMessageForEveryone'}).count(),0);
+  await received.getByRole('button',{name:'market.provider.hideMessage'}).press('Escape');
+  const sent=page.getByText('Sent text',{exact:true}),box=await sent.boundingBox();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await page.mouse.down();
+  const remove=page.getByRole('button',{name:'market.provider.deleteMessageForEveryone'});
+  await remove.waitFor();
+  await page.mouse.up();
+  page.once('dialog',dialog=>dialog.accept());
+  await remove.click();
+  await page.waitForFunction(()=>privacyCalls.length===1&&binding.model.snapshot().statuses.read==='ready');
+  assert.equal(await sent.count(),0);
+  for(const label of ['market.provider.block','market.provider.unblock']){
+   page.once('dialog',dialog=>dialog.accept());
+   await page.getByRole('button',{name:label,exact:true}).click();
+   if(label==='market.provider.block'){
+    await page.getByRole('button',{name:'market.provider.unblock',exact:true}).waitFor();
+    assert.equal(await page.locator('#fullChatMessages').textContent(),'');
+    assert.equal(await page.locator('#chatSendButton').isDisabled(),true);
+   }
+  }
+  await page.getByText('Received text',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>privacyCalls.map(call=>call.action??call.blocked)),['delete_for_everyone',true,false]);
+  assert.deepEqual(remote,[]);
+ }finally{await context.close();}
+});

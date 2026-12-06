@@ -10,17 +10,19 @@ const ownerState=({id,revision},profile)=>({id,revision,storeId:profile?.storeId
 const thread=v=>exact(v,['id','productId','productRevision','revision','role'])&&id(v.id)&&id(v.productId)&&rev(v.productRevision)&&rev(v.revision)&&['buyer','seller'].includes(v.role)?{...v}:null;
 // Session is a cancellation scope only. All ownership/authentication is enforced
 // by injected trusted ports. No Firebase, fetch, storage, credentials or globals.
-export function createProductIntegration({enabled=false,readStateEnabled=false,reconciledHistoryEnabled=false,ports={},onAcknowledged=()=>{},onChange=()=>{},onPrivate=()=>{},onOwnerDraft=()=>{},makeRequestId=()=>globalThis.crypto.randomUUID(),timeoutMs=5000}={}){
+export function createProductIntegration({enabled=false,readStateEnabled=false,reconciledHistoryEnabled=false,visibilityEnabled=false,deleteForEveryoneEnabled=false,blockEnabled=false,ports={},onAcknowledged=()=>{},onVisibilityChanged=()=>{},onChange=()=>{},onPrivate=()=>{},onOwnerDraft=()=>{},makeRequestId=()=>globalThis.crypto.randomUUID(),timeoutMs=5000}={}){
  let session=null,online=true,epoch=0,pending=null,commandRead=null,command={status:enabled?'idle':'disabled',canRetry:false},owner=null,draftStoreId=null,detail=null,items=[],nextCursor=null,lastCategory='',inbox=[],inboxCursor=null,lastInboxRole='seller',privateThread=null,historyAfter=0,historyHasMore=false;
  const ack=createReadAcknowledgement({enabled:enabled===true&&readStateEnabled===true,timeoutMs,execute:(body,ctx)=>ports.acknowledge(body,{...ctx,session:session&&{...session}}),onAcknowledged,onChange:()=>emit()});let delivery=null;
  const readers=new Map(),statuses={};
  let committedProfile=null;
+ let privacyThreadId=null,block=null;
  const chatCommandCanRetry=()=>command.canRetry&&(
-  pending?.operation==='send'&&pending.body.threadId===privateThread?.id||
+  ['send','changeVisibility'].includes(pending?.operation)&&pending.body.threadId===privateThread?.id||
+  pending?.operation==='changeBlock'&&pending.body.threadId===privacyThreadId||
   pending?.operation==='open'&&pending.body.productId===detail?.id);
- const snapshot=()=>structuredClone({readAcknowledgement:ack.snapshot(),command,chatCommandCanRetry:!!chatCommandCanRetry(),owner,canWithdraw:!!(owner&&committedProfile),storeLinked:!!(owner?.storeId??draftStoreId),detail,items,nextCursor,authenticated:!!session,inbox,inboxCursor,historyHasMore,thread:privateThread,statuses});
+ const snapshot=()=>structuredClone({readAcknowledgement:ack.snapshot(),command,chatCommandCanRetry:!!chatCommandCanRetry(),chatBlockCanRetry:command.canRetry&&pending?.operation==='changeBlock',owner,canWithdraw:!!(owner&&committedProfile),storeLinked:!!(owner?.storeId??draftStoreId),detail,items,nextCursor,authenticated:!!session,inbox,inboxCursor,historyHasMore,thread:privateThread,block,statuses});
  const emit=()=>onChange(snapshot());
- function clearReads(){ack.clear();delivery=null;for(const r of readers.values())r.clear();readers.clear();items=[];nextCursor=null;detail=null;inbox=[];inboxCursor=null;privateThread=null;historyAfter=0;historyHasMore=false;onOwnerDraft(null);onPrivate(null);for(const k of Object.keys(statuses))delete statuses[k];}
+ function clearReads(){ack.clear();delivery=null;for(const r of readers.values())r.clear();readers.clear();items=[];nextCursor=null;detail=null;inbox=[];inboxCursor=null;privateThread=null;privacyThreadId=null;block=null;historyAfter=0;historyHasMore=false;onOwnerDraft(null);onPrivate(null);for(const k of Object.keys(statuses))delete statuses[k];}
  function invalidate({logout=false}={}){
   epoch++;
   if(logout){session=null;pending=null;owner=null;committedProfile=null;draftStoreId=null;}
@@ -35,21 +37,41 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
    if(channel==='inbox'||channel==='inboxPage'){inbox=state.status==='ready'?state.snapshot.items:[];inboxCursor=state.status==='ready'?state.snapshot.nextCursor??null:null;}
    if(channel==='owner'){owner=state.status==='ready'?ownerState(state.snapshot,state.snapshot.profile):state.status==='idle'?owner:null;if(state.status!=='idle')committedProfile=state.snapshot?structuredClone(state.snapshot.profile):null;onOwnerDraft(state.status==='ready'?state.snapshot:null);}
    if(channel==='thread'){privateThread=state.status==='ready'?state.snapshot.thread:null;onPrivate(null);}
+   if(channel==='blockState')block=state.status==='ready'?state.snapshot:null;
    if(channel==='read'){delivery=state.status==='ready'?state.snapshot:null;historyAfter=state.status==='ready'?(state.snapshot.throughSequence??state.snapshot.messages.at(-1)?.sequence??0):0;historyHasMore=state.status==='ready'&&state.snapshot.hasMore;privateThread=state.status==='ready'?state.snapshot.thread:null;onPrivate(state.status==='ready'?state.snapshot:null);}
    emit();}});readers.set(channel,reader);return reader.load(request);
  }
  async function dispatch(){
   if(!pending||!session||!online||!enabled||command.status==='loading')return;const envelope=pending,version=epoch;const identity={...session};
+  if(envelope.operation==='changeVisibility'){
+   if(privateThread?.id!==envelope.body.threadId)return;
+   readers.get('read')?.clear();privateThread=envelope.scope;
+   delivery=null;historyHasMore=false;ack.clear();onPrivate(null);
+  }
+  if(envelope.operation==='changeBlock'){
+   if(privacyThreadId!==envelope.body.threadId)return;
+   readers.get('read')?.clear();privateThread=null;block=null;
+   delivery=null;historyHasMore=false;ack.clear();onPrivate(null);
+  }
   commandRead=createBoundedRead({timeoutMs,read:(_,context)=>{envelope.dispatched=true;return ports[envelope.operation](structuredClone(envelope.body),{...context,session:identity});},project:r=>r&&typeof r.ok==='boolean'?r:null,onChange:state=>{
    if(version!==epoch||pending!==envelope)return;if(state.status==='loading'){command={status:'loading',canRetry:false};emit();return;}if(state.status==='idle')return;
    const result=state.snapshot;if(state.status!=='ready'||result?.code==='OUTCOME_UNKNOWN'){command={status:'unknown',canRetry:true};emit();return;}
    if(result.ok){let valid=false;if(envelope.operation==='save'||envelope.operation==='archive'){valid=id(result.id)&&result.revision===envelope.body.expectedRevision+1&&(envelope.body.id===null||result.id===envelope.body.id);if(valid){owner=ownerState(result,envelope.body.profile??owner);committedProfile=envelope.body.profile??null;if(envelope.operation==='archive'||envelope.body.publication!=='draft')clearReads();}}
+    else if(['changeVisibility','changeBlock'].includes(envelope.operation))valid=exact(result,['ok','status'])&&['changed','replayed'].includes(result.status);
     else {const t=thread(result.thread);valid=!!t&&(envelope.operation==='open'?t.productId===envelope.body.productId&&t.productRevision===envelope.body.expectedProductRevision&&t.revision===1&&t.role==='buyer':t.id===envelope.body.threadId&&t.revision===envelope.body.expectedRevision+1&&t.productId===envelope.scope?.productId&&t.productRevision===envelope.scope?.productRevision&&t.role===envelope.scope?.role);if(valid){privateThread=t;}}
     if(!valid){command={status:'unknown',canRetry:true};emit();return;}pending=null;command={status:'saved',canRetry:false};
+    if(['changeVisibility','changeBlock'].includes(envelope.operation))onVisibilityChanged();
    }else{pending=null;command={status:result.code==='DENIED'||result.code==='AUTH_REQUIRED'?'denied':result.code==='REVISION_CONFLICT'?'conflict':result.code==='PHOTOS_REQUIRED'?'photosUnavailable':'unavailable',canRetry:false};onPrivate(null);privateThread=null;}
    emit();}});return commandRead.load({});
  }
  function write(operation,body){if(enabled&&!session){command={status:'denied',canRetry:false};emit();return Promise.resolve();}if(!enabled||!session||!online||pending||typeof ports[operation]!=='function')return Promise.resolve();let key;try{key=makeRequestId();}catch{return Promise.resolve();}if(!id(key))return Promise.resolve();pending={operation,scope:privateThread&&{...privateThread},body:{...structuredClone(body),requestId:key},dispatched:false};return dispatch();}
+ function changeVisibility(sequence,action){
+  const message=delivery?.messages.find(item=>item.sequence===sequence);
+  if(!session||!privateThread||visibilityEnabled!==true||!readStateEnabled||!reconciledHistoryEnabled||
+     delivery?.thread.id!==privateThread.id||!message||
+     (action==='delete_for_everyone'&&(deleteForEveryoneEnabled!==true||message.senderRole!==privateThread.role)))return Promise.resolve();
+  return write('changeVisibility',{threadId:privateThread.id,expectedRevision:privateThread.revision,sequence,action});
+ }
  return Object.freeze({snapshot,acknowledgeVisible:()=>delivery?.readReceipt?ack.accept({threadId:delivery.thread.id,readReceipt:delivery.readReceipt},delivery.throughSequence??delivery.messages.at(-1)?.sequence):Promise.resolve(),retryReadAcknowledgement:()=>ack.retry(),
   setSession(value){const next=value&&id(value.uid)&&id(value.sessionId)?{uid:value.uid,sessionId:value.sessionId}:null;if(JSON.stringify(next)!==JSON.stringify(session)){invalidate({logout:true});session=next;emit();}},
   startDraft(storeId=null){if(!enabled||!session||storeId!==null&&!id(storeId))return false;if(!pending){owner=null;committedProfile=null;draftStoreId=storeId;}invalidate();return !pending;},
@@ -60,7 +82,20 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
    const {photos,...fields}=r.profile;if(!projectProduct({id:r.id,kind:'product',revision:r.revision,...fields})||!Array.isArray(photos)||photos.length>6||photos.some(v=>typeof v==='string'?v.length>700000:!isManagedPhoto(v)))return null;
    if(requestId===null?r.receipt!==null:!exact(r.receipt,['requestId','revision','status'])||r.receipt.requestId!==requestId||r.receipt.status!=='committed'||!rev(r.receipt.revision)||r.receipt.revision>r.revision)return null;return structuredClone(r);
   });},
-  async restoreThread(threadId){if(!session){command={status:'denied',canRetry:false};onPrivate(null);emit();return;}if(!id(threadId))return;clearReads();const version=epoch;await load('thread',{threadId},r=>{const t=thread(r?.thread);return r?.ok===true&&t?.id===threadId?{thread:t}:null;});if(version===epoch&&privateThread?.id===threadId)await this.loadThread(privateThread);},
+  async restoreThread(threadId){
+   if(!session){command={status:'denied',canRetry:false};onPrivate(null);emit();return;}
+   if(!id(threadId))return;
+   clearReads();const version=epoch;
+   if(blockEnabled===true&&readStateEnabled&&reconciledHistoryEnabled&&typeof ports.changeBlock==='function'){
+    privacyThreadId=threadId;
+    if(pending?.operation==='changeBlock'&&pending.body.threadId===threadId){emit();return;}
+    await load('blockState',{threadId},r=>exact(r,['ok','blocked','revision'])&&r.ok===true&&
+     typeof r.blocked==='boolean'&&rev(r.revision)&&r.revision<10000?{threadId,blocked:r.blocked,revision:r.revision}:null);
+    if(version!==epoch||block?.blocked)return;
+   }
+   await load('thread',{threadId},r=>{const t=thread(r?.thread);return r?.ok===true&&t?.id===threadId?{thread:t}:null;});
+   if(version===epoch&&privateThread?.id===threadId)await this.loadThread(privateThread);
+  },
   nextInbox(){return inboxCursor?this.loadInbox(lastInboxRole,inboxCursor):Promise.resolve();},nextHistory(){return !ack.snapshot().queueFull&&historyHasMore&&privateThread?this.loadThread(privateThread,{afterSequence:historyAfter}):Promise.resolve();},
   save(profile,publication='draft'){if(statuses.owner&&statuses.owner!=='ready')return Promise.resolve();if(publication==='withdraw'){if(!owner||!committedProfile)return Promise.resolve();profile=committedProfile;}else if(!['draft','publish'].includes(publication))return Promise.resolve();return write('save',{id:owner?.id??null,expectedRevision:owner?.revision??0,publication,profile:!owner&&draftStoreId?{...profile,storeId:draftStoreId}:profile});},
   archive(){return owner?write('archive',{id:owner.id,expectedRevision:owner.revision}):Promise.resolve();},
@@ -69,7 +104,13 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
   openProduct(productId){readers.get('owner')?.clear();readers.delete('owner');delete statuses.owner;readers.get('read')?.clear();if(!id(productId))return Promise.resolve();return load('detail',{kind:'product',id:productId},r=>{const p=projectProduct(r?.profile);return r?.ok===true&&p?.id===productId?{profile:p}:null;});},
   enquire(text){const normalized=normalizeMessageDraft(text);return detail&&normalized?write('open',{productId:detail.id,expectedProductRevision:detail.revision,text:normalized}):Promise.resolve();},
   reply(text){const normalized=normalizeMessageDraft(text);return privateThread&&normalized?write('send',{threadId:privateThread.id,expectedRevision:privateThread.revision,text:normalized}):Promise.resolve();},
+  hideMessage:sequence=>changeVisibility(sequence,'hide_for_self'),
+  deleteMessageForEveryone:sequence=>changeVisibility(sequence,'delete_for_everyone'),
+  changeBlock(){
+   if(!block||block.threadId!==privacyThreadId)return Promise.resolve();
+   return write('changeBlock',{threadId:block.threadId,expectedRevision:block.revision,expectedBlocked:block.blocked,blocked:!block.blocked});
+  },
   loadInbox(role='seller',cursor=null){lastInboxRole=role;const paged=typeof ports.inboxPage==='function';return session&&['buyer','seller'].includes(role)?load(paged?'inboxPage':'inbox',{role,limit:20,...(paged?{cursor}:{})},r=>{if(!r?.ok||!Array.isArray(r.items)||r.items.length>20||r.nextCursor!==undefined&&r.nextCursor!==null&&(typeof r.nextCursor!=='string'||r.nextCursor.length<1||r.nextCursor.length>1024))return null;const items=r.items.map(thread);return items.every(Boolean)&&items.every(t=>t.role===role)?{items,nextCursor:r.nextCursor??null}:null;}):Promise.resolve();},
-  loadThread(value,{afterSequence=0}={}){const t=thread(value);if(!session||!t||!Number.isInteger(afterSequence)||afterSequence<0||afterSequence>=t.revision)return Promise.resolve();return load('read',{threadId:t.id,expectedRevision:t.revision,afterSequence,limit:20},r=>{const current=thread(r?.thread);if(!r?.ok||!current||current.id!==t.id||current.productId!==t.productId||current.productRevision!==t.productRevision||current.revision!==t.revision||current.role!==t.role||!Array.isArray(r.messages)||r.messages.length>20||typeof r.hasMore!=='boolean')return null;const sparse=Object.hasOwn(r,'throughSequence');if(sparse&&(!reconciledHistoryEnabled||!readStateEnabled||!Number.isSafeInteger(r.throughSequence)||r.throughSequence<=afterSequence||r.throughSequence>Math.min(current.revision,afterSequence+20)||r.hasMore!==(r.throughSequence<current.revision)))return null;let seq=afterSequence;for(const msg of r.messages){if(!exact(msg,['sequence','senderRole','text'])||!Number.isSafeInteger(msg.sequence)||(sparse?msg.sequence<=seq:msg.sequence!==seq+1)||msg.sequence>(sparse?r.throughSequence:current.revision)||!['buyer','seller'].includes(msg.senderRole)||normalizeMessageDraft(msg.text)!==msg.text)return null;seq=msg.sequence;}if(readStateEnabled===true&&!validReadReceipt(r.readReceipt))return null;return {thread:current,messages:structuredClone(r.messages),hasMore:r.hasMore,...(sparse?{throughSequence:r.throughSequence}:{}),...(readStateEnabled===true?{readReceipt:r.readReceipt}:{})};});}
+  loadThread(value,{afterSequence=0}={}){const t=thread(value);if(!session||!t||pending?.operation==='changeVisibility'&&pending.body.threadId===t.id||!Number.isInteger(afterSequence)||afterSequence<0||afterSequence>=t.revision)return Promise.resolve();return load('read',{threadId:t.id,expectedRevision:t.revision,afterSequence,limit:20},r=>{const current=thread(r?.thread);if(!r?.ok||!current||current.id!==t.id||current.productId!==t.productId||current.productRevision!==t.productRevision||current.revision!==t.revision||current.role!==t.role||!Array.isArray(r.messages)||r.messages.length>20||typeof r.hasMore!=='boolean')return null;const sparse=Object.hasOwn(r,'throughSequence');if(sparse&&(!reconciledHistoryEnabled||!readStateEnabled||!Number.isSafeInteger(r.throughSequence)||r.throughSequence<=afterSequence||r.throughSequence>Math.min(current.revision,afterSequence+20)||r.hasMore!==(r.throughSequence<current.revision)))return null;let seq=afterSequence;for(const msg of r.messages){if(!exact(msg,['sequence','senderRole','text'])||!Number.isSafeInteger(msg.sequence)||(sparse?msg.sequence<=seq:msg.sequence!==seq+1)||msg.sequence>(sparse?r.throughSequence:current.revision)||!['buyer','seller'].includes(msg.senderRole)||normalizeMessageDraft(msg.text)!==msg.text)return null;seq=msg.sequence;}if(readStateEnabled===true&&!validReadReceipt(r.readReceipt))return null;return {thread:current,messages:structuredClone(r.messages),hasMore:r.hasMore,...(sparse?{throughSequence:r.throughSequence}:{}),...(readStateEnabled===true?{readReceipt:r.readReceipt}:{})};});}
  });
 }

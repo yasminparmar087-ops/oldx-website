@@ -6,12 +6,20 @@ for(const kind of ['product','store'])for(const locale of ['gu','hi','en'])for(c
   const page=await context.newPage();await page.goto(origin+'/fixture');await page.evaluate(async({kind,locale})=>{
    const {mountApprovedPhotoView}=await import('/features/media/approved-photo-view.mjs'),{loadTranslator}=await import('/features/i18n/i18n.mjs');const t=await loadTranslator(locale);
    const bytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6FQAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0));
-   window.allowed=true;window.hold=false;window.revokeDuringRead=false;window.releases=[];window.activeBytes=0;window.revokedUrls=0;const revoke=URL.revokeObjectURL.bind(URL);URL.revokeObjectURL=url=>{revokedUrls++;revoke(url);};
-   window.gallery=mountApprovedPhotoView({enabled:true,container:document.getElementById('photos'),translate:k=>t.t(k),readManifest:async r=>allowed?{ok:true,parentId:r.parentId,parentRevision:r.expectedParentRevision,photoRevision:1,photos:[{imageId:'image_12345678901234567890',derivativeId:'approved-1',version:1}]}:{ok:false},readBytes:async()=>{activeBytes++;if(hold)await new Promise(r=>releases.push(r));if(revokeDuringRead)allowed=false;return {ok:true,bytes,headers:{'Content-Type':'image/png'}};}});
+   window.allowed=true;window.badManifest=false;window.hold=false;window.revokeDuringRead=false;window.releases=[];window.activeBytes=0;window.revokedUrls=0;const revoke=URL.revokeObjectURL.bind(URL);URL.revokeObjectURL=url=>{revokedUrls++;revoke(url);};
+   window.gallery=mountApprovedPhotoView({enabled:true,container:document.getElementById('photos'),translate:k=>t.t(k),readManifest:async r=>allowed?{ok:true,parentId:r.parentId,parentRevision:r.expectedParentRevision,photoRevision:1,photos:[{imageId:'image_12345678901234567890',derivativeId:'approved-1',version:1},...(badManifest?[{imageId:'image_22345678901234567890',derivativeId:'bad/path',version:1}]:[])]}:{ok:false},readBytes:async()=>{activeBytes++;if(hold)await new Promise(r=>releases.push(r));if(revokeDuringRead)allowed=false;return {ok:true,bytes,headers:{'Content-Type':'image/png'}};}});
    gallery.setScope({kind,parentId:'parent',expectedParentRevision:1});
   },{kind,locale});
   await page.waitForFunction(()=>document.querySelector('#photos img')?.naturalWidth>0);assert.ok((await page.locator('#photos img').getAttribute('src')).startsWith('blob:'));assert.ok(!(await page.locator('#photos img').getAttribute('alt')).includes('media.'));await page.evaluate(()=>document.dispatchEvent(new CustomEvent('oldx:locale-changed',{detail:{locale:'en'}})));await page.waitForFunction(()=>document.querySelector('#photos img')?.alt==='Approved listing photo');
   await page.evaluate(()=>{const all=[...document.querySelectorAll('body *')],sizes=all.map(n=>parseFloat(getComputedStyle(n).fontSize));all.forEach((n,i)=>n.style.fontSize=sizes[i]*2+'px');});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+  if(kind==='product'&&locale==='gu'&&width===320){
+   const reads=await page.evaluate(()=>activeBytes);
+   await page.evaluate(()=>{badManifest=true;gallery.refresh();});
+   await page.waitForFunction(()=>document.querySelector('[aria-busy]').getAttribute('aria-busy')==='false');
+   assert.equal(await page.evaluate(()=>activeBytes),reads);
+   assert.equal(await page.locator('#photos img').count(),0);
+   await page.evaluate(()=>{badManifest=false;});
+  }
   await page.evaluate(()=>{allowed=false;gallery.refresh();});await page.waitForFunction(()=>document.querySelectorAll('#photos img').length===0);assert.ok(await page.evaluate(()=>revokedUrls>0));
   await page.evaluate(()=>{allowed=true;revokeDuringRead=true;gallery.refresh();});await page.waitForFunction(()=>document.querySelector('[aria-busy]').getAttribute('aria-busy')==='false');assert.equal(await page.locator('#photos img').count(),0);
   await page.evaluate(({kind})=>{revokeDuringRead=false;allowed=true;hold=true;gallery.setScope({kind,parentId:'other-parent',expectedParentRevision:2});},{kind});await page.waitForFunction(()=>releases.length>0);

@@ -6,7 +6,7 @@ import {createMarketplacePublicClient} from './public-read-client.mjs';
 
 // Composition of existing ports only. No endpoint, SDK, Auth initialization or
 // automatic mounting. Caller must explicitly bind an approved trusted transport.
-export function createFirebaseMarketplaceIntegration({enabled=false,auth,sendCommand,sendRead,sendProviderCommand,sendProviderConversation,providerReadStateEnabled=false,providerReconciledHistoryEnabled=false,providerVisibilityEnabled=false,providerDeleteForEveryoneEnabled=false,providerBlockEnabled=false,sendProductConversation,sendInboxPage,productMedia={},storeMedia={},readStateEnabled=false,onSession=()=>{},makeSessionId}={}) {
+export function createFirebaseMarketplaceIntegration({enabled=false,auth,sendCommand,sendRead,sendProviderCommand,sendProviderConversation,providerReadStateEnabled=false,providerReconciledHistoryEnabled=false,providerVisibilityEnabled=false,providerDeleteForEveryoneEnabled=false,providerBlockEnabled=false,sendProductConversation,sendInboxPage,productMedia={},storeMedia={},readStateEnabled=false,productReconciledHistoryEnabled=false,productVisibilityEnabled=false,productDeleteForEveryoneEnabled=false,productBlockEnabled=false,onSession=()=>{},makeSessionId}={}) {
  const active=enabled===true&&auth?.app?.options?.projectId==='oldx-staging';
  let session=null,destroyed=false;const pending=new Set(),photoClients=[];
  const provider=createProviderFirebaseSessionPorts({enabled:active,auth,
@@ -28,9 +28,14 @@ export function createFirebaseMarketplaceIntegration({enabled=false,auth,sendCom
   try{return await createAuthenticatedMarketplaceCommands({enabled:active,kind,getToken,sendCommand:typeof sendCommand==='function'?async(...args)=>{if(!current()||controller.signal.aborted)throw Error('AUTH_REQUIRED');return sendCommand(...args);}:undefined})[operation](body,{...context,signal:controller.signal});}
   finally{pending.delete(controller);context.signal?.removeEventListener('abort',abort);}
  }])),...publicClient});
+ const productPrivacy=active&&readStateEnabled===true&&productReconciledHistoryEnabled===true;
  const chatPorts=typeof sendProductConversation==='function'?Object.fromEntries(
-  ['open','send','thread','read','inboxPage',...(readStateEnabled===true?['acknowledge']:[])].map(operation=>[operation,async(body,context={})=>{
-   const mutation=['open','send','acknowledge'].includes(operation);
+  ['open','send','thread','read','inboxPage',...(readStateEnabled===true?['acknowledge']:[]),
+   ...(productPrivacy&&productVisibilityEnabled===true?['changeVisibility']:[]),
+   ...(productPrivacy&&productBlockEnabled===true?['blockState','changeBlock']:[])].map(operation=>[operation,async(body,context={})=>{
+   if(operation==='changeVisibility'&&body?.action!=='hide_for_self'&&
+      !(body?.action==='delete_for_everyone'&&productDeleteForEveryoneEnabled===true))return {ok:false,code:'INVALID_REQUEST'};
+   const mutation=['open','send','acknowledge','changeVisibility','changeBlock'].includes(operation);
    const result=await provider.executeScoped(sendProductConversation,operation,body,context,mutation);
    if(result?.status===200&&result.body?.ok===true)return result.body;
    const code=result?.body?.error?.code;

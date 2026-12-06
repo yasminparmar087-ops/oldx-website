@@ -555,6 +555,8 @@ export default Object.freeze({
   "market.provider.reply": "Reply to enquiry",
   "market.provider.privateHistory": "Private enquiry history",
   "market.provider.reloadHistory": "Reload enquiry",
+  "market.chat.confirmBlock": "Block this participant?",
+  "market.chat.confirmUnblock": "Unblock this participant?",
   "market.provider.block": "Block participant",
   "market.provider.unblock": "Unblock participant",
   "market.provider.deleteMessageForEveryone": "Delete for everyone",

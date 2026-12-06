@@ -557,6 +557,8 @@ export default Object.freeze({
   "market.provider.reply": "પૂછપરછનો જવાબ આપો",
   "market.provider.privateHistory": "ખાનગી પૂછપરછનો ઇતિહાસ",
   "market.provider.reloadHistory": "પૂછપરછ ફરી લોડ કરો",
+  "market.chat.confirmBlock": "આ સહભાગીને બ્લૉક કરવા છે?",
+  "market.chat.confirmUnblock": "આ સહભાગીને અનબ્લૉક કરવા છે?",
   "market.provider.block": "ભાગીદારને બ્લોક કરો",
   "market.provider.unblock": "ભાગીદારને અનબ્લોક કરો",
   "market.provider.deleteMessageForEveryone": "બધા માટે કાઢો",

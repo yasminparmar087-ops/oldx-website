@@ -560,9 +560,18 @@
                     <i class="fa-solid fa-chevron-right text-gray-400 text-xs"></i>
                 </div>
 
-                <button onclick="confirmDeleteAccount()" class="w-full bg-red-50 text-red-600 dark:bg-red-900/30 dark:text-red-300 py-3 rounded-xl font-black flex items-center justify-center gap-2 hover:bg-red-100 transition mt-2 cursor-pointer border border-red-200">
-                    <i class="fa-solid fa-user-slash"></i> Account Deletion (Delete My Account)
-                </button>
+                <section id="accountDataRequests" aria-labelledby="accountDataRequestsHeading" class="space-y-2 border-t pt-3">
+                    <h3 id="accountDataRequestsHeading" class="font-bold" data-i18n="account.requests.heading">Account data requests</h3>
+                    <p role="status" data-request-status data-i18n="account.requests.unavailable">Account data requests are currently unavailable.</p>
+                    <div data-request-controls hidden>
+                        <button type="button" data-request-type="export" class="min-h-11 px-2" data-i18n="account.requests.requestExport">Request data export</button>
+                        <button type="button" data-request-type="deletion" class="min-h-11 px-2 text-red-600" data-i18n="account.requests.requestDeletion">Request account deletion</button>
+                        <button type="button" data-request-retry hidden class="min-h-11 px-2" data-i18n="market.product.retry">Retry same request</button>
+                        <button type="button" data-request-refresh class="min-h-11 px-2" data-i18n="account.requests.view">View requests</button>
+                        <ul></ul>
+                        <button type="button" data-request-next hidden class="min-h-11 px-2" data-i18n="market.product.next">Next page</button>
+                    </div>
+                </section>
 
                 <button onclick="handleLogout()" class="w-full bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200 py-3 rounded-xl font-black flex items-center justify-center gap-2 hover:bg-gray-200 transition mt-2 cursor-pointer">
                     <i class="fa-solid fa-right-from-bracket"></i> Log Out Account
@@ -690,7 +699,7 @@
                 <p>Your information is used to facilitate marketplace transactions, provide real-time chat sync, secure user authentication, and prevent fraudulent activities.</p>
                 
                 <h4 class="font-bold text-gray-900 dark:text-white mt-3 text-sm">3. Data Security & Account Deletion</h4>
-                <p>We implement strict Firebase security rules to protect your personal data. You can completely delete your account and associated personal data at any time directly from your Profile settings via the <strong>"Account Deletion"</strong> button.</p>
+                <p data-i18n="account.requests.privacyNotice">When account data requests are available, you can request an export or account deletion from your profile. You can check the request status there.</p>
             </div>
             <div class="mt-6 text-right pt-3 border-t">
                 <button onclick="closePrivacyModal()" class="bg-primary hover:bg-teal-900 text-white px-6 py-2.5 rounded-xl text-xs font-bold shadow transition cursor-pointer">Close</button>
@@ -1946,48 +1955,6 @@
             newCancelBtn.onclick = function() {
                 modal.style.display = 'none';
             };
-        }
-
-        async function confirmDeleteAccount() {
-            showCustomConfirm(
-                "Delete Account?",
-                "Are you sure you want to permanently delete your OldX account and all associated data? This action cannot be undone.",
-                async function() {
-                    try {
-                        const user = auth.currentUser;
-                        if (!user) {
-                            showCustomAlert("Error", "No user is logged in!", "error");
-                            return;
-                        }
-
-                        const uid = user.uid;
-                        const adsSnapshot = await db.collection("products").where("sellerUid", "==", uid).get();
-                        const batch = db.batch();
-                        
-                        adsSnapshot.forEach((doc) => {
-                            batch.delete(doc.ref);
-                        });
-
-                        const userRef = db.collection("users").doc(uid);
-                        batch.delete(userRef);
-
-                        await batch.commit();
-                        await user.delete();
-
-                        showCustomAlert("Success", "Your account and all associated data have been successfully deleted.", "success");
-                        window.location.hash = '';
-                        window.location.reload();
-
-                    } catch (error) {
-                        console.error("Error deleting account:", error);
-                        if (error.code === 'auth/requires-recent-login') {
-                            showCustomAlert("Security Required", "For security purposes, please re-login and try again (Recent login required).", "error");
-                        } else {
-                            showCustomAlert("Error", "Error deleting account: " + error.message, "error");
-                        }
-                    }
-                }
-            );
         }
 
         function getSavedAdsStorageKey() {

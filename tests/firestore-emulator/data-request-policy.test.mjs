@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {createAccountDataRequestHttp} from "../../scripts/account-data-request-http.mjs";
+import {createIsolatedAccountDataRequestRepository} from "../../scripts/firebase-account-data-request-repository.mjs";
+import {fakeFirestoreSdk} from "../integration/fake-firestore-sdk.mjs";
 import {
   bindRequestOwner,
   validateDataRequest,
@@ -78,4 +81,74 @@ test("duplicate request retries are detected without storing raw request keys", 
   assert.equal(isRequestRetryDuplicate("hash_A", "hash_A"), true);
   assert.equal(isRequestRetryDuplicate("hash_A", "hash_B"), false);
   assert.equal(isRequestRetryDuplicate("", ""), false);
+});
+
+test("account data intake requires verified fresh credentials and persists one owner-scoped request", async () => {
+  const fixture=fakeFirestoreSdk(),schema={requests:'testOldxDataRequests',active:'testOldxDataActive',audits:'testOldxDataAudits'};
+  let fresh=false,rateAllowed=true,loseCommit=false;
+  const sdk={...fixture.sdk,async runTransaction(...args){
+    const before=fixture.commits,result=await fixture.sdk.runTransaction(...args);
+    if(loseCommit&&fixture.commits>before){loseCommit=false;throw new Error('Lost response');}
+    return result;
+  }};
+  const config={
+    verifyFirebaseToken:(token,{checkRevoked})=>{
+      assert.equal(checkRevoked,true);
+      const uid=token.split('.')[0];
+      return ['owner','other'].includes(uid)?{uid,authTime:100}:null;
+    },
+    verifyStepUp:({identity})=>fresh&&identity.authTime===100,
+    consumeRateLimit:()=>({allowed:rateAllowed}),
+    createRepository:context=>createIsolatedAccountDataRequestRepository({...context,enabled:true,
+      firestore:fixture.db,sdk,schema,cursorKey:new Uint8Array(32).fill(8),policyVersion:'v1'}),
+  };
+  const http=createAccountDataRequestHttp({...config,enabled:true});
+  const headers=uid=>({authorization:'Bearer '+uid+'.fixture.token','content-type':'application/json'});
+  const submit=(uid,type,idempotencyKey,extra={})=>http.handle('create',{
+    method:'POST',headers:headers(uid),body:JSON.stringify({type,idempotencyKey,...extra})
+  });
+  const get=(uid,requestId)=>http.handle('get',{method:'GET',headers:headers(uid),query:''},{requestId});
+  const list=(uid,query)=>http.handle('list',{method:'GET',headers:headers(uid),query});
+  const key='synthetic_delete_request';
+  assert.equal((await createAccountDataRequestHttp(config).handle('create',{})).status,503);
+  assert.equal((await submit('owner','deletion',key)).body.error.code,'STEP_UP_REQUIRED');
+  fresh=true;
+  assert.equal((await submit('revoked','deletion',key)).status,401);
+  assert.equal((await submit('owner','deletion',key,{uid:'other'})).status,400);
+  rateAllowed=false;assert.equal((await submit('owner','deletion',key)).status,429);rateAllowed=true;
+  assert.equal(fixture.commits,0);
+  loseCommit=true;
+  const uncertain=await submit('owner','deletion',key);
+  assert.equal(uncertain.body.error.code,'OUTCOME_UNKNOWN');
+  assert.equal(uncertain.body.retrySameRequest,true);
+  const [a,b]=await Promise.all([submit('owner','deletion',key),submit('owner','deletion',key)]);
+  assert.equal(a.status,202);assert.deepEqual(a.body,b.body);assert.equal(fixture.commits,1);
+  const {requestId}=a.body.request;
+  assert.deepEqual(a.body.request,{requestId,type:'deletion',status:'received'});
+  assert.equal((await submit('owner','deletion','another_deletion_key')).body.error.code,'REQUEST_PENDING');
+  assert.equal((await submit('owner','export',key)).body.error.code,'IDEMPOTENCY_CONFLICT');
+  assert.equal((await get('other',requestId)).status,404);
+  fixture.seed(schema.requests,requestId,{...fixture.get(schema.requests,requestId),resultRef:'private/path',failureCode:'private'});
+  const owned=await get('owner',requestId);
+  assert.deepEqual(owned.body,a.body);
+  assert.equal(owned.headers['Cache-Control'],'private, no-store');
+  const sameKeyOther=await submit('other','deletion',key);
+  assert.notEqual(sameKeyOther.body.request.requestId,requestId);
+  const exportKey='synthetic_export_request';
+  fixture.failCommit=true;
+  const failed=await submit('owner','export',exportKey);
+  assert.equal(failed.body.error.code,'OUTCOME_UNKNOWN');
+  fixture.failCommit=false;
+  assert.equal((await submit('owner','export',exportKey)).status,202);
+  assert.equal([...fixture.snapshot().keys()].filter(path=>path.startsWith(schema.audits+'/')).length,3);
+  assert.doesNotMatch(JSON.stringify([...fixture.snapshot().values()]),/synthetic_delete_request|synthetic_export_request/);
+  const first=await list('owner','pageSize=1');
+  assert.equal(first.body.items.length,1);
+  const next=first.body.nextCursor;
+  assert.ok(next);
+  const second=await list('owner','pageSize=1&cursor='+encodeURIComponent(next));
+  assert.notEqual(second.body.items[0].requestId,first.body.items[0].requestId);
+  assert.equal((await list('other','pageSize=1&cursor='+encodeURIComponent(next))).body.error.code,'CURSOR_INVALID');
+  assert.equal((await list('owner','pageSize=2&cursor='+encodeURIComponent(next))).body.error.code,'CURSOR_INVALID');
+  assert.equal((await list('owner','uid=other')).status,400);
 });

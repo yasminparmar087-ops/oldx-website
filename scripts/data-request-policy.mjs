@@ -1,6 +1,7 @@
 const TYPES = new Set(["export", "deletion"]);
 const STATES = new Set(["received", "processing", "waitingReview", "blocked", "completed", "failedRetryable"]);
 const TERMINAL = new Set(["completed"]);
+export const isDataRequestStatus=value=>STATES.has(value);
 const TRANSITIONS = Object.freeze({
   received: new Set(["processing", "waitingReview", "blocked", "failedRetryable"]),
   processing: new Set(["waitingReview", "blocked", "completed", "failedRetryable"]),

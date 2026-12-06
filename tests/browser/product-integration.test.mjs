@@ -579,3 +579,59 @@ test('trusted Product Chat offers long-press and keyboard message privacy with s
   assert.deepEqual(remote,[]);
  }finally{await context.close();}
 });
+
+test('account request panel is opt-in and retries only the verified owner request',async()=>{
+ const context=await browser.newContext({viewport:{width:320,height:850}});
+ try{
+  const page=await context.newPage();
+  await context.route(origin+'/account-fixture',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'}));
+  await page.goto(origin+'/account-fixture');
+  const start=source.indexOf('<section id="accountDataRequests"'),end=source.indexOf('</section>',start)+10;
+  await page.setContent(source.slice(start,end));
+  assert.equal(await page.getByRole('button',{name:'Request account deletion'}).isVisible(),false);
+  await page.evaluate(async()=>{
+   const {mountAccountDataRequests}=await import('/features/privacy/account-data-requests.mjs');
+   const {createFirebaseMarketplaceIntegration}=await import('/features/marketplace/firebase-integration.mjs');
+   const {loadTranslator}=await import('/features/i18n/i18n.mjs');
+   const catalog=await loadTranslator('en');
+   let observe,session;
+   const user={uid:'owner',getIdToken:async()=> 'owner.fixture.token'};
+   const auth={app:{options:{projectId:'oldx-staging'}},currentUser:user,onIdTokenChanged(fn){observe=fn;return ()=>{};}};
+   window.accountCalls=[];window.freshAccountAuth=false;
+   const row={requestId:'a'.repeat(64),type:'deletion',status:'received'};
+   const bridge=createFirebaseMarketplaceIntegration({enabled:true,auth,makeSessionId:()=> 'scope',onSession:value=>session=value,
+    accountDataRequests:{enabled:true,reauthenticate:()=>freshAccountAuth,sendRequest:async(op,body,{credential})=>{
+     if(credential!=='owner.fixture.token')throw new Error('Unexpected credential');
+     accountCalls.push({op,body});
+     if(op==='list')return {status:200,body:{ok:true,items:[row],nextCursor:null}};
+     if(accountCalls.length===1)throw new Error('Lost response');
+     return {status:202,body:{ok:true,request:row}};
+    }}});
+   const panel=mountAccountDataRequests({...bridge.accountDataRequests,translate:key=>catalog.t(key),
+    makeRequestId:()=> 'synthetic_account_request'});
+   observe(user);panel.setSession(session);
+   window.logoutAccountFixture=()=>{auth.currentUser=null;observe(null);panel.changeScope();};
+  });
+  const deletion=page.getByRole('button',{name:'Request account deletion'});
+  page.once('dialog',dialog=>dialog.dismiss());
+  await deletion.click();
+  assert.deepEqual(await page.evaluate(()=>accountCalls),[]);
+  page.once('dialog',dialog=>dialog.accept());
+  await deletion.click();
+  await page.getByText('Sign in again, then retry the same request.').waitFor();
+  assert.deepEqual(await page.evaluate(()=>accountCalls),[]);
+  await page.evaluate(()=>{freshAccountAuth=true;});
+  await page.getByRole('button',{name:'Retry same request'}).click();
+  await page.getByText('The outcome is unclear. Retry the same request.').waitFor();
+  await page.getByRole('button',{name:'Retry same request'}).click();
+  await page.getByText('Request received',{exact:true}).waitFor();
+  const calls=await page.evaluate(()=>accountCalls);
+  assert.deepEqual(calls,[0,1].map(()=>({op:'create',body:{type:'deletion',idempotencyKey:'synthetic_account_request'}})));
+  await page.getByRole('button',{name:'View requests'}).click();
+  await page.locator('#accountDataRequests li').waitFor();
+  assert.equal(await page.locator('#accountDataRequests li').textContent(),'Account deletion — Request received');
+  await page.evaluate(()=>logoutAccountFixture());
+  assert.equal(await page.locator('#accountDataRequests li').count(),0);
+  assert.equal(await deletion.isVisible(),false);
+ }finally{await context.close();}
+});

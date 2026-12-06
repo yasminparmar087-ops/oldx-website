@@ -1,4 +1,5 @@
 import {mountUnifiedInbox} from '../chat/unified-inbox-dom.mjs';
+import {mountAccountDataRequests} from '../privacy/account-data-requests.mjs';
 import {mountProductIntegration} from './product-integration-dom.mjs';
 import {mountStoreIntegration} from './store-integration-dom.mjs';
 import {parseProductRoute} from './product-route.mjs';
@@ -10,7 +11,7 @@ import {createMarketplaceSessionIntegration,providerSessionBinding} from './sess
 // Explicit host for existing main-page widgets. The existing feature parsers and
 // controllers own their URLs; this host only selects a binding. No Auth listener,
 // endpoint, Firebase config, browser redirect or transport is constructed here.
-export function mountMarketplaceHost({root=document,enabled=false,product={},store={},providers,inbox={},onView=()=>{}}={}){
+export function mountMarketplaceHost({root=document,enabled=false,product={},store={},providers,inbox={},accountDataRequests={},onView=()=>{}}={}){
  if(enabled!==true)return Object.freeze({setSession:async()=>false,go:async()=>false,restoreRoute:async()=>false,destroy(){}});
  const view=root.defaultView,listeners=[];let navigation,products,stores,unifiedInbox,active=true;
  const listen=(node,type,fn)=>{node?.addEventListener(type,fn,true);listeners.push(()=>node?.removeEventListener(type,fn,true));};
@@ -53,7 +54,8 @@ export function mountMarketplaceHost({root=document,enabled=false,product={},sto
  listen(root.getElementById('trustedStoreBrowse'),'click',event=>{event.preventDefault();event.stopImmediatePropagation();navigation.go('stores');});
  if(providers?.navigation)for(const node of root.querySelectorAll('a[href="./service-preview.html?mode=website#services"]'))listen(node,'click',event=>{event.preventDefault();event.stopImmediatePropagation();navigation.go('providers');});
  if(unifiedInbox)for(const node of [root.getElementById('productOwnerInbox'),...root.querySelectorAll('[onclick="openInboxModal()"]')])listen(node,'click',event=>{event.preventDefault();event.stopImmediatePropagation();openInbox();});
- const sessions=createMarketplaceSessionIntegration({enabled,bindings:[products,stores,...(unifiedInbox?[unifiedInbox]:[]),...(providers?.journey?[providerSessionBinding(providers.journey)]:[])]});
+ const requests=mountAccountDataRequests({...accountDataRequests,root});
+ const sessions=createMarketplaceSessionIntegration({enabled,bindings:[products,stores,...(unifiedInbox?[unifiedInbox]:[]),...(requests?[requests]:[]),...(providers?.journey?[providerSessionBinding(providers.journey)]:[])]});
  return Object.freeze({product:products,store:stores,inbox:unifiedInbox,restoreRoute,async setSession(value){
   // Hide private routes synchronously while Auth fanout and trusted reads settle.
   // The hash remains unchanged for a later authorized restore.
@@ -61,5 +63,5 @@ export function mountMarketplaceHost({root=document,enabled=false,product={},sto
   const result=sessions.setSession(value);
   if(await result&&active){await restoreRoute();return true;}
   return false;
- },go:(page,id)=>navigation.go(page,id),async destroy(){active=false;view.clearTimeout(traversalTimer);listeners.forEach(fn=>fn());navigation.clear();await sessions.logout();unifiedInbox?.destroy();products.destroy();stores.destroy();}});
+ },go:(page,id)=>navigation.go(page,id),async destroy(){active=false;view.clearTimeout(traversalTimer);listeners.forEach(fn=>fn());navigation.clear();await sessions.logout();requests?.destroy();unifiedInbox?.destroy();products.destroy();stores.destroy();}});
 }

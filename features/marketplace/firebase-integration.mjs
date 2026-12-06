@@ -6,7 +6,7 @@ import {createMarketplacePublicClient} from './public-read-client.mjs';
 
 // Composition of existing ports only. No endpoint, SDK, Auth initialization or
 // automatic mounting. Caller must explicitly bind an approved trusted transport.
-export function createFirebaseMarketplaceIntegration({enabled=false,auth,sendCommand,sendRead,sendProviderCommand,sendProviderConversation,providerReadStateEnabled=false,providerReconciledHistoryEnabled=false,providerVisibilityEnabled=false,providerDeleteForEveryoneEnabled=false,providerBlockEnabled=false,sendProductConversation,sendInboxPage,productMedia={},storeMedia={},readStateEnabled=false,productReconciledHistoryEnabled=false,productVisibilityEnabled=false,productDeleteForEveryoneEnabled=false,productBlockEnabled=false,onSession=()=>{},makeSessionId}={}) {
+export function createFirebaseMarketplaceIntegration({enabled=false,auth,sendCommand,sendRead,sendProviderCommand,sendProviderConversation,providerReadStateEnabled=false,providerReconciledHistoryEnabled=false,providerVisibilityEnabled=false,providerDeleteForEveryoneEnabled=false,providerBlockEnabled=false,sendProductConversation,sendInboxPage,productMedia={},storeMedia={},accountDataRequests={},readStateEnabled=false,productReconciledHistoryEnabled=false,productVisibilityEnabled=false,productDeleteForEveryoneEnabled=false,productBlockEnabled=false,onSession=()=>{},makeSessionId}={}) {
  const active=enabled===true&&auth?.app?.options?.projectId==='oldx-staging';
  let session=null,destroyed=false;const pending=new Set(),photoClients=[];
  const provider=createProviderFirebaseSessionPorts({enabled:active,auth,
@@ -43,6 +43,22 @@ export function createFirebaseMarketplaceIntegration({enabled=false,auth,sendCom
   }])):{};
  const inbox=Object.freeze({enabled:active&&typeof sendInboxPage==='function',
   loadPage:(body,context={})=>provider.executeScoped(sendInboxPage,'page',body,context,false)});
+ const requests=Object.freeze({
+  enabled:active&&accountDataRequests.enabled===true&&
+   typeof accountDataRequests.sendRequest==='function'&&typeof accountDataRequests.reauthenticate==='function',
+  execute(operation,body,context={}){
+   if(!requests.enabled||!['create','list','get'].includes(operation))
+    return Promise.resolve({status:503,body:{ok:false,error:{code:'UNAVAILABLE'}}});
+   return provider.executeScoped(accountDataRequests.sendRequest,operation,body,context,operation==='create');
+  },
+  async reauthenticate(type,{session:scope,signal}={}){
+   const user=auth?.currentUser;
+   const current=()=>!destroyed&&!signal?.aborted&&user===auth?.currentUser&&
+    scope&&session?.uid===scope.uid&&session?.sessionId===scope.sessionId;
+   if(!requests.enabled||!current()||!['export','deletion'].includes(type))return false;
+   return await accountDataRequests.reauthenticate(user,type,{signal})===true&&current();
+  }
+ });
  const visibilityEnabled=active&&providerReadStateEnabled===true&&providerReconciledHistoryEnabled===true&&providerVisibilityEnabled===true;
  const deleteForEveryoneEnabled=visibilityEnabled&&providerDeleteForEveryoneEnabled===true;
  const blockEnabled=active&&providerReadStateEnabled===true&&providerReconciledHistoryEnabled===true&&providerBlockEnabled===true;
@@ -59,7 +75,7 @@ export function createFirebaseMarketplaceIntegration({enabled=false,auth,sendCom
    return provider.executeScoped(sendProviderConversation,operation,body,context,!['read','blockState'].includes(operation));
   }
  });
- return Object.freeze({inbox,providerMessaging,productMedia:productPhotos,storeMedia:storePhotos,product:Object.freeze({...ports('product'),...chatPorts}),store:ports('store'),provider,
+ return Object.freeze({inbox,providerMessaging,accountDataRequests:requests,productMedia:productPhotos,storeMedia:storePhotos,product:Object.freeze({...ports('product'),...chatPorts}),store:ports('store'),provider,
   // For the existing Admin API client's getIdToken dependency. It grants no role;
   // revocation/active-role checks remain the server's responsibility.
   async getAdminIdToken(){const scope=session&&{...session};if(destroyed||!scope)throw Error('AUTH_REQUIRED');return (await getToken(scope)).token;},

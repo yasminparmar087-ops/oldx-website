@@ -6,6 +6,17 @@ import {fakeFirestoreSdk} from './fake-firestore-sdk.mjs';
 import {createProductConversationHttp} from '../../scripts/product-conversation-http.mjs';
 const profile={title:'ગુજરાતી नमूना Product',description:'Authored text',category:'cars',locationLabel:'Ahmedabad',basePrice:123,isSold:false,storeId:null,photos:[]};
 const identity=uid=>({uid,sessionId:uid+'-session'});
+test('Product history requires block state even without a block mutation port',async()=>{
+ const thread={id:'thread',productId:'product',productRevision:1,revision:1,role:'buyer'};
+ let blocked=true,threadReads=0;
+ const ui=createProductIntegration({enabled:true,readStateEnabled:true,reconciledHistoryEnabled:true,blockEnabled:true,
+  ports:{blockState:()=>({ok:true,blocked,revision:1}),thread:()=>{threadReads++;return {ok:true,thread};}}});
+ ui.setSession(identity('buyer'));
+ await ui.restoreThread(thread.id);
+ assert.equal(threadReads,0);assert.equal(ui.snapshot().block.blocked,true);
+ blocked=false;await ui.restoreThread(thread.id);
+ assert.equal(threadReads,1);
+});
 test('Product privacy commands use scoped HTTP, hide history during retry, and retain unblock access',async()=>{
  const thread={id:'thread',productId:'product',productRevision:1,revision:2,role:'buyer'};
  const mutations=[],views=[];let blocked=false,deleted=false,reads=0,threadReads=0,blockStateAvailable=false;

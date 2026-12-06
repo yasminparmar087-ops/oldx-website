@@ -86,7 +86,7 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
    if(!session){command={status:'denied',canRetry:false};onPrivate(null);emit();return;}
    if(!id(threadId))return;
    clearReads();const version=epoch;
-   if(blockEnabled===true&&readStateEnabled&&reconciledHistoryEnabled&&typeof ports.changeBlock==='function'){
+   if(blockEnabled===true&&readStateEnabled&&reconciledHistoryEnabled){
     privacyThreadId=threadId;
     if(pending?.operation==='changeBlock'&&pending.body.threadId===threadId){emit();return;}
     await load('blockState',{threadId},r=>exact(r,['ok','blocked','revision'])&&r.ok===true&&

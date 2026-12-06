@@ -1,4 +1,4 @@
-import { buildStorePreviewLink } from './preview-share.mjs';
+import { buildPublicStoreLink, buildStorePreviewLink } from './preview-share.mjs';
 const safeText = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max && !/[<>\u0000-\u001f\u007f-\u009f]/u.test(value);
 const xml = value => value.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
 export function wrapCardText(value, size) {
@@ -46,12 +46,9 @@ export function buildPublicStoreCard({store,category,caption,pageUrl,origin}={})
     !Number.isSafeInteger(store.revision)||store.revision<1||!safeText(store.name,120)||
     !safeText(category,160)||!safeText(caption,160))return invalid;
   try {
-    const page=new URL(pageUrl),local=['127.0.0.1','localhost','[::1]'].includes(page.hostname);
-    if(page.origin!==origin||page.username||page.password||
-       (page.protocol!=='https:'&&!(page.protocol==='http:'&&local))||page.hash!=='#store-'+store.id)return invalid;
-    page.search='';
-    if(page.href.length>2048)return invalid;
-    return renderStoreCard({store,category,labels:{badge:'OLDX',caption},url:page.href,filename:`oldx-store-${store.id}.svg`});
+    const link=buildPublicStoreLink({pageUrl,origin,storeId:store.id});
+    if(!link.ok)return invalid;
+    return renderStoreCard({store,category,labels:{badge:'OLDX',caption},url:link.url,filename:`oldx-store-${store.id}.svg`});
   } catch {return invalid;}
 }
 

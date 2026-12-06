@@ -13,3 +13,17 @@ export function buildStorePreviewLink(input) {
     return page.href.length<=2048 ? {ok:true,url:page.href} : {ok:false,code:'INVALID_PREVIEW_LINK'};
   } catch { return {ok:false,code:'INVALID_PREVIEW_LINK'}; }
 }
+
+// The trusted storefront supplies the ID from its accepted public projection.
+export function buildPublicStoreLink({pageUrl,origin,storeId}={}) {
+  const invalid={ok:false,code:'INVALID_STORE_LINK'};
+  if(typeof storeId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(storeId))return invalid;
+  try {
+    const page=new URL(pageUrl), local=['127.0.0.1','localhost','[::1]'].includes(page.hostname);
+    if(page.origin!==origin||page.username||page.password||
+       (page.protocol!=='https:'&&!(page.protocol==='http:'&&local))||
+       page.hash!=='#store-'+storeId)return invalid;
+    page.search='';
+    return page.href.length<=2048?{ok:true,url:page.href}:invalid;
+  } catch { return invalid; }
+}

@@ -17,7 +17,7 @@ export function mountAccountDataRequests({root=document,enabled=false,execute,re
  const controls=find('[data-request-controls]'),status=find('[data-request-status]'),list=find('ul');
  const retry=find('[data-request-retry]'),next=find('[data-request-next]'),refresh=find('[data-request-refresh]');
  const buttons=[...panel.querySelectorAll('[data-request-type]')],listeners=[];
- let session=null,pending=null,cursor=null,commandBusy=false,listBusy=false;
+ let session=null,pending=null,cursor=null,commandBusy=false,listBusy=false,outcomeUnknown=false;
  function listen(node,type,handler){
   node.addEventListener(type,handler);listeners.push(()=>node.removeEventListener(type,handler));
  }
@@ -79,8 +79,13 @@ export function mountAccountDataRequests({root=document,enabled=false,execute,re
    if(result?.row){pending=null;notice(result.row.status);}
    else if(result?.code==='REQUEST_PENDING'){pending=null;notice('pending');}
    else if(result?.code==='STEP_UP_REQUIRED')notice('stepUp');
-   else if(result?.code){pending=null;notice('unavailable');}
-   else notice('unknown');
+   else if(result?.code){
+    if(!outcomeUnknown)pending=null;
+    notice(outcomeUnknown?'unknown':'unavailable');
+   }else{
+    outcomeUnknown=true;
+    notice('unknown');
+   }
    render();
   }
  });
@@ -90,6 +95,7 @@ export function mountAccountDataRequests({root=document,enabled=false,execute,re
   if(button.dataset.requestType==='deletion'&&!view.confirm(translate('account.requests.confirmDeletion')))return;
   let key;try{key=makeRequestId();}catch{}
   if(typeof key!=='string'||!/^[A-Za-z0-9_-]{16,128}$/.test(key)){notice('unavailable');return;}
+  outcomeUnknown=false;
   pending={type:button.dataset.requestType,idempotencyKey:key};
   directory.clear();
   create.load(pending);
@@ -98,7 +104,7 @@ export function mountAccountDataRequests({root=document,enabled=false,execute,re
  listen(refresh,'click',()=>loadPage());
  listen(next,'click',()=>loadPage(cursor));
  function clear(){
-  session=null;pending=null;create.clear();directory.clear();notice('unavailable');render();
+  session=null;pending=null;outcomeUnknown=false;create.clear();directory.clear();notice('unavailable');render();
  }
  listen(view,'pagehide',clear);
  clear();

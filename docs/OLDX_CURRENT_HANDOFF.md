@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 6 Dec 2026 — Step05 seven-target decision and account request retry
+
+The owner reconciled the seven reserved scaffold targets against complete project inventories and found no verified eligible reuse. The create-only scope remains seven empty resources, with provider-side bucket collision handling. The old authority receipt is outside the launcher window. A fresh receipt and six evidence-backed assessments are required before preparing the launcher approval. Independent security review and Node base remain HOLD. [Owner scope decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7458057832)
+
+Account request intake now keeps the original request key when a retry is rate limited after a lost acknowledgement. A focused local test verified that all attempts used the original key and the eventual acknowledgement unlocked the controls. The browser case now covers the same sequence. Product and Production remain OFF.
+
 ## 6 Dec 2026 — Mixed Inbox emulator regression and account-processing decisions
 
 Step 43 failed on both reviewed SHAs because the mixed Inbox acceptance expected a 404 from Product privacy even though its fixture explicitly enabled the route. The acceptance now separately verifies 404 with privacy disabled, 403 for non-sender deletion and foreign access, and successful sender deletion, replay and hide via the gated HTTP route. The existing reconciliation, stale-cursor and privacy assertions remain in use. The focused shared acceptance passed against the isolated SDK double. No runtime or rules changes. [Initial failed job](https://github.com/yasminparmar087-ops/oldx-website/actions/runs/47631458628/job/146024732273) · [Latest failed job](https://github.com/yasminparmar087-ops/oldx-website/actions/runs/47632691663/job/146028624646)

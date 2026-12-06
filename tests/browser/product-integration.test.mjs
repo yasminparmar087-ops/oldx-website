@@ -605,6 +605,7 @@ test('account request panel is opt-in and retries only the verified owner reques
      accountCalls.push({op,body});
      if(op==='list')return {status:200,body:{ok:true,items:[row],nextCursor:null}};
      if(accountCalls.length===1)throw new Error('Lost response');
+     if(accountCalls.length===2)return {status:429,body:{ok:false,error:{code:'RATE_LIMITED'}}};
      return {status:202,body:{ok:true,request:row}};
     }}});
    const panel=mountAccountDataRequests({...bridge.accountDataRequests,translate:key=>catalog.t(key),
@@ -624,9 +625,13 @@ test('account request panel is opt-in and retries only the verified owner reques
   await page.getByRole('button',{name:'Retry same request'}).click();
   await page.getByText('The outcome is unclear. Retry the same request.').waitFor();
   await page.getByRole('button',{name:'Retry same request'}).click();
+  await page.waitForFunction(()=>accountCalls.length===2);
+  await page.getByText('The outcome is unclear. Retry the same request.').waitFor();
+  assert.equal(await deletion.isDisabled(),true);
+  await page.getByRole('button',{name:'Retry same request'}).click();
   await page.getByText('Request received',{exact:true}).waitFor();
   const calls=await page.evaluate(()=>accountCalls);
-  assert.deepEqual(calls,[0,1].map(()=>({op:'create',body:{type:'deletion',idempotencyKey:'synthetic_account_request'}})));
+  assert.deepEqual(calls,[0,1,2].map(()=>({op:'create',body:{type:'deletion',idempotencyKey:'synthetic_account_request'}})));
   await page.getByRole('button',{name:'View requests'}).click();
   await page.locator('#accountDataRequests li').waitFor();
   assert.equal(await page.locator('#accountDataRequests li').textContent(),'Account deletion — Request received');

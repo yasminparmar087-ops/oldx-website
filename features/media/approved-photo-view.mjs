@@ -14,7 +14,23 @@ function mountPhotoView({enabled=false,root=document,container,readManifest,read
   if(meta.photos.some(p=>!p||typeof p.imageId!=='string'||!/^[A-Za-z0-9_-]{20,80}$/.test(p.imageId)||!id(p.derivativeId)||!Number.isSafeInteger(p.version)||p.version<1)||
      new Set(meta.photos.map(p=>p.imageId)).size!==meta.photos.length)throw Error('Invalid image');
   const photos=meta.photos.map(p=>({imageId:p.imageId,derivativeId:p.derivativeId,version:p.version}));
-  const result=await Promise.all(photos.map(async p=>{const result=await readBytes({...r,expectedPhotoRevision:meta.photoRevision,imageId:p.imageId},context),type=result?.headers?.['Content-Type'];if(result?.ok!==true||!(result.bytes instanceof Uint8Array)||result.bytes.length<1||result.bytes.length>3*1024*1024||!['image/webp','image/png','image/jpeg'].includes(type)||imageContentType(result.bytes)!==type)throw Error('Unavailable');return {bytes:new Uint8Array(result.bytes),type};}));
+  const batch=new AbortController();
+  const cancelBatch=()=>batch.abort();
+  context.signal.addEventListener('abort',cancelBatch,{once:true});
+  let result;
+  try{
+   result=await Promise.all(photos.map(async p=>{
+    const response=await readBytes({...r,expectedPhotoRevision:meta.photoRevision,imageId:p.imageId},{...context,signal:batch.signal});
+    const type=response?.headers?.['Content-Type'];
+    if(response?.ok!==true||!(response.bytes instanceof Uint8Array)||response.bytes.length<1||response.bytes.length>3*1024*1024||!['image/webp','image/png','image/jpeg'].includes(type)||imageContentType(response.bytes)!==type)throw Error('Unavailable');
+    return {bytes:new Uint8Array(response.bytes),type};
+   }));
+  }catch(error){
+   cancelBatch();
+   throw error;
+  }finally{
+   context.signal.removeEventListener('abort',cancelBatch);
+  }
   if(context.signal.aborted)throw Error('Cancelled media');
   const fresh=await readManifest(r,context);if(fresh?.ok!==true||fresh.parentId!==r.parentId||fresh.parentRevision!==r.expectedParentRevision||fresh.photoRevision!==meta.photoRevision||!Array.isArray(fresh.photos)||JSON.stringify(fresh.photos.map(p=>({imageId:p.imageId,derivativeId:p.derivativeId,version:p.version})))!==JSON.stringify(photos))throw Error('Revoked media');return result;
  },project:v=>Array.isArray(v)&&v.length?v:null,onChange:state=>{lastStatus=state.status;clear();status.textContent=state.status==='loading'?translate('media.loadingPhotos'):state.status==='ready'||state.status==='idle'?'':translate('media.deliveryUnavailable');element.setAttribute('aria-busy',String(state.status==='loading'));if(state.status==='ready')for(const row of state.snapshot){const image=root.createElement('img'),url=view.URL.createObjectURL(new Blob([row.bytes],{type:row.type}));urls.push(url);image.src=url;image.alt=translate('media.publicPreview');image.style.cssText='max-width:100%;height:auto;object-fit:contain';images.append(image);}}});

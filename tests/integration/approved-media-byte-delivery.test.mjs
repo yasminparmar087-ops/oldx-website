@@ -1,8 +1,36 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createApprovedMediaByteDelivery} from '../../scripts/approved-media-byte-delivery.mjs';
+import {mountApprovedPhotoView} from '../../features/media/approved-photo-view.mjs';
 const create=options=>createApprovedMediaByteDelivery({consumeRateLimit:()=>({allowed:true}),...options});
 const imageId='image_abcdefghijklmnopqrst',bytes=new Uint8Array([255,216,255,1]);
 const request={kind:'product',parentId:'product-1',expectedParentRevision:2,expectedPhotoRevision:1,imageId};
+
+test('a failed gallery photo cancels sibling byte delivery without rendering partial photos',async()=>{
+ const node=()=>({style:{},children:[],setAttribute(){},append(...rows){this.children.push(...rows);},
+  replaceChildren(){this.children=[];},remove(){}});
+ const root=Object.assign(new EventTarget(),{createElement:node,defaultView:new EventTarget()});
+ let reads=0,manifests=0,siblingAborted=false;
+ const other='image_zyxwvutsrqponmlkjihg';
+ const gallery=mountApprovedPhotoView({enabled:true,root,
+  readManifest:async()=>{manifests++;return {ok:true,parentId:request.parentId,parentRevision:2,
+   photoRevision:1,photos:[imageId,other].map(id=>({imageId:id,derivativeId:id,version:1}))};},
+  readBytes:async ({imageId:requested},{signal})=>{
+   reads++;
+   if(requested===imageId)return {ok:false};
+   return new Promise((_,reject)=>signal.addEventListener('abort',()=>{
+    siblingAborted=true;reject(new Error('Cancelled'));
+   },{once:true}));
+  }});
+ try{
+  gallery.setScope({kind:request.kind,parentId:request.parentId,expectedParentRevision:2});
+  await new Promise(setImmediate);
+  assert.equal(reads,2);
+  assert.equal(siblingAborted,true);
+  assert.equal(manifests,1);
+  assert.equal(gallery.element.children[0].textContent,'media.deliveryUnavailable');
+  assert.deepEqual(gallery.element.children[1].children,[]);
+ }finally{gallery.destroy();}
+});
 function fixture(options={}){
  let active=true,version=1,reads=0;const contract={publicPhotos:async()=>({ok:true,parentId:request.parentId,parentRevision:2,photoRevision:1,photos:active?[{imageId,derivativeId:'approved-1',version}]:[]})};
  const reader=async r=>{reads++;assert.equal(r.maxBytes,3*1024*1024);return {derivativeId:r.derivativeId,version:r.version,contentType:'image/jpeg',bytes};};

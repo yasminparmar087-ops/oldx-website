@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 6 Dec 2026 — Step08/09 Provider message deletion
+
+Provider Chat now connects the sender's confirmed **Delete for everyone** action to the existing scoped visibility command. The action requires an explicit opt-in on top of reconciled read state and visibility. It clears the displayed history during the mutation and reuses the request ID on an uncertain retry. The existing server transaction still authorizes the sender, tombstones the message and invalidates both inbox inventories. English, Gujarati and Hindi copy is included. Focused Provider client, server parity and locale suites passed. The browser acceptance adds cancellation, sender-only control, disappearance after server reread and default-OFF coverage. The V3.8 reference checksum verified.
+
+Existing Provider hosted identity/repository acceptance, Product Chat privacy wiring, media custody, live Admin/privacy verification and real-device acceptance remain open. No hosted capability was enabled. Step05 independent review, exact staging authority evidence, Node base and hosted exit remain gated. Product and Production OFF. [Master roadmap](OLDX_SINGLE_EXECUTION_PLAN_2026-11-13.md)
+
 ## 6 Dec 2026 — Step07 trusted catalogue controls
 
 The existing Store page now searches, filters by category and availability, and sorts the accepted current product page. Search handles normalized Unicode, price order uses exact public prices, and the default preserves server order. Controls label the page scope and clear when the storefront is lost. Browsing later pages still uses the existing server cursor. No extra reads are made by filter changes. English, Gujarati and Hindi copy is included. The V3.8 checksum verified. Focused catalogue, locale and static package suites passed locally. The existing 320px Gujarati browser journey covers sorting, combined filters and no extra reads in normal CI.

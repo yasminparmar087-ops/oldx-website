@@ -41,12 +41,12 @@ for(const locale of ['gu','hi','en'])test('Provider privacy controls use scoped 
    const {createFirebaseMarketplaceIntegration}=await import('/features/marketplace/firebase-integration.mjs');
    const catalog=await (await import('/features/i18n/i18n.mjs')).loadTranslator(locale);
    const user={uid:'buyer',getIdToken:async()=> 'buyer.fixture.token'};
-   let observe,session,hidden=false,blocked=false;
+   let observe,session,hidden=false,deleted=false,blocked=false;
    const auth={app:{options:{projectId:'oldx-staging'}},currentUser:user,onIdTokenChanged(fn){observe=fn;return ()=>{};}};
-   window.hideCalls=[];window.blockCalls=[];window.invalidationEvents=0;
+   window.hideCalls=[];window.deleteCalls=[];window.blockCalls=[];window.invalidationEvents=0;
    document.addEventListener('oldx:chat-read-state-changed',()=>invalidationEvents++);
    const bridge=createFirebaseMarketplaceIntegration({enabled:true,auth,makeSessionId:()=> 'scope',
-    onSession:value=>session=value,providerVisibilityEnabled:true,providerBlockEnabled:true,providerReadStateEnabled:true,
+    onSession:value=>session=value,providerVisibilityEnabled:true,providerDeleteForEveryoneEnabled:locale==='gu',providerBlockEnabled:true,providerReadStateEnabled:true,
     providerReconciledHistoryEnabled:true,sendProviderConversation:async(op,body,{credential})=>{
      if(credential!=='buyer.fixture.token')throw Error('Missing scoped credential');
      if(op==='blockState')return {status:200,body:{ok:true,blocked,revision:2}};
@@ -57,9 +57,13 @@ for(const locale of ['gu','hi','en'])test('Provider privacy controls use scoped 
      }
      if(op==='read')return {status:200,body:{ok:true,
       thread:{providerId:'provider',enquiryId:'enquiry',service:'Repair',revision:2,enquiryRevision:0,generation:1,role:'buyer',canSend:!blocked},
-      messages:[...(hidden?[]:[{sequence:1,role:'provider',text:'ખાનગી संदेश'}]),{sequence:2,role:'provider',text:'Old visible message'}],
+      messages:[...(hidden?[]:[{sequence:1,role:'provider',text:'ખાનગી संदेश'}]),...(deleted?[]:[{sequence:2,role:'buyer',text:'Old visible message'}])],
       throughSequence:2,hasMore:false,readReceipt:blocked?null:'signed'}};
      if(op==='acknowledge')return {status:200,body:{ok:true,status:'unchanged',readSequence:1}};
+     if(op==='changeVisibility'&&body.action==='delete_for_everyone'){
+      deleteCalls.push(body);deleted=true;
+      return {status:200,body:{ok:true,status:'changed'}};
+     }
      hideCalls.push(body);
      if(hideCalls.length===1){hidden=true;throw Error('Lost acknowledgement');}
      return {status:200,body:{ok:true,status:'replayed'}};
@@ -100,6 +104,18 @@ for(const locale of ['gu','hi','en'])test('Provider privacy controls use scoped 
   assert.deepEqual(mutations.map(({expectedBlocked,blocked})=>[expectedBlocked,blocked]),[[false,true],[false,true],[true,false]]);
   assert.match(await page.locator('#messages').textContent(),/Old visible message/);
   assert.equal(await page.locator('#draftForm').isVisible(),true);
+  const remove=page.getByRole('button',{name:catalog['market.provider.deleteMessageForEveryone'],exact:true});
+  if(locale==='gu'){
+   assert.equal(await remove.count(),1);
+   page.once('dialog',dialog=>dialog.dismiss());
+   await remove.click();
+   assert.equal(await page.evaluate(()=>deleteCalls.length),0);
+   page.once('dialog',dialog=>dialog.accept());
+   await remove.click();
+   await page.waitForFunction(()=>deleteCalls.length===1&&binding.model.snapshot().status==='ready');
+   assert.equal(await page.evaluate(()=>deleteCalls[0].sequence),2);
+   assert.doesNotMatch(await page.locator('#messages').textContent(),/Old visible message/);
+  }else assert.equal(await remove.count(),0);
   await page.evaluate(()=>logoutFixture());
   assert.equal(await block.count(),0);
   assert.equal(await page.locator('#messages').textContent(),'');

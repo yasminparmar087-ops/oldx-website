@@ -559,6 +559,8 @@ export default Object.freeze({
   "market.provider.reloadHistory": "પૂછપરછ ફરી લોડ કરો",
   "market.provider.block": "ભાગીદારને બ્લોક કરો",
   "market.provider.unblock": "ભાગીદારને અનબ્લોક કરો",
+  "market.provider.deleteMessageForEveryone": "બધા માટે કાઢો",
+  "market.provider.confirmDeleteMessageForEveryone": "બંને સહભાગીઓ માટે આ સંદેશ કાઢી નાખવો છે?",
   "market.provider.hideMessage": "મારા માટે સંદેશ છુપાવો",
   "market.provider.sendMessage": "સંદેશ મોકલો",
   "market.provider.messages": "ખાનગી સંદેશાઓ",

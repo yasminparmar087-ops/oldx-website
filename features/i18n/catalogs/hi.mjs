@@ -559,6 +559,8 @@ export default Object.freeze({
   "market.provider.reloadHistory": "पूछताछ फिर लोड करें",
   "market.provider.block": "प्रतिभागी को ब्लॉक करें",
   "market.provider.unblock": "प्रतिभागी को अनब्लॉक करें",
+  "market.provider.deleteMessageForEveryone": "सभी के लिए हटाएँ",
+  "market.provider.confirmDeleteMessageForEveryone": "यह संदेश दोनों प्रतिभागियों के लिए हटाएँ?",
   "market.provider.hideMessage": "मेरे लिए संदेश छिपाएँ",
   "market.provider.sendMessage": "संदेश भेजें",
   "market.provider.messages": "निजी संदेश",

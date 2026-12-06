@@ -25,7 +25,32 @@ export function mountProviderConversation({root=document,enabled=false,audience=
  $('trustedConversationControls').hidden=false;$('recoverConversation').hidden=true;
  $('messageDraft').maxLength=textMessaging?2000:400;
  function clear(){selected=null;$('messages').replaceChildren();$('conversationService').textContent='';$('messageDraft').value='';$('draftPreview').textContent='';$('draftPreview').hidden=true;}
- function history(value){$('messages').replaceChildren();for(const event of (textMessaging?value.messages.map(m=>({actor:m.role,text:m.text,sequence:m.sequence})):value.events)){const li=root.createElement('li'),actor=root.createElement('strong'),text=root.createElement('p');actor.textContent=translate('conversation.'+event.actor);text.textContent=event.text??translate('inbox.state.'+event.status.replaceAll('-','_'));li.append(actor,text);if(textMessaging&&messaging.visibilityEnabled===true){const hide=root.createElement('button');hide.type='button';hide.className='secondary';hide.textContent=translate('market.provider.hideMessage');hide.disabled=model.snapshot().mutationBlocked;hide.addEventListener('click',()=>afterMutation(()=>model.hideMessage(event.sequence)));li.append(hide);}$('messages').append(li);}}
+ function history(value){
+  const messages=$('messages'),blocked=model.snapshot().mutationBlocked;
+  messages.replaceChildren();
+  const events=textMessaging?value.messages.map(m=>({actor:m.role,text:m.text,sequence:m.sequence})):value.events;
+  for(const event of events){
+   const li=root.createElement('li'),actor=root.createElement('strong'),text=root.createElement('p');
+   actor.textContent=translate('conversation.'+event.actor);
+   text.textContent=event.text??translate('inbox.state.'+event.status.replaceAll('-','_'));
+   li.append(actor,text);
+   if(textMessaging&&messaging.visibilityEnabled===true){
+    const addAction=(key,work)=>{
+     const button=root.createElement('button');button.type='button';button.className='secondary';
+     button.textContent=translate(key);button.disabled=blocked;
+     button.addEventListener('click',work);li.append(button);
+    };
+    addAction('market.provider.hideMessage',()=>afterMutation(()=>model.hideMessage(event.sequence)));
+    if(messaging.deleteForEveryoneEnabled===true&&event.actor===value.thread.role){
+     addAction('market.provider.deleteMessageForEveryone',()=>{
+      if(selected===value&&view.confirm(translate('market.provider.confirmDeleteMessageForEveryone')))
+       return afterMutation(()=>model.deleteMessageForEveryone(event.sequence));
+     });
+    }
+   }
+   messages.append(li);
+  }
+ }
  function render(state){
   const busy=state.status==='loading',ready=!!selected;
   $('conversation').hidden=!ready;$('conversationLoading').hidden=!busy;

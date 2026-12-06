@@ -35,3 +35,31 @@ test('Provider block-state reply cannot revive controls or history after logout'
  assert.equal(model.snapshot().block,null);
  await model.changeBlock();assert.equal(reads,0);
 });
+
+test('Provider delete for everyone is opt-in, sender-scoped, and retries the same request',async()=>{
+ for(const deleteForEveryoneEnabled of [false,true]){
+  const calls=[],views=[];
+  const model=createServiceConversationIntegration({enabled:true,readStateEnabled:true,reconciledHistoryEnabled:true,
+   visibilityEnabled:true,deleteForEveryoneEnabled,makeRequestId:()=> 'delete-once',onPrivate:view=>views.push(view),
+   execute(op,body){
+    if(op==='read')return {ok:true,thread,messages:[
+     {sequence:1,role:'provider',text:'Received message'},
+     {sequence:2,role:'buyer',text:'Sent message'},
+    ],throughSequence:20,hasMore:true,readReceipt:'signed'};
+    calls.push({op,body});
+    return calls.length===1?{ok:false,code:'OUTCOME_UNKNOWN'}:{ok:true,status:'replayed'};
+   }});
+  model.setSession({uid:'buyer',sessionId:'scope'});model.select('provider','buyer');await model.detail('enquiry');
+  await model.deleteMessageForEveryone(1);
+  await model.deleteMessageForEveryone(21);
+  assert.equal(calls.length,0);
+  await model.deleteMessageForEveryone(2);
+  if(!deleteForEveryoneEnabled){assert.equal(calls.length,0);continue;}
+  assert.equal(model.snapshot().canRetry,true);assert.equal(views.at(-1),null);
+  await model.retry();
+  assert.deepEqual(calls,[0,1].map(()=>({op:'changeVisibility',body:{
+   providerId:'provider',enquiryId:'enquiry',expectedRevision:21,sequence:2,
+   action:'delete_for_everyone',requestId:'delete-once',
+  }})));
+ }
+});

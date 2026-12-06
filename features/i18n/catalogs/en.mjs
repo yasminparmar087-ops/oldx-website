@@ -557,6 +557,8 @@ export default Object.freeze({
   "market.provider.reloadHistory": "Reload enquiry",
   "market.provider.block": "Block participant",
   "market.provider.unblock": "Unblock participant",
+  "market.provider.deleteMessageForEveryone": "Delete for everyone",
+  "market.provider.confirmDeleteMessageForEveryone": "Delete this message for both participants?",
   "market.provider.hideMessage": "Hide message for me",
   "market.provider.sendMessage": "Send message",
   "market.provider.messages": "Private messages",

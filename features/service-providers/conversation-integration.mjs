@@ -5,7 +5,7 @@ import {normalizeMessageDraft} from '../chat/message-text.mjs';
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
 // Message lifecycle only, not another enquiry state machine. No SDK, token,
 // transport, private-text storage or auth grant. All ports are explicit and off.
-export function createServiceConversationIntegration({enabled=false,readStateEnabled=false,reconciledHistoryEnabled=false,visibilityEnabled=false,blockEnabled=false,execute,onAcknowledged=()=>{},onVisibilityChanged=()=>{},onChange=()=>{},onPrivate=()=>{},makeRequestId=()=>globalThis.crypto.randomUUID(),timeoutMs=5000}={}){
+export function createServiceConversationIntegration({enabled=false,readStateEnabled=false,reconciledHistoryEnabled=false,visibilityEnabled=false,deleteForEveryoneEnabled=false,blockEnabled=false,execute,onAcknowledged=()=>{},onVisibilityChanged=()=>{},onChange=()=>{},onPrivate=()=>{},makeRequestId=()=>globalThis.crypto.randomUUID(),timeoutMs=5000}={}){
  let session=null,providerId=null,enquiryId=null,role='buyer',online=true,epoch=0,reader=null,blockReader=null,block=null,command=null,pending=null,view=null,status=enabled?'idle':'disabled';
  const ack=createReadAcknowledgement({enabled:enabled===true&&readStateEnabled===true,timeoutMs,execute:(body,ctx)=>execute('acknowledge',body,{...ctx,session:session&&{...session}}),onAcknowledged,onChange:()=>emit()});
  const same=()=>pending&&pending.body.providerId===providerId&&pending.body.enquiryId===enquiryId;
@@ -37,6 +37,14 @@ export function createServiceConversationIntegration({enabled=false,readStateEna
    else {status='unknown';emit();return;}emit();
   }});return command.load({});
  }
+ function changeVisibility(sequence,action){
+  if(!enabled||!session||!online||visibilityEnabled!==true||!readStateEnabled||!reconciledHistoryEnabled||pending||status!=='ready')return Promise.resolve();
+  const message=view?.messages.find(m=>m.sequence===sequence);
+  if(!message||(action==='delete_for_everyone'&&(deleteForEveryoneEnabled!==true||message.role!==view.thread.role)))return Promise.resolve();
+  let requestId;try{requestId=makeRequestId();}catch{}if(!id(requestId))return Promise.resolve();
+  pending={operation:'changeVisibility',body:{providerId,enquiryId,expectedRevision:view.thread.revision,requestId,sequence,action}};
+  clearView();ack.clear();return dispatch();
+ }
  return Object.freeze({snapshot,acknowledgeVisible:()=>view?.readReceipt?ack.accept({providerId,enquiryId,readReceipt:view.readReceipt},view.throughSequence??view.messages.at(-1)?.sequence):Promise.resolve(),retryReadAcknowledgement:()=>ack.retry(),clear:()=>invalidate(true),changeScope:()=>invalidate(),
   setSession(value){const next=value&&id(value.uid)&&id(value.sessionId)?{uid:value.uid,sessionId:value.sessionId}:null;if(JSON.stringify(session)!==JSON.stringify(next)){invalidate(true);session=next;}},
   select(value,audience='buyer'){invalidate();providerId=id(value)?value:null;role=['buyer','provider'].includes(audience)?audience:'buyer';},
@@ -60,11 +68,8 @@ export function createServiceConversationIntegration({enabled=false,readStateEna
    pending={operation:'changeBlock',body:{providerId,enquiryId,expectedRevision:block.revision,requestId,expectedBlocked:block.blocked,blocked:!block.blocked}};
    block=null;clearView();ack.clear();return dispatch();
   },
-  hideMessage(sequence){
-   if(!enabled||!session||!online||visibilityEnabled!==true||!readStateEnabled||!reconciledHistoryEnabled||pending||status!=='ready'||!view?.messages.some(m=>m.sequence===sequence))return Promise.resolve();
-   let requestId;try{requestId=makeRequestId();}catch{}if(!id(requestId))return Promise.resolve();
-   pending={operation:'changeVisibility',body:{providerId,enquiryId,expectedRevision:view.thread.revision,requestId,sequence,action:'hide_for_self'}};
-   clearView();ack.clear();return dispatch();
-  },retry:()=>pending?dispatch():ack.retry()
+  hideMessage:sequence=>changeVisibility(sequence,'hide_for_self'),
+  deleteMessageForEveryone:sequence=>changeVisibility(sequence,'delete_for_everyone'),
+  retry:()=>pending?dispatch():ack.retry()
  });
 }

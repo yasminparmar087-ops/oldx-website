@@ -2,11 +2,15 @@
 
 ## 6 Dec 2026 — Storage effective verification HOLD
 
+Freeze the eleven failed or inconclusive Storage/build diagnostics. The owner-local error messages and full condition explanations are the remaining source of a specific correction. No more diagnostic calls without a retained result establishing the precise defect and a supported remedy. Effective Storage isolation and legacy build-create access remain HOLD. Independently continue the existing synthetic Media fixture and producer selection, offline digest and manifest preparation, and mandatory trusted Product, Store, Provider, Chat and media source fixes. Population, mounted Config/Trust values, independent signing, authenticated Node base and hosted acceptance keep their own gates.
+
 The legacy builder's conditional policy delta remains verified. Do not replay or roll it back. The retained follow-up returned two bucket HTTP 200 conditional/PAB unknowns, eight object HTTP 400 INVALID_ARGUMENT responses, and one build-create HTTP 403 PERMISSION_DENIED. Inspect the owner-local error messages and condition explanations offline. The pinned CEL excludes both exact bucket identities and their object prefixes and leaves the project branch applicable. This is policy evidence. Effective isolation and retained build-create access still require evidence.
 
 If missing bucket resource context is confirmed and a condition-only result is useful, the supported Troubleshooter input is the exact bucket with explicit resource service, name and type. Context does not resolve hidden PAB evidence. Hold rejected object tuples until their exact API errors establish a supported correction. Build-create is evaluated on the project. A caller authorization error requires existing authorized evidence rather than another request under the same access. No policy change, uploads or builds. [Owner follow-up](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7463817740) · [Troubleshooter condition context](https://docs.cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot#ConditionContext)
 
 Authenticated photo uploads now recheck scope after the initial progress notification. A cancellation there stops dispatch and leaves the request key available for a clean retry. The focused regression passed. V3.8 checksum matched. Step05 ACTIVE. Node and normal V2 security HOLD. Product and Production OFF.
+
+A superseded photo selection's delayed file-read failure now leaves the newer selection's status intact. The focused stale-read regression passed.
 
 ## 6 Dec 2026 — Legacy builder policy update complete
 

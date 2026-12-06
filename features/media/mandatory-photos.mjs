@@ -18,7 +18,7 @@ export function createMandatoryPhotos({enabled=false,kind,upload,recover,makeReq
   const version=epoch,selection=++selectionVersion,staged=[];
   try{for(const file of selected){if(!file||typeof file.arrayBuffer!=='function'||!['image/jpeg','image/png','image/webp'].includes(file.type)||!Number.isSafeInteger(file.size)||file.size<1||file.size>policy.bytes)throw new Error('Invalid file');const bytes=new Uint8Array(await file.arrayBuffer());if(bytes.length!==file.size||typeOf(bytes)!==file.type)throw new Error('Invalid signature');if(version!==epoch||selection!==selectionVersion)return false;staged.push({key:'photo-'+(++sequence),bytes,contentType:file.type,preview:null,status:'selected',progress:0,imageId:null,requestId:null,reader:null,file});}
    if(version!==epoch||selection!==selectionVersion||items.length+staged.length>policy.count)return false;for(const item of staged){item.preview=createPreview(item.file);delete item.file;}items.push(...staged);changed=true;error=null;emit();return true;
-  }catch{for(const item of staged)dispose(item);if(version===epoch){error='invalid';emit();}return false;}
+  }catch{for(const item of staged)dispose(item);if(version===epoch&&selection===selectionVersion){error='invalid';emit();}return false;}
  }
  async function send(key){
   const item=items.find(i=>i.key===key);if(!online){error='offline';emit();return false;}if(!enabled||!scope||!item||['uploading','uploaded'].includes(item.status)||typeof upload!=='function')return false;

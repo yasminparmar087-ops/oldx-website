@@ -5,6 +5,18 @@ const scope={uid:'owner',sessionId:'session',parentId:'parent',revision:1},image
 const bytes=new Uint8Array(Buffer.from('RIFF0000WEBPsynthetic'));
 const request={requestId:'request-1',kind:'product',parentId:'parent',expectedParentRevision:1,contentType:'image/webp',bytes};
 const identity=s=>({...s,token:'synthetic.token.only'}),ok={status:200,body:{ok:true,state:'quarantined',imageId,revision:2,parentRevision:1}};
+test('a late file read failure does not replace the current photo selection status',async()=>{
+ const model=createMandatoryPhotos({enabled:true,kind:'product'});
+ model.setScope(scope);
+ let rejectRead;
+ const stale=model.select([{type:'image/webp',size:bytes.length,
+  arrayBuffer:()=>new Promise((_,reject)=>{rejectRead=reject;})}]);
+ assert.equal(await model.select([{type:'image/webp',size:bytes.length,arrayBuffer:async()=>bytes}]),true);
+ rejectRead(new Error('stale read failed'));
+ assert.equal(await stale,false);
+ assert.equal(model.snapshot().status,'selected');
+ assert.equal(model.snapshot().items.length,1);
+});
 test('unknown upload retries resolve durable status with same key, no second dispatch',async()=>{
  let sends=0,reads=0;const p=createAuthenticatedPhotoClient({enabled:true,getToken:async s=>identity(s),sendUpload:async()=>{sends++;return {status:202,body:{retrySameRequest:true}};},sendCommand:async(op,r)=>{reads++;assert.equal(op,'status');assert.equal(r.requestId,'request-1');return ok;}});p.setScope(scope);
  assert.equal((await p.upload(request)).ok,false);assert.deepEqual(await p.upload(request),{ok:true,state:'quarantined',imageId});assert.equal(sends,1);assert.equal(reads,1);

@@ -72,8 +72,10 @@ export async function mixedInboxHandlersAcceptance({ sdk, db, seed, verifyFireba
     }),
     consumeRateLimit: () => ({ allowed: true })
   };
-  const listings = createProductConversationHttp({ ...options, createRepository: ({ authenticate }) =>
-    createIsolatedProductConversationRepository({ ...product.base, ...options, authenticate }) });
+  const listingOptions = { ...options, createRepository: ({ authenticate }) =>
+    createIsolatedProductConversationRepository({ ...product.base, ...options, authenticate }) };
+  const listings = createProductConversationHttp(listingOptions);
+  const defaultListings = createProductConversationHttp({ ...listingOptions, legacyMutationsEnabled: false });
   const providers = createProviderConversationHttp({ ...options, createRepository: ({ authenticate }) =>
     createProviderConversationRepository({ ...service.base, ...options, authenticate }) });
   const inbox = createTrustedInboxHttp({ ...options, createRepository: ({ authenticate }) =>
@@ -188,12 +190,9 @@ export async function mixedInboxHandlersAcceptance({ sdk, db, seed, verifyFireba
   const preDelete = await assertMixedPages(2);
   const beforeDelete = await ok(listings, buyer, 'read', { threadId, ...history, expectedRevision: 4 });
   const deletion = { threadId, expectedRevision: 4, requestId: 'product-delete', sequence: 4, action: 'delete_for_everyone' };
-  const listingRepository = uid => createIsolatedProductConversationRepository({
-    ...product.base, ...options, authenticate: () => ({ uid })
-  });
-  const listingMaintenance = listingRepository(buyer);
-  assert.equal((await listingMaintenance.changeVisibility(deletion)).code, 'DENIED');
-  assert.equal((await listingRepository(outsider).changeVisibility(deletion)).code, 'DENIED');
+  assert.equal((await call(defaultListings, seller, 'changeVisibility', deletion)).status, 404);
+  assert.equal((await call(listings, buyer, 'changeVisibility', deletion)).status, 403);
+  assert.equal((await call(listings, outsider, 'changeVisibility', deletion)).status, 403);
   const cursor = continuation(preDelete);
   assert.equal((await call(inbox, seller, 'page', cursor)).body.error.code, 'CURSOR_INVALID');
   assert.equal((await call(inbox, buyer, 'page', { ...cursor, cursor: 'invalid-signature' })).body.error.code, 'CURSOR_INVALID');
@@ -205,9 +204,8 @@ export async function mixedInboxHandlersAcceptance({ sdk, db, seed, verifyFireba
   try {
     // The old page query must complete before deletion changes the head generation.
     await Promise.race([started, concurrent.then(() => assert.fail('Continuation completed before the mutation'))]);
-    const author = listingRepository(seller);
-    assert.equal((await author.changeVisibility(deletion)).status, 'changed');
-    assert.equal((await author.changeVisibility(deletion)).status, 'replayed');
+    assert.deepEqual(await ok(listings, seller, 'changeVisibility', deletion), { ok: true, status: 'changed' });
+    assert.deepEqual(await ok(listings, seller, 'changeVisibility', deletion), { ok: true, status: 'replayed' });
   } finally {
     resumePage();
   }
@@ -247,9 +245,7 @@ export async function mixedInboxHandlersAcceptance({ sdk, db, seed, verifyFireba
   await ok(listings, seller, 'send', { threadId, expectedRevision: 4, requestId: 'product-new', text: 'Hide this unread message' });
   assert.equal((await page(buyer)).totalUnread, 1);
   const hide = { threadId, expectedRevision: 5, requestId: 'product-hide', sequence: 5, action: 'hide_for_self' };
-  assert.equal((await call(listings, buyer, 'changeVisibility', hide)).status, 404);
-  // Product privacy remains available only through the isolated repository.
-  assert.equal((await listingMaintenance.changeVisibility(hide)).status, 'changed');
+  assert.deepEqual(await ok(listings, buyer, 'changeVisibility', hide), { ok: true, status: 'changed' });
   await client.refresh();
   assert.equal(client.snapshot().status, 'unavailable');
   assert.equal(client.snapshot().totalUnread, null);

@@ -33,7 +33,7 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
   commandRead?.clear();commandRead=null;clearReads();emit();
  }
  async function load(channel,request,project){
-  if(!enabled||!online||typeof ports[channel]!=='function')return;readers.get(channel)?.clear();const version=epoch;
+  if(!enabled||!online||typeof ports[channel]!=='function')return false;readers.get(channel)?.clear();const version=epoch;
   const reader=createBoundedRead({timeoutMs,read:(r,context)=>ports[channel](r,{...context,session:session&&{...session}}),project,onChange:state=>{if(version!==epoch)return;statuses[channel]=state.status;
    if(channel==='list'){items=state.status==='ready'?state.snapshot.items:[];nextCursor=state.status==='ready'?state.snapshot.nextCursor:null;}
    if(channel==='detail'){detail=state.status==='ready'?state.snapshot.profile:null;privateThread=null;onPrivate(null);}
@@ -42,7 +42,8 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
    if(channel==='thread'){privateThread=state.status==='ready'?state.snapshot.thread:null;onPrivate(null);}
    if(channel==='blockState')block=state.status==='ready'?state.snapshot:null;
    if(channel==='read'){delivery=state.status==='ready'?state.snapshot:null;historyAfter=state.status==='ready'?(state.snapshot.throughSequence??state.snapshot.messages.at(-1)?.sequence??0):0;historyHasMore=state.status==='ready'&&state.snapshot.hasMore;privateThread=state.status==='ready'?state.snapshot.thread:null;onPrivate(state.status==='ready'?state.snapshot:null);}
-   emit();}});readers.set(channel,reader);return reader.load(request);
+   emit();}});readers.set(channel,reader);await reader.load(request);
+  return version===epoch&&readers.get(channel)===reader&&statuses[channel]==='ready';
  }
  async function dispatch(){
   if(!pending||!session||!online||!enabled||command.status==='loading')return;const envelope=pending,version=epoch;const identity={...session};
@@ -104,7 +105,7 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
   archive(){return owner?write('archive',{id:owner.id,expectedRevision:owner.revision}):Promise.resolve();},
   nextPage(){return nextCursor?this.discover({category:lastCategory,cursor:nextCursor}):Promise.resolve();},
   discover({category='',cursor=null}={}){readers.get('owner')?.clear();readers.delete('owner');delete statuses.owner;lastCategory=category;readers.get('detail')?.clear();readers.get('read')?.clear();detail=null;privateThread=null;onPrivate(null);return load('list',{kind:'product',limit:12,category,storeId:null,cursor},r=>{if(!r?.ok||!Array.isArray(r.items)||r.items.length>12||r.nextCursor!==null&&(typeof r.nextCursor!=='string'||r.nextCursor.length>1024))return null;const values=r.items.map(projectProduct);return values.every(Boolean)?{items:values,nextCursor:r.nextCursor}:null;});},
-  openProduct(productId){readers.get('owner')?.clear();readers.delete('owner');delete statuses.owner;readers.get('read')?.clear();if(!id(productId))return Promise.resolve();return load('detail',{kind:'product',id:productId},r=>{const p=projectProduct(r?.profile);return r?.ok===true&&p?.id===productId?{profile:p}:null;});},
+  openProduct(productId){readers.get('owner')?.clear();readers.delete('owner');delete statuses.owner;readers.get('read')?.clear();if(!id(productId))return Promise.resolve(false);return load('detail',{kind:'product',id:productId},r=>{const p=projectProduct(r?.profile);return r?.ok===true&&p?.id===productId?{profile:p}:null;});},
   enquire(text){const normalized=normalizeMessageDraft(text);return detail&&normalized?write('open',{productId:detail.id,expectedProductRevision:detail.revision,text:normalized}):Promise.resolve();},
   reply(text){const normalized=normalizeMessageDraft(text);return privateThread&&allowsThread(privateThread.id)&&normalized?write('send',{threadId:privateThread.id,expectedRevision:privateThread.revision,text:normalized}):Promise.resolve();},
   hideMessage:sequence=>changeVisibility(sequence,'hide_for_self'),

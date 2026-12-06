@@ -1,6 +1,27 @@
+import {mountUnifiedInbox} from '../../features/chat/unified-inbox-dom.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {createUnifiedInbox,projectUnifiedInboxPage} from '../../features/chat/unified-inbox.mjs';import {createReadAcknowledgement} from '../../features/chat/read-acknowledgement.mjs';import {createServiceConversationIntegration} from '../../features/service-providers/conversation-integration.mjs';import {createProductIntegration} from '../../features/marketplace/product-integration.mjs';
 export const row=(n=1)=>({kind:n%2?'product':'provider',threadId:'room'+n,providerId:n%2?null:'provider',title:'મૂળ हिन्दी '+n,preview:'<img src=x onerror=alert(1)>',unreadCount:1,readSequence:0,lastSequence:1,lastMessageAtMillis:1000-n});
 export const page=(items=[row()],extra={})=>({ok:true,items,nextCursor:null,snapshotId:'snapshot-one',totalUnread:50,...extra});
+test('a replaced Inbox row cannot open a conversation after account switch',async()=>{
+ const node=()=>Object.assign(new EventTarget(),{dataset:{},style:{},children:[],
+  replaceChildren(){this.children=[];},append(...children){this.children.push(...children);},setAttribute(){}});
+ const nodes={inboxConversationsList:node(),productInboxNext:node()};
+ const root=Object.assign(new EventTarget(),{getElementById:id=>nodes[id],createElement:node,
+  documentElement:{dataset:{}},defaultView:Object.assign(new EventTarget(),{CustomEvent:class extends Event{}})});
+ const opened=[];
+ let current=page([row(1)]);
+ const inbox=mountUnifiedInbox({root,enabled:true,loadPage:()=>current,openConversation:value=>opened.push(value)});
+ try{
+  await inbox.setSession({uid:'first',sessionId:'one'});
+  const stale=nodes.inboxConversationsList.children[0];
+  current=page([row(2)]);
+  await inbox.setSession({uid:'next',sessionId:'two'});
+  stale.dispatchEvent(new Event('click'));
+  assert.deepEqual(opened,[]);
+  nodes.inboxConversationsList.children[0].dispatchEvent(new Event('click'));
+  assert.deepEqual(opened,[{kind:'provider',threadId:'room2',providerId:'provider'}]);
+ }finally{inbox.destroy();}
+});
 test('unified inbox bounds pages, exact total, duplicate requests, refresh, offline and stale sessions',async()=>{let calls=0,release;const m=createUnifiedInbox({enabled:true,loadPage:()=>{calls++;return new Promise(r=>release=r);}});m.setSession({uid:'a',sessionId:'one'});const p=m.refresh();m.refresh();await Promise.resolve();assert.equal(calls,1);release(page());await p;assert.equal(m.snapshot().totalUnread,50);assert.equal(m.snapshot().items.length,1);const old=m.refresh();await Promise.resolve();m.setSession({uid:'b',sessionId:'two'});release(page());await old;assert.equal(m.snapshot().totalUnread,null);assert.deepEqual(m.snapshot().items,[]);m.setOnline(false);await m.refresh();assert.equal(calls,2);assert.equal(createUnifiedInbox().snapshot().status,'disabled');});
 test('malformed, duplicate, unordered, legacy unknown and private extra rows cannot masquerade as trusted unread counts',()=>{assert.ok(projectUnifiedInboxPage(page()));for(const v of [page([row(),row()]),page([row(2),row(1)]),page([{...row(),unreadCount:null}]),page([{...row(),ownerUid:'private'}]),page([row()],{totalUnread:0}),page([row()],{nextCursor:'partial'}),page([row()],{totalUnread:NaN})])assert.equal(projectUnifiedInboxPage(v),null);const contaminated=row();Object.defineProperty(contaminated,'title',{get(){throw Error('getter');}});assert.equal(projectUnifiedInboxPage(page([contaminated])),null);});
 test('cursor pages reject changing snapshots, repeated anchors and order regression instead of silently undercounting',async()=>{const first=page(Array.from({length:20},(_,i)=>row(i+1)),{nextCursor:'cursor-1'});let second=page([row(21)]);const m=createUnifiedInbox({enabled:true,loadPage:r=>r.cursor?second:first});m.setSession({uid:'a',sessionId:'s'});await m.refresh();await m.next();assert.equal(m.snapshot().items[0].threadId,'room21');await m.refresh();second={...second,snapshotId:'changed'};await m.next();assert.equal(m.snapshot().status,'unavailable');assert.equal(m.snapshot().totalUnread,null);});

@@ -1,5 +1,11 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 6 Dec 2026 — Product navigation and current Inbox rows
+
+Trusted Product navigation now propagates unavailable discovery and detail results to the host and discards a superseded read's result. The unified Inbox only opens a conversation from its current rendered page, including after an account switch. Two focused regressions passed. V3.8 checksum matched.
+
+The owner-confirmed Storage blocker is frozen. Preserve the applied legacy builder binding, existing bucket policies and all failed or inconclusive receipts. Independent work may use the selected synthetic WebP recipe and prepare the producer/manifest binding offline. Population still requires approved effective isolation and custody. Remaining hosted exits require accepted Product/Store and Provider transport, runtime mixed Inbox and approved media acceptance, authorized Admin/privacy processing, and real Android, Maps and accessibility evidence. Step05 additionally needs the authenticated Node base, normal V2 independent signing and the bounded hosted acceptance. [Owner Storage checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7464060851)
+
 ## 6 Dec 2026 — Storage diagnostics frozen and Product form snapshot
 
 The applied legacy builder policy is frozen. Owner offline review found `INVALID_RESOURCE_NAME` on `accessTuple.fullResourceName` in all eight object responses, a caller-permission error on build-create, and conditional/PAB unknowns on both buckets. Preserve the applied policy and private receipts. Effective Storage isolation and build-create remain HOLD. No repeat requests, expanded diagnostic access or rollback. Independently prepare the selected synthetic WebP fixture's producer assignment and offline digest/manifest evidence. Object population stays gated on effective isolation and separate approval. [Owner offline error review](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7464060851)

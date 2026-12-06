@@ -170,7 +170,7 @@ export function mountProductIntegration({root=document,enabled=false,ports,readP
   if(fresh)view.prepareSellWizard?.();else showDraftStep();
   return;
  }
- model.changeScope();if(route.page==='product'){show('productDetailView');await model.openProduct(route.id);}else if(route.page==='owner'){await restoreOwnerView(route.id);}else if(route.page==='thread'){
+ model.changeScope();if(route.page==='product'){show('productDetailView');return model.openProduct(route.id);}else if(route.page==='owner'){await restoreOwnerView(route.id);}else if(route.page==='thread'){
   enquiryMode=false;
   const version=formRevision,hash=view.location.hash;
   show('homeView');
@@ -182,8 +182,8 @@ export function mountProductIntegration({root=document,enabled=false,ports,readP
    show('fullChatPage');
    if(root.visibilityState!=='hidden'&&$('fullChatMessages').getClientRects().length)model.acknowledgeVisible();
   }
- }else {show('homeView');if(route.page==='home'||route.page==='search'){if(route.page==='search')$('searchInput')?.focus();await model.discover();}else text('productPortStatus','market.product.unavailable');}}
- function navigate(page,id,{replace=false}={}){options.beforeNavigate?.();const hash=productRoute(page,id);if(hash===null)return;if(view.location.hash!==hash)view.history[replace?'replaceState':'pushState'](view.history.state,'',view.location.pathname+view.location.search+hash);return restoreRoute(page==='sell'?id:null);}
+ }else {show('homeView');if(route.page==='home'||route.page==='search'){if(route.page==='search')$('searchInput')?.focus();return model.discover();}else text('productPortStatus','market.product.unavailable');}}
+ function navigate(page,id,{replace=false}={}){options.beforeNavigate?.();const hash=productRoute(page,id);if(hash===null)return false;if(view.location.hash!==hash)view.history[replace?'replaceState':'pushState'](view.history.state,'',view.location.pathname+view.location.search+hash);return restoreRoute(page==='sell'?id:null);}
  for(const type of managedRoutes?[]:['popstate','hashchange'])listen(view,type,event=>{if(parseProductRoute(view.location.hash)){event.stopImmediatePropagation();restoreRoute();}else model.changeScope();},true);listen(root,'oldx:locale-changed',async event=>{const version=++localeRevision;const catalog=await loadTranslator(event.detail?.locale);if(version===localeRevision){translate=key=>catalog.t(key);applyCatalog(root,catalog);status(model.snapshot());}});listen(view,'pagehide',()=>{formRevision++;exiting=true;model.clear();});listen(view,'offline',()=>{formRevision++;model.setOnline(false);});listen(view,'online',()=>model.setOnline(true));
  listen(root,'visibilitychange',()=>{if(root.visibilityState!=='hidden'&&$('fullChatMessages').getClientRects().length)model.acknowledgeVisible();});
  const api=Object.freeze({model,changeScope,async setSession(value){

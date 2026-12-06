@@ -1,12 +1,34 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {createProductIntegration} from '../../features/marketplace/product-integration.mjs';
 import {readExistingProductForm} from '../../features/marketplace/product-integration-dom.mjs';
+import {createMarketplaceNavigation} from '../../features/marketplace/navigation-integration.mjs';
 import {createIsolatedMarketplaceRepository,MARKETPLACE_TEST_SCHEMA as m} from '../../scripts/firebase-marketplace-repository.mjs';
 import {createIsolatedProductConversationRepository,PRODUCT_CONVERSATION_TEST_SCHEMA as c,productConversationBlockKey} from '../../scripts/firebase-product-conversation-repository.mjs';
 import {fakeFirestoreSdk} from './fake-firestore-sdk.mjs';
 import {createProductConversationHttp} from '../../scripts/product-conversation-http.mjs';
 const profile={title:'ગુજરાતી नमूना Product',description:'Authored text',category:'cars',locationLabel:'Ahmedabad',basePrice:123,isSold:false,storeId:null,photos:[]};
 const identity=uid=>({uid,sessionId:uid+'-session'});
+test('trusted Product navigation reports unavailable and only accepts its current destination',async()=>{
+ const views=[];
+ let finish;
+ const {photos,...publicFields}=profile;
+ const product=createProductIntegration({enabled:true,ports:{
+  list:()=>({ok:true,items:[],nextCursor:null}),
+  detail:({id})=>id==='slow'?new Promise(resolve=>{finish=resolve;}):
+   id==='present'?{ok:true,profile:{...publicFields,id,kind:'product',revision:1}}:{ok:false}
+ }});
+ const nav=createMarketplaceNavigation({enabled:true,product,onView:view=>views.push(view)});
+ assert.equal(await nav.go('product','missing'),false);
+ assert.equal(views.at(-1).status,'unavailable');
+ const stale=nav.go('product','slow');
+ await Promise.resolve();
+ assert.equal(await nav.go('product','present'),true);
+ finish({ok:true,profile:{...publicFields,id:'slow',kind:'product',revision:1}});
+ assert.equal(await stale,false);
+ assert.deepEqual(views.at(-1),{page:'product',id:'present',status:'ready'});
+ assert.equal(await nav.go('home'),true);
+ assert.equal(views.at(-1).status,'ready');
+});
 test('Product save keeps the submitted form values while photo references resolve',async()=>{
  const fields={adTitle:'Submitted title',adDesc:'Submitted description',adDistrict:'Ahmedabad',adState:'Gujarat',adPrice:'125'};
  const root={getElementById:id=>({value:fields[id]})};

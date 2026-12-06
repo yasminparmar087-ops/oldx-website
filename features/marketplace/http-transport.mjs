@@ -21,7 +21,7 @@ export function createMarketplaceHttpTransport({enabled=false,origin,fetchReques
   const reader=answer.body?.getReader();if(!reader)throw Error('INVALID_RESPONSE');
   const chunks=[];let size=0;
   try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>65536)throw Error('INVALID_RESPONSE');chunks.push(value);if(signal?.aborted)throw Error('CANCELLED');}}
-  finally{await reader.cancel().catch(()=>{});}
+  finally{void reader.cancel().catch(()=>{});}
   const bytes=new Uint8Array(size);let offset=0;for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength;}
   if(signal?.aborted)throw Error('CANCELLED');
   return {status:answer.status,body:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))};

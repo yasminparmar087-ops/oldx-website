@@ -5,6 +5,17 @@ import {createStagingMarketplaceRuntime} from '../../functions/staging-marketpla
 import {createStagingMarketplacePublicRuntime} from '../../functions/staging-marketplace/public-runtime.mjs';
 import {createMarketplaceFetchHandler} from '../../functions/staging-marketplace/vercel-handler.mjs';
 import {createMarketplaceHttpTransport} from '../../features/marketplace/http-transport.mjs';
+
+test('Product HTTP rejects an oversized reply even if stream cancellation stalls', {timeout:1000}, async()=>{
+ let cancelled=false;
+ const transport=createMarketplaceHttpTransport({enabled:true,origin:'https://oldx-staging.invalid',
+  fetchRequest:()=>new Response(new ReadableStream({
+   start(controller){controller.enqueue(new Uint8Array(65537));},
+   cancel(){cancelled=true;return new Promise(()=>{});}
+  }),{headers:{'content-type':'application/json'}})});
+ await assert.rejects(transport.sendRead('list',{}),/INVALID_RESPONSE/);
+ assert.equal(cancelled,true);
+});
 import {createAuthenticatedMarketplaceCommands} from '../../features/marketplace/authenticated-command-client.mjs';
 import {createMarketplacePublicClient} from '../../features/marketplace/public-read-client.mjs';
 import {createProductIntegration} from '../../features/marketplace/product-integration.mjs';

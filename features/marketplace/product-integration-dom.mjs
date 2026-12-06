@@ -44,7 +44,9 @@ text('productPortStatus','market.product.'+(state.command.status==='idle'?(state
   $('productEnquire').disabled=!state.detail||!state.authenticated;$('productOwnerInbox').disabled=!state.authenticated;
   if(productOwnsInbox()&&$('productInboxNext'))$('productInboxNext').disabled=!state.inboxCursor;if($('productHistoryNext'))$('productHistoryNext').disabled=!state.historyHasMore||state.readAcknowledgement.queueFull;
   if($('productChatRetry'))$('productChatRetry').hidden=!(state.chatCommandCanRetry||state.readAcknowledgement.canRetry);
-  $('productRetry').disabled=!(state.command.canRetry||state.readAcknowledgement.canRetry);for(const id of ['productWithdraw','productRemove'])$(id).disabled=blocked||savingForm||!state.owner;
+  $('productRetry').disabled=!(state.command.canRetry||state.readAcknowledgement.canRetry);
+  $('productWithdraw').disabled=blocked||savingForm||!state.canWithdraw;
+  $('productRemove').disabled=blocked||savingForm||!state.owner;
   if($('fullChatInput'))$('fullChatInput').readOnly=blocked;
   $('productIntegrationPanel').setAttribute('aria-busy',String(state.command.status==='loading'||savingForm));
   const grid=$('productGrid');if(grid){grid.replaceChildren();const query=($('searchInput')?.value??'').normalize('NFC').trim().toLocaleLowerCase();const matches=state.items.filter(p=>(p.title+' '+p.description).normalize('NFC').toLocaleLowerCase().includes(query));if(state.statuses.list==='ready'&&!matches.length){const p=root.createElement('p');p.textContent=translate('market.product.empty');grid.append(p);}for(const p of matches){const button=root.createElement('button');button.type='button';button.dataset.productId=p.id;button.className='oldx-public-card text-left border rounded-xl p-3 min-w-0';const title=root.createElement('span'),price=root.createElement('span');title.textContent=p.title;price.textContent=new Intl.NumberFormat(root.documentElement.lang||'en',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(p.basePrice);title.style.overflowWrap='anywhere';title.style.display=price.style.display='block';button.append(title,price);grid.append(button);}}
@@ -77,7 +79,7 @@ text('productPortStatus','market.product.'+(state.command.status==='idle'?(state
   let failed=false;
   try{
    status(model.snapshot());
-   const profile=await (readProfile?readProfile():readExistingProductForm({root,...options,owner:model.snapshot().owner,readPhotoReferences:async()=>{const selection=photoWorkflow?.model.snapshot();if(ownedWorkflow&&selection?.changed&&selection.items.some(item=>item.status!=='uploaded'))throw Error('Pending photos');const changed=selection?.changed,staged=ownedWorkflow||changed?photoWorkflow.references():await options.readPhotoReferences?.();return changed?staged:staged?.length?staged:[...loadedPhotos];}}));
+   const profile=publication==='withdraw'?null:await (readProfile?readProfile():readExistingProductForm({root,...options,owner:model.snapshot().owner,readPhotoReferences:async()=>{const selection=photoWorkflow?.model.snapshot();if(ownedWorkflow&&selection?.changed&&selection.items.some(item=>item.status!=='uploaded'))throw Error('Pending photos');const changed=selection?.changed,staged=ownedWorkflow||changed?photoWorkflow.references():await options.readPhotoReferences?.();return changed?staged:staged?.length?staged:[...loadedPhotos];}}));
    if(version!==formRevision)return;
    if(publication==='publish'&&(!Array.isArray(profile?.photos)||profile.photos.length===0))throw new Error('Photos required');
    await model.save(profile,publication);

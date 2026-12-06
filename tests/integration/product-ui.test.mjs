@@ -15,6 +15,29 @@ test('existing Product UI controller composes SDK draft edit publish discover en
 test('pending uncertain commands retain original request/body, prevent duplicates and clear on account change',async()=>{
  const calls=[];let fail=true,keys=0;const ui=createProductIntegration({enabled:true,makeRequestId:()=> 'key-'+(++keys),ports:{save:async body=>{calls.push(body);return fail?{ok:false,code:'OUTCOME_UNKNOWN'}:{ok:true,id:'product',revision:1};}}});ui.setSession(identity('seller'));await ui.save(profile);await ui.save({...profile,title:'Different'});assert.equal(calls.length,1);fail=false;await ui.retry();assert.deepEqual(calls[0],calls[1]);assert.equal(keys,1);ui.setSession(identity('foreign'));assert.equal(ui.snapshot().owner,null);await ui.retry();assert.equal(calls.length,2);
 });
+test('withdrawal uses the last accepted owner profile and retries the same revision and request',async()=>{
+ const calls=[];
+ const ui=createProductIntegration({enabled:true,makeRequestId:()=> 'withdraw-'+calls.length,ports:{
+  save:async body=>{
+   calls.push(body);
+   return calls.length===2?{ok:false,code:'OUTCOME_UNKNOWN'}:{ok:true,id:'owned',revision:body.expectedRevision+1};
+  }
+ }});
+ ui.setSession(identity('seller'));
+ await ui.save(profile,'withdraw');
+ assert.equal(calls.length,0);
+ await ui.save(profile,'publish');
+ assert.equal(ui.snapshot().canWithdraw,true);
+ await ui.save({title:'Unsaved edit',photos:[]},'withdraw');
+ assert.deepEqual(calls[1],{id:'owned',expectedRevision:1,publication:'withdraw',profile,requestId:'withdraw-1'});
+ await ui.retry();
+ assert.deepEqual(calls[2],calls[1]);
+ assert.equal(ui.snapshot().owner.revision,2);
+ ui.changeScope();
+ assert.equal(ui.snapshot().canWithdraw,false);
+ await ui.save(null,'withdraw');
+ assert.equal(calls.length,3);
+});
 test('out-of-order detail/history cannot survive search, session, offline or page scope cancellation',async()=>{
  const deferred=[];let aborted=0;const ui=createProductIntegration({enabled:true,ports:{detail:(r,{signal})=>new Promise(resolve=>{signal.addEventListener('abort',()=>aborted++);deferred.push(()=>resolve({ok:true,profile:{id:r.id,kind:'product',revision:1,...Object.fromEntries(Object.entries(profile).filter(([key])=>key!=='photos'))}}));}),list:async()=>({ok:true,items:[],nextCursor:null})}});
  ui.setSession(identity('buyer'));const old=ui.openProduct('old');await Promise.resolve();await ui.discover();await old;deferred[0]();assert.equal(aborted,1);assert.equal(ui.snapshot().detail,null);ui.setOnline(false);assert.deepEqual(ui.snapshot().items,[]);ui.clear();

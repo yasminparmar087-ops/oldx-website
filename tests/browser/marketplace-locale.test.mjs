@@ -248,6 +248,7 @@ test('real Product Chat keeps delayed sends and drafts scoped to the active conv
   for(const [width,locale] of [[320,'gu'],[375,'hi'],[375,'en']]){
    await page.setViewportSize({width,height:850});
    await page.goto(origin+'/homepage-fixture');
+   await page.locator('#appLaunchBannerModal').waitFor({state:'hidden',timeout:15000});
    await page.locator('#marketplaceLocale').selectOption(locale);
    await page.waitForFunction(code=>document.documentElement.lang===code,locale);
    await page.evaluate(()=>{
@@ -700,6 +701,7 @@ test('homepage mobile navigation, category keyboard focus and Product card layou
    }
   },{style,nav,chooser,search});
   await page.addScriptTag({content:`
+   const legacyBrowserData=true;
    let currentFilterCat='all',storePageReadGeneration=0,storeCatalogueGeneration=0,storeCatalogueState=null,productDetailRouteGeneration=0;
    function renderRecentlyViewed(){} function renderProducts(){} function getSavedAdsStorageKey(){return 'fixture-saved';}
    function startSellWizard(){window.navAction='sell';} function openInboxModal(){window.navAction='chat';}

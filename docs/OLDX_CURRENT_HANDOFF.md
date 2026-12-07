@@ -1,5 +1,23 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 7 Dec 2026 — Offline WebP fixture and trusted website entry point
+
+The checked-in [synthetic WebP fixture](../tests/integration/fixtures/step05-synthetic-32x24.webp) contains the actual derivative bytes. Reproduced the existing 32×24 RGBA recipe from the [processor tests](../tests/integration/trusted-image-processor.test.mjs), encoded the synthetic WebP input with lockfile-verified Sharp 0.35.5, libvips 8.18.7 and libwebp 1.6.0, and ran the existing trusted processor in isolated mode. Full raster decode and metadata inspection verified one 32×24 image with no EXIF, ICC, XMP or IPTC. The derivative is **116 bytes**, MIME **image/webp**, SHA-256 `22c3689729df208a89f4f7a2a845a8529578b3aba4f4ebda1bc3c9b95088e67c`. The 110-byte synthetic input SHA-256 is `69d37f0859aaf88b30bc6880cc2c4dca1ddf0fbc4328a2d468d46f212777f261`. The processor reports `awaiting-scan`. Keep the inspected bytes as offline evidence. Content-scanner disposition, upload custody, the private object/generation and the actual signed declaration and Firestore binding remain gated.
+
+The [explicit staging Website mount](../features/marketplace/host-integration.mjs) connects the existing verified Auth adapter to the real Product and Store surfaces and the supplied Provider journey, mixed Inbox, Product/Store media and privacy request intake. Host composition now owns Auth fanout and teardown. The supplied Provider binding receives command and messaging ports from the same scoped adapter. A guest opening the default route receives trusted public discovery. The mount requires an explicit opt-in, staging Auth and injected command/read transports. The hosted site remains OFF and its legacy bootstrap and approved logo/design stay unchanged.
+
+| Step | Exact remaining feature blocker |
+| --- | --- |
+| 06 Product | Supply the separately accepted browser-to-staging command and public-read transports, with real Auth revocation and ownership evidence. Verify save, publish, edit and withdraw through the actual staged Website. |
+| 07 Store | Verify publication and withdrawal on the accepted Store repository, plus the canonical same-owner Product-to-Store link and live catalogue projection. |
+| 08 Provider | Supply the approved Provider public-read/command transports, repository and indexes. Verify seller bootstrap, multi-service publication, withdrawal, enquiry and provider/customer views with real staging identities. |
+| 09 Chat and Inbox | Bind accepted Product/Provider conversation and mixed Inbox transports. Prove persistent participant isolation, reconciled unread/read acknowledgements, privacy operations and mobile keyboard behavior. |
+| 10 Media | Bind approved per-surface upload and delivery ports, actual processor/scanner disposition, approved Storage producer/custody, exact generation and matching release attachment. Verify withdrawal, revocation and cleanup for the agreed surfaces. |
+| 11 Admin and privacy | Verify real server roles, audited mutations and authorized reads. Export/deletion execution still needs the approved data inventory, retention and exceptions, private export delivery, and approved isolated worker and Auth-deletion acceptance. |
+| 12 Website and Android | Integrate the approved reference incrementally on the real host, approve the public location data contract and directions handoff, and obtain responsive, Gujarati/Hindi/English, accessibility and real Android keyboard/gesture/Maps evidence. |
+
+Focused checks passed for byte-for-byte fixture reproduction, default-OFF and wrong-project refusal, static browser imports, and the 320px Gujarati loopback Chromium journey covering guest discovery, scoped Provider bootstrap, Product draft save and logout. The approved V3.8 checksum matched. Node, Storage and independent signing gates remain in force. Completed IAM and Storage diagnostics were preserved. Product and Production OFF.
+
 ## 7 Dec 2026 — V2 offline configuration, fixture binding and session recovery
 
 The [disabled runtime example](../deployment/four-role/runtime-config.example.json) now matches the V2 declaration shape. It maps the verified Backend-only cursor version 1, the four Config and four Trust mounts, the selected activation and Media buckets and the intended WebP content type. Keep the Config and Trust versions unresolved until authorized version creation and readback. Populate candidate service UIDs, canonical and tagged origins, revisions, images and release hashes from the exact reviewed candidate evidence. Keep the activation object and observer pin unresolved until the private matrix supplies them. The example contains no signed envelopes or executable values for these fields.

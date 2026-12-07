@@ -640,3 +640,69 @@ test('account request panel is opt-in and retries only the verified owner reques
   assert.equal(await deletion.isVisible(),false);
  }finally{await context.close();}
 });
+
+test('trusted website entry point binds guest discovery, Product drafts, Provider sessions and logout',async()=>{
+ const {context,page,remote}=await fixture(320,'gu');
+ try{
+  await page.evaluate(async()=>{
+   binding.destroy();
+   const {mountFirebaseMarketplaceHost}=await import('/features/marketplace/host-integration.mjs');
+   const {createProviderHost}=await import('/features/service-providers/host-integration.mjs');
+   const {loadTranslator}=await import('/features/i18n/i18n.mjs');
+   const {t}=await loadTranslator('gu');
+   let notify;
+   const user={uid:'seller',getIdToken:async()=> 'seller.fixture.token'};
+   const auth={app:{options:{projectId:'oldx-staging'}},currentUser:null,
+    onIdTokenChanged(fn){notify=fn;fn(null);return ()=>{window.unsubscribed=true;};}};
+   window.hostCalls=[];
+   const firebase={auth,
+    async sendProviderCommand(op,_body,{credential}){
+     hostCalls.push(['provider',op,credential]);
+     return {status:200,body:{ok:true}};
+    },
+    makeSessionId:()=> 'website-entry-session',
+    sendRead:(op,body,context)=>{
+     hostCalls.push(['public',op,context.credential??null]);
+     return fixturePort('public.'+op,body);
+    },
+    async sendCommand(op,{kind,...body},context){
+     hostCalls.push([kind,op,context.credential]);
+     const result=await fixturePort(op,body);
+     return {status:result.ok?200:403,body:result};
+    }};
+   if(mountFirebaseMarketplaceHost({firebase})!==null)throw Error('Explicit opt-in required');
+   history.replaceState(null,'','/fixture');
+   function bindProviders({provider}){
+    return createProviderHost({enabled:true,publicPage:{
+     async setSession(session){
+      if(session)await provider.owner.load({}, {session});
+     }
+    }});
+   }
+   window.website=mountFirebaseMarketplaceHost({enabled:true,firebase,translate:t,bindProviders,
+    product:{getCategory:()=> 'cars',readPhotoReferences:async()=>[],makeRequestId:()=> 'entry-draft'}});
+   window.websiteAuth=active=>{auth.currentUser=active?user:null;notify(auth.currentUser);};
+  });
+  await page.waitForFunction(()=>hostCalls.some(([kind,op])=>kind==='public'&&op==='list'));
+  assert.ok((await page.evaluate(()=>hostCalls)).every(([, ,credential])=>credential===null));
+  await page.evaluate(()=>websiteAuth(true));
+  await page.waitForFunction(()=>hostCalls.some(([kind])=>kind==='provider'));
+  assert.deepEqual(await page.evaluate(()=>hostCalls.find(([kind])=>kind==='provider')),
+   ['provider','owner.bootstrap','seller.fixture.token']);
+  await page.evaluate(()=>website.product.navigate('sell'));
+  await page.locator('#adTitle').fill('ગુજરાતી draft');
+  await page.locator('#adDesc').fill('Private draft');
+  await page.locator('#adPrice').fill('125');
+  await page.locator('#productSaveDraft').click();
+  await page.waitForFunction(()=>website.product.model.snapshot().owner?.revision===1);
+  assert.deepEqual(await page.evaluate(()=>hostCalls.find(([kind])=>kind==='product')),
+   ['product','save','seller.fixture.token']);
+  await page.evaluate(()=>websiteAuth(false));
+  await page.waitForFunction(()=>!website.product.model.snapshot().authenticated);
+  assert.equal(await page.locator('#sellWizardPage').isVisible(),false);
+  assert.equal(await page.locator('#adTitle').inputValue(),'');
+  await page.evaluate(()=>website.destroy());
+  assert.equal(await page.evaluate(()=>unsubscribed),true);
+  assert.deepEqual(remote,[]);
+ }finally{await context.close();}
+});

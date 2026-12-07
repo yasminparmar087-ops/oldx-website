@@ -89,3 +89,16 @@ test('Provider session failure from an older account leaves the newer account in
  assert.equal(await first,false);
  assert.deepEqual(calls,['old','new']);
 });
+
+test('trusted website mount rejects missing transport and non-staging Auth before touching the page',async()=>{
+ const {mountFirebaseMarketplaceHost}=await import('../../features/marketplace/host-integration.mjs');
+ const root=new Proxy({}, {get(){throw Error('Page must remain untouched');}});
+ const onIdTokenChanged=()=>{throw Error('Auth listener must remain inactive');};
+ const sendCommand=()=>{throw Error('No private request');};
+ const sendRead=()=>{throw Error('No public request');};
+ const auth={app:{options:{projectId:'oldx-staging'}},onIdTokenChanged};
+ assert.equal(mountFirebaseMarketplaceHost({root,firebase:{auth,sendCommand,sendRead}}),null);
+ assert.equal(mountFirebaseMarketplaceHost({root,enabled:true,firebase:{auth,sendCommand}}),null);
+ const production={...auth,app:{options:{projectId:'oldx-1c983'}}};
+ assert.equal(mountFirebaseMarketplaceHost({root,enabled:true,firebase:{auth:production,sendCommand,sendRead}}),null);
+});

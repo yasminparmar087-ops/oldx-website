@@ -6,6 +6,7 @@ import {parseProductRoute} from './product-route.mjs';
 import {parseServicePreviewRoute} from '../service-providers/preview-route.mjs';
 import {parseSampleInboxRoute} from '../service-providers/preview-inbox-route.mjs';
 import {parseSampleConversationRoute} from '../service-providers/preview-conversation.mjs';
+import {createFirebaseMarketplaceIntegration} from './firebase-integration.mjs';
 import {createMarketplaceNavigation} from './navigation-integration.mjs';
 import {createMarketplaceSessionIntegration,providerSessionBinding} from './session-integration.mjs';
 // Explicit host for existing main-page widgets. The existing feature parsers and
@@ -35,7 +36,8 @@ export function mountMarketplaceHost({root=document,enabled=false,product={},sto
   if(inbox)return navigation.go('inbox',inbox.enquiryId?{providerId:inbox.providerId,enquiryId:inbox.enquiryId}:inbox.providerId);
   const conversation=hash.startsWith('#conversation/')?parseSampleConversationRoute(hash):null;
   if(conversation)return navigation.go('conversation',{providerId:conversation.providerId,enquiryId:conversation.enquiryId});
-  products.show('homeView');return false;
+  products.show('homeView');
+  return hash===''?products.model.discover():false;
  }
  let traversalUrl=null,traversalTimer;
  listen(view,'popstate',event=>{
@@ -64,4 +66,53 @@ export function mountMarketplaceHost({root=document,enabled=false,product={},sto
   if(await result&&active){await restoreRoute();return true;}
   return false;
  },go:(page,id)=>navigation.go(page,id),async destroy(){active=false;view.clearTimeout(traversalTimer);listeners.forEach(fn=>fn());navigation.clear();await sessions.logout();requests?.destroy();unifiedInbox?.destroy();products.destroy();stores.destroy();}});
+}
+
+// Explicit entry point for the existing website and an approved staging transport.
+export function mountFirebaseMarketplaceHost({
+ enabled=false,root=document,firebase={},product={},store={},bindProviders,translate,onView
+}={}){
+ const {auth,sendCommand,sendRead}=firebase;
+ if(enabled!==true||auth?.app?.options?.projectId!=='oldx-staging'||
+    typeof auth.onIdTokenChanged!=='function'||typeof sendCommand!=='function'||typeof sendRead!=='function')return null;
+
+ let host,initialSession=null,active=true,sessionVersion=0;
+ async function applySession(value){
+  const version=++sessionVersion;
+  await host.setSession(value);
+  // Guest listing discovery uses the public port and never needs a credential.
+  if(!value&&active&&version===sessionVersion&&root.defaultView.location.hash==='')await host.restoreRoute();
+ }
+ const integration=createFirebaseMarketplaceIntegration({...firebase,enabled:true,onSession(value){
+  if(!active)return;
+  if(host)void applySession(value);
+  else initialSession=value;
+ }});
+ try{
+  const providers=bindProviders?.({provider:integration.provider,messaging:integration.providerMessaging});
+  host=mountMarketplaceHost({root,enabled:true,providers,onView,
+   product:{translate,...product,ports:integration.product,media:integration.productMedia,
+    readStateEnabled:firebase.readStateEnabled===true,
+    reconciledHistoryEnabled:firebase.readStateEnabled===true&&firebase.productReconciledHistoryEnabled===true,
+    visibilityEnabled:firebase.productVisibilityEnabled===true,
+    deleteForEveryoneEnabled:firebase.productDeleteForEveryoneEnabled===true,
+    blockEnabled:firebase.productBlockEnabled===true},
+   store:{translate,...store,ports:integration.store,media:integration.storeMedia},
+   inbox:{translate,...integration.inbox},accountDataRequests:{translate,...integration.accountDataRequests}});
+ }catch(error){
+  active=false;
+  integration.destroy();
+  throw error;
+ }
+ void applySession(initialSession);
+ initialSession=null;
+ return Object.freeze({
+  product:host.product,store:host.store,inbox:host.inbox,go:host.go,restoreRoute:host.restoreRoute,
+  async destroy(){
+   if(!active)return;
+   active=false;
+   try{integration.destroy();}
+   finally{await host.destroy();}
+  }
+ });
 }

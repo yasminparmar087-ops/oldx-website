@@ -16,3 +16,17 @@ test('invalid formats, truncation, pixel bombs, oversize inputs, invalid scope a
 test('processor defaults disabled; cancellation and deadline suppress late trusted scan results',async()=>{
  assert.equal((await createTrustedImageProcessor().process()).code,'UNAVAILABLE');const abort=new AbortController();abort.abort();assert.equal((await processor().process(await raster('png'),{surface:'store',signal:abort.signal})).code,'CANCELLED');const result=await processor({timeoutMs:100,scan:()=>new Promise(()=>{})}).process(await raster('png'),{surface:'store'});assert.equal(result.code,'DEADLINE_EXCEEDED');let release;const bounded=processor({maxConcurrency:1,scan:()=>new Promise(r=>release=r)}),input=await raster('png'),pending=bounded.process(input,{surface:'store'});for(let i=0;!release&&i<50;i++)await new Promise(r=>setImmediate(r));assert.equal((await bounded.process(input,{surface:'store'})).code,'BUSY');while(!release)await new Promise(r=>setImmediate(r));release({allowed:true});assert.equal((await pending).ok,true);
 });
+
+test('existing Step05 synthetic WebP fixture reproduces the recorded offline derivative',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const bytes=await readFile(new URL('./fixtures/step05-synthetic-32x24.webp',import.meta.url));
+ const result=await processor().process(await raster('webp'),{surface:'product'});
+ assert.equal(result.status,'awaiting-scan');
+ assert.equal(result.contentScanned,false);
+ assert.equal(result.contentType,'image/webp');
+ assert.equal(result.sourceDigest,'69d37f0859aaf88b30bc6880cc2c4dca1ddf0fbc4328a2d468d46f212777f261');
+ assert.equal(result.processedDigest,'22c3689729df208a89f4f7a2a845a8529578b3aba4f4ebda1bc3c9b95088e67c');
+ assert.deepEqual(Buffer.from(result.bytes),bytes);
+ const decoded=await sharp(bytes,{failOn:'warning'}).raw().toBuffer({resolveWithObject:true});
+ assert.deepEqual([decoded.info.width,decoded.info.height,bytes.length],[32,24,116]);
+});

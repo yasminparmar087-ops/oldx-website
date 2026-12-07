@@ -26,6 +26,11 @@ export function mountMarketplaceHost({root=document,enabled=false,product={},sto
  async function restoreRoute(){
   if(!active)return false;const hash=view.location.hash;
   navigation.clear();
+  if(hash==='#profile'){
+   products.show('profilePage');
+   root.dispatchEvent(new view.Event('oldx:trusted-profile-view'));
+   return true;
+  }
   if(parseProductRoute(hash))return products.restoreRoute();
   if(hash==='#store'||/^#store-[A-Za-z0-9_-]{1,100}$/.test(hash))return stores.restoreRoute();
   if(hash==='#stores'){products.show('homeView');return stores.discover({category:root.getElementById('trustedStoreFilter')?.value??''});}
@@ -89,7 +94,8 @@ export function mountFirebaseMarketplaceHost({
   else initialSession=value;
  }});
  try{
-  const providers=bindProviders?.({provider:integration.provider,messaging:integration.providerMessaging});
+  const providers=bindProviders?.({provider:integration.provider,messaging:integration.providerMessaging,
+   readRetainedHistory:integration.accountDataRequests.readRetainedHistory});
   host=mountMarketplaceHost({root,enabled:true,providers,onView,
    product:{translate,...product,ports:integration.product,media:integration.productMedia,
     readStateEnabled:firebase.readStateEnabled===true,
@@ -108,6 +114,7 @@ export function mountFirebaseMarketplaceHost({
  initialSession=null;
  return Object.freeze({
   product:host.product,store:host.store,inbox:host.inbox,go:host.go,restoreRoute:host.restoreRoute,
+  readRetainedHistory:integration.accountDataRequests.readRetainedHistory,
   async destroy(){
    if(!active)return;
    active=false;

@@ -1,5 +1,21 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 7 Dec 2026 — Trusted staging isolation and private retained-history transport
+
+The staging index no longer initializes the legacy Firestore client. Startup traffic/profile/presence/saved-ad/Inbox calls are guarded, along with legacy signup, Auth profile edits and unsigned Store media upload. Existing-user Auth and the privacy Profile entry remain available for the trusted host. Effective deployed client Rules and external provider constraints still need reviewed evidence before processing. The [private privacy Fetch adapter](../scripts/account-data-request-http.mjs) and its existing Firebase browser bridge now route request intake, status, cancellation, private export and bounded retained-history reads. Worker and legal-hold operations stay internal. The new legacy isolation and retained-history transport tests passed, including logout cancellation and foreign-scope refusal. Loopback Chromium passed both staging legacy isolation and trusted Profile navigation with no staging database client. [Backend route contract](../PRIVACY_BACKEND_API_AND_FIRESTORE_SCHEMA_V1.md#4-api-contract) · [Exact worker and hold prerequisites](../ACCOUNT_DATA_REFERENCE_INVENTORY.md#exact-prerequisites-for-an-isolated-staging-execution)
+
+| Step | Source result and remaining gate |
+| --- | --- |
+| 06 Product | Trusted staging startup and Auth refresh cannot restart the direct Product catalogue. Approved hosted transport and actual seller/buyer acceptance remain open. |
+| 07 Store | Trusted staging bypasses legacy Store startup reads and unsigned upload. Verified Store repository publication and hosted Product-to-Store acceptance remain open. |
+| 08 Provider | Existing trusted Provider repositories and restriction guards are preserved. Approved host, catalogue/repository binding and staged journeys remain open. |
+| 09 Chat | Legacy staging Firestore access is closed and the retained-history transport is available to the trusted host. Accepted Inbox/index discovery, a host viewer binding and participant acceptance remain open. |
+| 10 Media | Direct unsigned Store upload is blocked in staging source. Managed provider custody, approved release attachment, generation and provider cleanup remain open. |
+| 11 Privacy and Admin | Fixed authenticated routes are prepared for the existing request and retained-history adapters. The reviewed live inventory, exact worker and hold identities, legacy/provider effective isolation and hosted acceptance remain open. |
+| 12 Website and Android | Trusted Profile routes stay usable without legacy Firestore reads. Approved V3.8 and logo are preserved. Real Android Maps, keyboard, gesture and accessibility acceptance remain open. |
+
+No cloud changes ran. Privacy V1.0 and the Fast-Track Scope Freeze remain in force. Node, Storage and signing gates are unchanged. Product and Production OFF.
+
 ## 7 Dec 2026 — Privacy repository adapters and source inventory
 
 Completed the [source field and write-path inventory](../ACCOUNT_DATA_REFERENCE_INVENTORY.md) across legacy and trusted paths, with exact remaining staging and worker authority prerequisites. The isolated restriction adapter stages a request-owned marker across existing actor rows. Trusted Product, Store and Provider projections, ordinary conversation writes and media ports check it. Cancellation removes only that request's marker and preserves unrelated eligibility flags. The shared-record adapter applies the Deleted User display overlay and serves bounded retained history only to the authorized remaining participant, under a reviewed retention decision. The underlying messages are preserved. Removed the ordinary startup geocoder request so previously granted buyer coordinates stay local to distance filtering.

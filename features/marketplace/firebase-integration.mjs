@@ -1,4 +1,4 @@
-import {createMarketplaceHttpTransport} from './http-transport.mjs';
+import {createMarketplaceHttpTransport,createAccountDataRequestTransport} from './http-transport.mjs';
 import {createAuthenticatedPhotoClient} from '../media/authenticated-photo-client.mjs';
 import {createProviderFirebaseSessionPorts} from '../service-providers/firebase-session-ports.mjs';
 import {createAuthenticatedMarketplaceCommands} from './authenticated-command-client.mjs';
@@ -50,9 +50,12 @@ export function createFirebaseMarketplaceIntegration({enabled=false,auth,sendCom
   maxExportBytes:accountDataRequests.maxExportBytes,
   execute(operation,body,context={}){
    if(!requests.enabled||!(['create','list','get'].includes(operation)||
-     requests.processingEnabled&&['cancel','download'].includes(operation)))
+     requests.processingEnabled&&['cancel','download','retainedHistory'].includes(operation)))
     return Promise.resolve({status:503,body:{ok:false,error:{code:'UNAVAILABLE'}}});
    return provider.executeScoped(accountDataRequests.sendRequest,operation,body,context,operation==='create'||operation==='cancel');
+  },
+  readRetainedHistory(input,{signal}={}){
+   return requests.execute('retainedHistory',input,{session:session&&{...session},signal});
   },
   async reauthenticate(type,{session:scope,signal}={}){
    const user=auth?.currentUser;
@@ -93,6 +96,9 @@ export function createFirebaseMarketplaceIntegration({enabled=false,auth,sendCom
 // This does not mount UI, enable publication or create Cloud Run IAM credentials.
 export function createFirebaseMarketplaceHttpIntegration({enabled=false,origin,fetchRequest,...options}={}){
  const transport=createMarketplaceHttpTransport({enabled,origin,fetchRequest});
- return createFirebaseMarketplaceIntegration({...options,enabled,
+ const privacy=options.accountDataRequests;
+ const sendRequest=privacy?.sendRequest??(privacy?.enabled===true?
+  createAccountDataRequestTransport({enabled,origin,fetchRequest,maxExportBytes:privacy.maxExportBytes}):undefined);
+ return createFirebaseMarketplaceIntegration({...options,enabled,accountDataRequests:{...privacy,sendRequest},
   sendCommand:transport.sendCommand,sendRead:transport.sendRead});
 }

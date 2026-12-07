@@ -403,3 +403,57 @@ test('privacy repository adapters restrict, restore and anonymize without rewrit
  assert.equal((await read({kind:'product',threadId:productThread,expectedRevision:1,afterSequence:0,limit:20},
   {credential:buyer})).code,'DENIED');
 });
+
+test('retained history crosses the private HTTP and Firebase session transport with a fixed allowlist',async()=>{
+ const {createAccountDataRequestFetchHandler}=await import('../../scripts/account-data-request-http.mjs');
+ const {createFirebaseMarketplaceHttpIntegration}=await import('../../features/marketplace/firebase-integration.mjs');
+ let calls=[],notify,release,started,malformed=false;
+ const subject={uid:'survivor',getIdToken:()=> 'survivor.fixture.token'};
+ const auth={app:{options:{projectId:'oldx-staging'}},currentUser:subject,
+  onIdTokenChanged(fn){notify=fn;fn(subject);return ()=>{};}};
+ const serve=createAccountDataRequestFetchHandler({enabled:true,processingEnabled:true,
+  verifyFirebaseToken(token,options){
+   assert.equal(options.checkRevoked,true);
+   return token==='survivor.fixture.token'?{uid:'survivor'}:null;
+  },
+  consumeRateLimit:scope=>{calls.push(scope);return {allowed:true};},
+  createRepository:()=>{throw Error('Retained history accesses no request record');},
+  createRetainedReader:({authenticate})=>async input=>{
+   assert.equal(authenticate().uid,'survivor');
+   if(input.threadId==='foreign')return {ok:false,code:'DENIED'};
+   if(input.threadId==='late')await new Promise(resolve=>{release=resolve;started();});
+   return {ok:true,messages:[{sequence:1,sender:'peer',text:'Retained',
+    displayName:'Deleted User',...(malformed?{uid:'must-not-escape'}:{})}],throughSequence:1,hasMore:false};
+  }});
+ const bridge=createFirebaseMarketplaceHttpIntegration({enabled:true,auth,origin:'https://trusted.example',
+  makeSessionId:()=> 'private-session',
+  fetchRequest:(url,init)=>{
+   assert.equal(new URL(url).pathname,'/api/v1/me/retained-history');
+   assert.equal(init.credentials,'omit');
+   assert.equal(init.redirect,'error');
+   assert.equal(init.cache,'no-store');
+   return serve(new Request(url,init));
+  },accountDataRequests:{enabled:true,processingEnabled:true,reauthenticate:()=>false}});
+ const read=input=>bridge.accountDataRequests.readRetainedHistory({
+  kind:'product',threadId:'thread',expectedRevision:1,afterSequence:0,limit:20,...input});
+ assert.equal((await createAccountDataRequestFetchHandler()(new Request('https://trusted.example/api/v1/me/retained-history'))).status,503);
+ const response=await read();
+ assert.equal(response.status,200);
+ assert.deepEqual(response.body.messages,[{sequence:1,sender:'peer',text:'Retained',displayName:'Deleted User'}]);
+ assert.deepEqual(calls,[{actorUid:'survivor',operation:'accountDataRequests.retainedHistory'}]);
+ assert.equal((await read({threadId:'foreign'})).status,404);
+ assert.equal((await read({limit:21})).status,400);
+ assert.equal((await read({uid:'victim'})).status,503);
+ malformed=true;
+ assert.equal((await read()).status,503);
+ malformed=false;
+ const began=new Promise(resolve=>{started=resolve;});
+ const pending=read({threadId:'late'});
+ await began;
+ auth.currentUser=null;notify(null);release();
+ const cancelled=await pending;
+ assert.equal(cancelled.status,503);
+ assert.equal(cancelled.body.ok,false);
+ assert.equal((await serve(new Request('https://trusted.example/api/v1/me/data-requests/worker'))).status,404);
+ bridge.destroy();
+});

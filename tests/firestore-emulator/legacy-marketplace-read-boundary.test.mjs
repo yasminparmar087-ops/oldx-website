@@ -161,3 +161,29 @@ test('startup location keeps previously granted buyer coordinates on-device',asy
  assert.match(source,/userCurrentLocation\.lat = position\.coords\.latitude/);
  assert.doesNotMatch(source,/fetch\(|nominatim|localStorage|\.collection\(/);
 });
+
+test('trusted staging does not start the legacy database, Storage upload, profile mutation or signup path', async()=>{
+ const {runInNewContext}=await import('node:vm');
+ const {readFile}=await import('node:fs/promises');
+ const html=await readFile(new URL('../../index.html',import.meta.url),'utf8');
+ const portion=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
+ const blocked=()=>{throw Error('Legacy I/O must not run');};
+ const run=projectId=>{
+  const context={window:{OLDX_FIREBASE_CONFIG:{projectId}},
+   firebase:{apps:[{}],auth:()=>({app:{options:{projectId}},createUserWithEmailAndPassword:blocked}),
+    firestore:projectId==='oldx-staging'?blocked:()=>({approvedLegacy:true})},
+   fetch:blocked,document:{getElementById:blocked}};
+  runInNewContext(portion('const firebaseConfig = window.OLDX_FIREBASE_CONFIG','let currentStoreData')+
+   portion('async function saveProfileChangesWithFile()', 'function shareProfile()')+
+   portion('function handleEmailSignup(e)', 'function togglePasswordVisibility(')+
+   portion('async function saveStoreDetails(event)', 'async function openPublicStorePage(')+
+   ';this.db=db;this.profile=saveProfileChangesWithFile;this.signup=handleEmailSignup;this.store=saveStoreDetails;',context);
+  return context;
+ };
+ const staging=run('oldx-staging');
+ assert.equal(staging.db,null);
+ await staging.profile();
+ await staging.store({preventDefault(){}});
+ staging.signup({preventDefault(){}});
+ assert.equal(run('oldx-1c983').db.approvedLegacy,true);
+});

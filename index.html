@@ -1531,7 +1531,11 @@
 
         if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
         const auth = firebase.auth();
-        const db = firebase.firestore();
+        const legacyBrowserData = firebaseConfig?.projectId === 'oldx-1c983'
+            && auth.app?.options?.projectId === firebaseConfig.projectId;
+        // Staging uses only injected trusted ports. Do not create a direct SDK
+        // database client even while the staging host is loading or unavailable.
+        const db = legacyBrowserData ? firebase.firestore() : null;
         let currentStoreData = null;
         let storeMapInstance = null;
         let storeMapMarker = null;
@@ -1567,11 +1571,11 @@
             });
             checkLaunchBanner();
             renderHomeCategories();
-            loadHomeStores();
+            if (legacyBrowserData) loadHomeStores();
             initCustomPickers();
             detectPreviouslyGrantedLocation();
             initNativePermissionsAndBackButton();
-            initInfiniteScrollObserver();
+            if (legacyBrowserData) initInfiniteScrollObserver();
         });
 
         // INFINITE SCROLL OBSERVER
@@ -1591,6 +1595,7 @@
         }
 
         function loadMoreProducts() {
+            if (!db) return;
             return productFeedState ? loadProductPage(productFeedState) : listenToProductsFromFirebase();
         }
 
@@ -1725,7 +1730,7 @@
                 console.log("Traffic tracking error:", err);
             }
         }
-        trackVisitorTraffic();
+        if (legacyBrowserData) trackVisitorTraffic();
 
         window.currentUser = null;
         let products = [];
@@ -2310,6 +2315,11 @@
                 closeInboxModal();
             }
             window.currentUser = user;
+            if (!legacyBrowserData) {
+                renderHomepageAuth(user);
+                if (window.location.hash === '#profile' && user) handleHashChange();
+                return;
+            }
             if (previousUser !== user) {
                 if (window.location.hash === '#store') {
                     if (!user) {
@@ -3140,6 +3150,7 @@
         }
 
         function openEditProfileModal() {
+            if (!legacyBrowserData) return;
             if(!window.currentUser) return;
             document.getElementById('editProfileNameInput').value = window.currentUser.displayName || '';
             document.getElementById('editProfileModal').style.display = 'flex';
@@ -3150,6 +3161,7 @@
         }
 
         async function saveProfileChangesWithFile() {
+            if (!legacyBrowserData) return;
             const newName = document.getElementById('editProfileNameInput').value.trim();
             const photoFileInput = document.getElementById('editProfilePhotoFile');
             const btn = document.getElementById('saveProfileBtn');
@@ -3651,6 +3663,7 @@
         }
 
         function loginWithGoogle() {
+            if (!legacyBrowserData) return;
             auth.signInWithPopup(new firebase.auth.GoogleAuthProvider())
                 .then((result) => {
                     const user = result.user;
@@ -3712,7 +3725,7 @@
                 return auth.signInWithEmailAndPassword(email, password);
             }).then((result) => {
                 const user = result.user;
-                if(user) {
+                if(user && legacyBrowserData) {
                     db.collection('users').doc(user.uid).set({
                         email: user.email || email,
                         displayName: user.displayName || '',
@@ -3733,6 +3746,7 @@
 
         function handleEmailSignup(e) {
             e.preventDefault();
+            if (!legacyBrowserData) return;
             const email = document.getElementById('signupEmail').value.trim();
             const password = document.getElementById('signupPassword').value;
             const confirmPassword = document.getElementById('signupConfirmPassword').value;
@@ -3800,6 +3814,12 @@
 
         function updateProfileDetails(user) {
             if (!user || window.currentUser !== user) return;
+            if (!legacyBrowserData) {
+                document.getElementById('profileUserName').textContent = user.displayName || 'Registered User';
+                document.getElementById('profileUserEmail').textContent = user.email || '';
+                for (const id of ['statMyAdsCount','statSavedAdsCount']) document.getElementById(id).textContent = '—';
+                return;
+            }
             const generation = ++profileReadGeneration;
             const stillCurrent = () => generation === profileReadGeneration && window.currentUser === user;
             document.getElementById('profileUserName').innerText = user.displayName || 'Registered User';
@@ -3854,6 +3874,7 @@
         }
 
         function requestAccountVerification() {
+            if (!legacyBrowserData) return;
             const user = firebase.auth().currentUser;
             if (!user) return;
             user.sendEmailVerification().then(() => {
@@ -3874,7 +3895,7 @@
 
         function executeLogout() {
             closeLogoutModal();
-            if(window.currentUser) {
+            if(window.currentUser && legacyBrowserData) {
                 db.collection('users').doc(window.currentUser.uid).set({
                     isOnline: false,
                     lastSeen: firebase.firestore.FieldValue.serverTimestamp()
@@ -4232,7 +4253,7 @@
         }
 
         // Initial fetch call is Auth-scoped; online recovery starts a fresh cursor.
-        window.addEventListener('online', () => { listenToProductsFromFirebase(); invalidateLegacyInbox(); if (window.currentUser) refreshLegacyInboxBadge(window.currentUser); });
+        window.addEventListener('online', () => { if (!legacyBrowserData) return; listenToProductsFromFirebase(); invalidateLegacyInbox(); if (window.currentUser) refreshLegacyInboxBadge(window.currentUser); });
 
         function addToRecentlyViewed(p) {
             let history = JSON.parse(localStorage.getItem('oldx_recently_viewed') || '[]');
@@ -4316,6 +4337,16 @@
             storeCatalogueGeneration++;
             storeCatalogueState = null;
             const hash = window.location.hash;
+            if (!legacyBrowserData) {
+                if (hash === '#profile' && window.currentUser) {
+                    for (const id of ['homeView','sellWizardPage','productDetailView','fullChatPage','storePage','productSkeletonSlide','fullEditPage']) {
+                        document.getElementById(id).style.display = 'none';
+                    }
+                    document.getElementById('profilePage').style.display = 'block';
+                    updateProfileDetails(window.currentUser);
+                }
+                return;
+            }
             const destination = {'':'home','#search':'search','#sell':'sell','#profile':'profile'}[hash];
             document.querySelectorAll('#oldxMobileNav [data-i18n]').forEach(label => {
                 const control = label.parentElement;
@@ -4426,6 +4457,9 @@
         }
 
         window.addEventListener('hashchange', handleHashChange);
+        if (!legacyBrowserData) document.addEventListener('oldx:trusted-profile-view', () => {
+            if (window.currentUser) updateProfileDetails(window.currentUser);
+        });
 
         // STORE FEATURE FUNCTIONS (isolated from existing marketplace logic)
         function refreshStoreHeader(user) {
@@ -4632,6 +4666,7 @@
 
         async function saveStoreDetails(event) {
             event.preventDefault();
+            if (!legacyBrowserData) return;
             const user = window.currentUser;
             if (!user) { openAuthModal(); return; }
             const btn = document.getElementById('saveStoreBtn');

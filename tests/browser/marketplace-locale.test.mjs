@@ -1,7 +1,8 @@
 import test,{before,after} from 'node:test';import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import {chromium} from 'playwright-core';import {startPreviewServer} from './preview-server.mjs';
 let server,browser,origin;const source=await readFile(new URL('../../index.html',import.meta.url),'utf8');
 const homepageFirebaseFixture = `
- const account = {currentUser:null, setPersistence:async()=>{}, onAuthStateChanged(callback){
+ window.OLDX_FIREBASE_CONFIG={projectId:'oldx-1c983'};
+ const account = {app:{options:window.OLDX_FIREBASE_CONFIG},currentUser:null, setPersistence:async()=>{}, onAuthStateChanged(callback){
   window.setFixtureAccount = user => { this.currentUser=user; callback(user); };
   document.addEventListener('DOMContentLoaded',()=>window.setFixtureAccount(null),{once:true});
  }};
@@ -9,11 +10,11 @@ const homepageFirebaseFixture = `
  const query={where:()=>query,orderBy:()=>query,limit:()=>query,startAfter:()=>query,
   collection:()=>query,doc:()=>query,get:async()=>empty,set:async()=>{},onSnapshot:()=>()=>{}};
  window.firebase={apps:[],initializeApp(){},auth:Object.assign(()=>account,{Auth:{Persistence:{LOCAL:'local'}}}),
-  firestore:Object.assign(()=>query,{FieldPath:{documentId:()=> '__name__'},FieldValue:{serverTimestamp:()=>null}}),
+  firestore:Object.assign(()=>{window.fixtureFirestoreCalls=(window.fixtureFirestoreCalls||0)+1;return query;},{FieldPath:{documentId:()=> '__name__'},FieldValue:{serverTimestamp:()=>null}}),
   storage:()=>({})};
 `;
 
-async function fullHomepage(){
+async function fullHomepage({staging=false}={}){
  const context=await browser.newContext({viewport:{width:320,height:850}});
  const intercepted=[],errors=[];
  await context.route('**/*',async route=>{
@@ -24,7 +25,7 @@ async function fullHomepage(){
   intercepted.push(url.href);
   if(url.hostname==='cdn.tailwindcss.com'&&url.pathname==='/')return route.fulfill({contentType:'text/javascript',
    body:process.env.OLDX_TEST_TAILWIND_FILE?await readFile(process.env.OLDX_TEST_TAILWIND_FILE,'utf8'):'window.tailwind={}'});
-  if(url.pathname.endsWith('/firebase-app-compat.js'))return route.fulfill({contentType:'text/javascript',body:homepageFirebaseFixture});
+  if(url.pathname.endsWith('/firebase-app-compat.js'))return route.fulfill({contentType:'text/javascript',body:staging?homepageFirebaseFixture.replace('oldx-1c983','oldx-staging'):homepageFirebaseFixture});
   if(url.hostname==='api.ipify.org')return route.fulfill({contentType:'application/json',body:'{"ip":"synthetic"}'});
   return route.fulfill({contentType:'text/plain',body:''});
  });
@@ -757,5 +758,44 @@ test('homepage mobile navigation, category keyboard focus and Product card layou
   await page.setViewportSize({width:800,height:850});
   assert.equal(await bar.isVisible(),false);
   assert.deepEqual(remote,[]);
+ }finally{await context.close();}
+});
+
+test('the real staging homepage keeps Profile reachable without legacy SDK or unsigned upload',async()=>{
+ const {context,page,errors,intercepted}=await fullHomepage({staging:true});
+ try{
+  await page.goto(origin+'/homepage-fixture');
+  await page.evaluate(()=>{
+   setFixtureAccount({uid:'staging-user',displayName:'Scoped Staging User',email:'owner@example.invalid'});
+   location.hash='profile';
+  });
+  await page.locator('#profilePage').waitFor();
+  assert.equal(await page.locator('#profileUserName').textContent(),'Scoped Staging User');
+  assert.equal(await page.evaluate(()=>window.fixtureFirestoreCalls??0),0);
+  await page.evaluate(async()=>{
+   await saveStoreDetails({preventDefault(){}});
+   await saveProfileChangesWithFile();
+   handleEmailSignup({preventDefault(){}});
+  });
+  assert.equal(intercepted.some(url=>url.includes('api.cloudinary.com')),false);
+  assert.deepEqual(errors,[]);
+ }finally{await context.close();}
+});
+
+test('managed Profile navigation renders Auth identity without a staging database',async()=>{
+ const {context,page}=await fullHomepage({staging:true});
+ try{
+  await page.goto(origin+'/homepage-fixture');
+  await page.evaluate(async()=>{
+   const {mountMarketplaceHost}=await import('/features/marketplace/host-integration.mjs');
+   window.stagingHost=mountMarketplaceHost({enabled:true});
+   setFixtureAccount({uid:'staging-user',displayName:'Managed Profile',email:'managed@example.invalid'});
+   history.replaceState(null,'','#profile');
+   await stagingHost.setSession({uid:'staging-user',sessionId:'trusted-profile'});
+  });
+  await page.locator('#profilePage').waitFor();
+  assert.equal(await page.locator('#profileUserName').textContent(),'Managed Profile');
+  assert.equal(await page.evaluate(()=>window.fixtureFirestoreCalls??0),0);
+  await page.evaluate(()=>stagingHost.destroy());
  }finally{await context.close();}
 });

@@ -137,8 +137,13 @@ Base path is illustrative: `/api/v1/me`. All endpoints require verified authenti
 | GET `/data-requests/{requestId}` | Read one own request | Ownership; safe status only |
 | POST `/data-requests/{requestId}/cancel` | Cancel deletion | Verified owner, empty body, request-owned restriction, before 24 hours |
 | GET `/data-requests/{requestId}/download` | Retrieve own private JSON export | Fresh Auth and revocation check, owner-scoped audit, no-store bytes, access expires after 24 hours |
+| POST `/retained-history` | Read bounded retained Product or Provider messages | Verified surviving participant, matching thread revision, verified duration and visibility, read-only |
 
 Do not add a generic endpoint that accepts arbitrary Firestore paths, field names, roles, or document patches.
+
+The default-disabled server Fetch adapter and browser transport use the existing private HTTPS host at `/api/v1/me`. Request bodies are bounded and strictly parsed. Retained-history requests contain only `kind`, `threadId`, `expectedRevision`, `afterSequence` and `limit`. The response contains projected messages, the through-sequence and a has-more flag. Deleted User is a fixed display label and is never a caller-supplied identity. Scope changes cancel outstanding browser reads. The transport does not list retained threads, expose canonical participant IDs, send chat messages, expose media bytes, or accept worker or hold operations. Only already-authorized thread references from the trusted host may be offered in the UI.
+
+
 
 ## 5. Validation and consistency rules
 

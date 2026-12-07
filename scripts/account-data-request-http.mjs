@@ -1,6 +1,6 @@
 import {parseBoundedJson} from './bounded-json.mjs';
 import {projectAccountDataRequest} from './firebase-account-data-request-repository.mjs';
-import {copyRecord} from './isolated-firestore-context.mjs';
+import {copyRecord,safeId} from './isolated-firestore-context.mjs';
 import {runVerifiedOperation} from './verified-operation.mjs';
 import {validateDataRequest} from './data-request-policy.mjs';
 
@@ -20,35 +20,63 @@ function listQuery(query){
  return {pageSize:Number(pageSize),cursor};
 }
 
+function retainedInput(value){
+ const row=copyRecord(value,['kind','threadId','expectedRevision','afterSequence','limit']);
+ return row&&['product','provider'].includes(row.kind)&&safeId(row.threadId)&&
+  Number.isInteger(row.expectedRevision)&&row.expectedRevision>0&&row.expectedRevision<=9999&&
+  Number.isInteger(row.afterSequence)&&row.afterSequence>=0&&row.afterSequence<row.expectedRevision&&
+  Number.isInteger(row.limit)&&row.limit>=1&&row.limit<=20?row:null;
+}
+
+function retainedPage(value,input){
+ const page=copyRecord(value,['ok','messages','throughSequence','hasMore']);
+ const through=Math.min(input.expectedRevision,input.afterSequence+input.limit);
+ if(page?.ok!==true||page.throughSequence!==through||
+    page.hasMore!==(through<input.expectedRevision)||!Array.isArray(page.messages)||
+    page.messages.length>input.limit)return null;
+ let after=input.afterSequence;
+ const messages=[];
+ for(const message of page.messages){
+  const named=Object.hasOwn(message??{},'displayName');
+  const row=copyRecord(message,named?['sequence','sender','text','displayName']:['sequence','sender','text']);
+  if(!row||!Number.isInteger(row.sequence)||row.sequence<=after||row.sequence>through||
+     !['self','peer'].includes(row.sender)||typeof row.text!=='string'||row.text.length>2000||
+     named&&(row.sender!=='peer'||row.displayName!=='Deleted User'))return null;
+  messages.push(row);
+  after=row.sequence;
+ }
+ return {...page,messages};
+}
+
 // Explicit composition only. The router supplies the matched operation and path
 // ID, and bounds the buffered body. The verifier supplies trusted auth freshness.
 export function createAccountDataRequestHttp({
- enabled=false,processingEnabled=false,maxExportBytes,verifyFirebaseToken,verifyStepUp,consumeRateLimit,createRepository,timeoutMs=5000,now=Date.now
+ enabled=false,processingEnabled=false,maxExportBytes,createRetainedReader,verifyFirebaseToken,verifyStepUp,consumeRateLimit,createRepository,timeoutMs=5000,now=Date.now
 }={}){
  return Object.freeze({async handle(operation,request,{requestId,signal}={}){
   if(enabled!==true)return failure(503,'UNAVAILABLE');
-  if(!['create','get','list','cancel','download'].includes(operation)||
-     ['cancel','download'].includes(operation)&&processingEnabled!==true)return failure(404,'NOT_FOUND');
+  if(!['create','get','list','cancel','download','retainedHistory'].includes(operation)||
+     ['cancel','download','retainedHistory'].includes(operation)&&processingEnabled!==true)return failure(404,'NOT_FOUND');
   const create=operation==='create',cancel=operation==='cancel',download=operation==='download';
-  const mutation=create||cancel;
+  const mutation=create||cancel,retained=operation==='retainedHistory',post=mutation||retained;
   if(download&&(!Number.isSafeInteger(maxExportBytes)||maxExportBytes<1))return failure(503,'UNAVAILABLE');
-  const r=copyRecord(request,mutation?['method','headers','body']:['method','headers','query']);
+  const r=copyRecord(request,post?['method','headers','body']:['method','headers','query']);
   if(!r)return failure(400,'VALIDATION_FAILED');
-  if(r.method!==(mutation?'POST':'GET'))return failure(405,'METHOD_NOT_ALLOWED');
+  if(r.method!==(post?'POST':'GET'))return failure(405,'METHOD_NOT_ALLOWED');
   let headers;
   try{headers=new Headers(r.headers);}catch{return failure(400,'VALIDATION_FAILED');}
   const authorization=headers.get('authorization')??'';
   const token=authorization.length<=8192&&/^Bearer ([-\w]+\.[-\w]+\.[-\w]+)$/.exec(authorization)?.[1];
   if(!token)return failure(401,'AUTH_REQUIRED');
   let input;
-  if(create){
+  if(create||retained){
    if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(headers.get('content-type')??'')||
       headers.has('content-encoding')&&headers.get('content-encoding')!=='identity')
     return failure(415,'UNSUPPORTED_MEDIA_TYPE');
    const parsed=parseBoundedJson(r.body,{maxBytes:512});
    if(!parsed.ok)return failure(parsed.code==='BODY_TOO_LARGE'?413:400,parsed.code);
-   input=copyRecord(parsed.value,['type','idempotencyKey']);
-   if(!validateDataRequest(input).ok)return failure(400,'VALIDATION_FAILED');
+   input=retained?retainedInput(parsed.value):copyRecord(parsed.value,['type','idempotencyKey']);
+   if(!input||!retained&&!validateDataRequest(input).ok)return failure(400,'VALIDATION_FAILED');
   }else if(operation==='list'){
    input=listQuery(r.query);
    if(!input)return failure(400,'VALIDATION_FAILED');
@@ -57,7 +85,7 @@ export function createAccountDataRequestHttp({
     return failure(400,'VALIDATION_FAILED');
    input={requestId};
   }
-  if(![verifyFirebaseToken,consumeRateLimit,createRepository].every(fn=>typeof fn==='function')||
+  if(![verifyFirebaseToken,consumeRateLimit,retained?createRetainedReader:createRepository].every(fn=>typeof fn==='function')||
      (create||download)&&typeof verifyStepUp!=='function')return failure(503,'UNAVAILABLE');
   let identity;
   const result=await runVerifiedOperation({credential:token,signal,timeoutMs,now,
@@ -75,6 +103,11 @@ export function createAccountDataRequestHttp({
     if((create||download)&&await verifyStepUp({identity,type:download?'export':input.type},scope)!==true)
      return {ok:false,code:'STEP_UP_REQUIRED'};
     context.checkpoint();
+    if(retained){
+     const read=createRetainedReader({authenticate:()=>({uid:context.actorUid}),
+      timeoutMs:Math.max(1,context.deadlineAt-now())});
+     return typeof read==='function'?read(input,{signal:context.signal}):{ok:false,code:'UNAVAILABLE'};
+    }
     const repository=createRepository({authenticate:()=>({uid:context.actorUid}),
      timeoutMs:Math.max(1,context.deadlineAt-now())});
     if(processingEnabled===true&&repository?.processingEnabled!==true||typeof repository?.[operation]!=='function')return {ok:false,code:'UNAVAILABLE'};
@@ -82,8 +115,12 @@ export function createAccountDataRequestHttp({
     return repository[operation](input,{signal:context.signal});
    }});
   if(result?.ok!==true){
-   const code=Object.hasOwn(statuses,result?.code)?result.code:'UNAVAILABLE';
+   const code=retained&&result?.code==='DENIED'?'NOT_FOUND':Object.hasOwn(statuses,result?.code)?result.code:'UNAVAILABLE';
    return failure(statuses[code],code);
+  }
+  if(retained){
+   const page=retainedPage(result,input);
+   return page?reply(200,page):failure(503,'UNAVAILABLE');
   }
   if(download){
    if(!(result.bytes instanceof Uint8Array)||!result.bytes.byteLength||result.bytes.byteLength>maxExportBytes)
@@ -105,4 +142,51 @@ export function createAccountDataRequestHttp({
   return row&&(create?row.type===input.type:row.requestId===requestId)&&(!cancel||row.status==='cancelled')?
    reply(create?202:200,{ok:true,request:row}):failure(503,'UNAVAILABLE');
  }});
+}
+
+// Host-side adapter for the existing authenticated privacy contract. No
+// service initialization, public activation or mutating worker routes.
+export function createAccountDataRequestFetchHandler(options={}){
+ const handler=createAccountDataRequestHttp(options);
+ const wrap=result=>new Response(result.body instanceof Uint8Array?result.body:JSON.stringify(result.body),
+  {status:result.status,headers:result.headers});
+ return async function fetchPrivacy(request){
+  if(options.enabled!==true)return wrap(failure(503,'UNAVAILABLE'));
+  if(!(request instanceof Request))return wrap(failure(400,'VALIDATION_FAILED'));
+  const {pathname,search}=new URL(request.url),root='/api/v1/me/data-requests';
+  let operation,requestId;
+  if(pathname===root){
+   if(request.method==='POST'&&!search)operation='create';
+   else if(request.method==='GET')operation='list';
+  }else if(pathname==='/api/v1/me/retained-history'&&request.method==='POST'&&!search)operation='retainedHistory';
+  else if(pathname.startsWith(root+'/')&&!search){
+   const match=/^([a-f0-9]{64})(?:\/(cancel|download))?$/.exec(pathname.slice(root.length+1));
+   if(match){requestId=match[1];operation=match[2]??'get';}
+  }
+  if(!operation)return wrap(failure(404,'NOT_FOUND'));
+  const headers=request.headers,post=request.method==='POST';
+  let input={method:request.method,headers,query:search.slice(1)};
+  if(post){
+   const reader=request.body?.getReader();
+   let body='';
+   if(reader){
+    const decoder=new TextDecoder('utf-8',{fatal:true});
+    let bytes=0;
+    try{
+     for(;;){
+      if(request.signal.aborted)return wrap(failure(408,'CANCELLED'));
+      const {value,done}=await reader.read();
+      if(done)break;
+      bytes+=value.byteLength;
+      if(bytes>512)return wrap(failure(413,'BODY_TOO_LARGE'));
+      body+=decoder.decode(value,{stream:true});
+     }
+     body+=decoder.decode();
+    }catch{return wrap(failure(400,'VALIDATION_FAILED'));}
+    finally{void reader.cancel().catch(()=>{});}
+   }
+   input={method:request.method,headers,body};
+  }
+  return wrap(await handler.handle(operation,input,{requestId,signal:request.signal}));
+ };
 }

@@ -15,11 +15,12 @@ function binding({adminFirestore,FieldValue,deploymentEnvironment,projectId,rehe
  const expected=emulator?'demo-oldx-admin-runtime':'oldx-staging';
  const check=()=>{if(emulator?(process.env.FIRESTORE_EMULATOR_HOST!=='127.0.0.1:8088'||adminFirestore?._settings?.servicePath!=='127.0.0.1'||adminFirestore?._settings?.port!==8088||adminFirestore?._settings?.ssl!==false):(!!process.env.FIRESTORE_EMULATOR_HOST||!!process.env.FIREBASE_AUTH_EMULATOR_HOST))throw Error('Unsafe SDK transport');
  if(deploymentEnvironment!=='preview'||projectId!==expected||adminFirestore?.projectId!==expected||(!emulator&&adminFirestore?.databaseId!=='(default)')||typeof adminFirestore.collection!=='function'||typeof adminFirestore.runTransaction!=='function'||typeof FieldValue?.serverTimestamp!=='function')throw Error('Staging binding unavailable');};check();
- let namespace,ledgerId;
+ let namespace,ledgerId,rehearsalFixture;
  if(rehearsalScope!==undefined){
   const authority=requireFourRoleAuthority(rehearsalScope.authority,{rehearsal:true});
   namespace='rehearsal_'+sha(authority.configuration.runId).slice(0,32)+'_';
   ledgerId=rehearsalScope.ledgerId;
+  rehearsalFixture=authority.configuration.media;
   if(!/^[a-f0-9]{64}$/.test(ledgerId))throw Error('Invalid rehearsal ledger');
  }
  const allowed=new Set([...Object.values(PROVIDER_SCHEMA_V1.collections),...Object.values(STAGING_PROVIDER_ENQUIRY_COLLECTIONS),...Object.values(STAGING_PROVIDER_CONVERSATION_COLLECTIONS),...Object.values(STAGING_MARKETPLACE_COLLECTIONS),...Object.values(STAGING_MEDIA_COLLECTIONS),...Object.values(STAGING_MEDIA_JOURNAL),...Object.values(STAGING_MEDIA_REFERENCES),STAGING_RATE_COLLECTION]);
@@ -33,7 +34,7 @@ function binding({adminFirestore,FieldValue,deploymentEnvironment,projectId,rehe
    check();return callback(Object.freeze({async get(ref){const snapshot=await tx.get(native(ref));check();if(typeof snapshot.exists!=='boolean')throw Error('Invalid Admin snapshot');return {exists:()=>snapshot.exists,data:()=>snapshot.data()};},set(ref,value){check();tx.set(native(ref),value);},delete(ref){check();tx.delete(native(ref));}}));
   },{maxAttempts:3});}
  });
- const binding=Object.freeze({db,sdk,collections:STAGING_MARKETPLACE_COLLECTIONS,providerCollections:PROVIDER_SCHEMA_V1.collections,enquiryCollections:STAGING_PROVIDER_ENQUIRY_COLLECTIONS,conversationCollections:STAGING_PROVIDER_CONVERSATION_COLLECTIONS,mediaCollections:STAGING_MEDIA_COLLECTIONS,journalCollections:STAGING_MEDIA_JOURNAL,referenceCollections:STAGING_MEDIA_REFERENCES,rehearsal:!!namespace,check});bindings.add(binding);return binding;
+ const binding=Object.freeze({db,sdk,collections:STAGING_MARKETPLACE_COLLECTIONS,providerCollections:PROVIDER_SCHEMA_V1.collections,enquiryCollections:STAGING_PROVIDER_ENQUIRY_COLLECTIONS,conversationCollections:STAGING_PROVIDER_CONVERSATION_COLLECTIONS,mediaCollections:STAGING_MEDIA_COLLECTIONS,journalCollections:STAGING_MEDIA_JOURNAL,referenceCollections:STAGING_MEDIA_REFERENCES,rehearsal:!!namespace,rehearsalFixture,check});bindings.add(binding);return binding;
 }
 export function requireStagingMarketplaceBinding(value){if(!bindings.has(value))throw Error('Unverified staging binding');value.check();return value;}
 

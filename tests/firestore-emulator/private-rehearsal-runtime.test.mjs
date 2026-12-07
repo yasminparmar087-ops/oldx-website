@@ -11,6 +11,7 @@ import {createC2H2LifecycleStageLedger,lifecycleRecordId} from '../../scripts/c2
 import {createEmulatorMarketplaceBinding,STAGING_MARKETPLACE_COLLECTIONS as c,STAGING_RATE_COLLECTION}
  from '../../scripts/staging-marketplace-context.mjs';
 import {createEmulatorMarketplaceRuntime} from '../../functions/staging-marketplace/runtime.mjs';
+import {createStagingMandatoryPhotoPolicy} from '../../scripts/mandatory-photo-policy.mjs';
 import {sha} from '../../functions/staging-marketplace/four-role/contract.mjs';
 
 const projectId='demo-oldx-admin-runtime';
@@ -58,6 +59,27 @@ test('real rehearsal ledger stop persists across runtimes and denies further nam
   assert.equal((await runtime.handle('/api/staging/marketplace/save',request(body,buyer))).status,403);
   assert.equal((await runtime.handle('/api/staging/marketplace/save',request(body,seller))).status,200);
   assert.deepEqual((await db.collection(c.privateRecords).doc('product_'+item).get()).data(),{guard:'untouched'});
+  const {media}=f.configuration,cMedia=binding.mediaCollections,imageId=media.derivativeId.slice(6),
+   photoScope=sha(JSON.stringify(['product',item,null])),moderator='synthetic-fixture-moderator';
+  const seedReviewedFixture=processedDigest=>binding.sdk.runTransaction(db,async tx=>{
+   tx.set(binding.sdk.doc(db,cMedia.associations,photoScope),{kind:'product',parentId:item,ownerUid:seller,
+    service:null,parentRevision:1,visibility:'private',photoRevision:1,imageIds:[imageId]});
+   tx.set(binding.sdk.doc(db,cMedia.assets,imageId),{imageId,ownerUid:seller,kind:'product',parentId:item,
+    parentRevision:1,service:null,state:'attached',revision:1,references:[photoScope],processedDigest,
+    processed:{metadataStripped:true,contentScanned:true,contentType:media.contentType,byteSize:116,width:32,height:24}});
+   tx.set(binding.sdk.doc(db,cMedia.reviews,imageId),{imageId,ownerUid:seller,moderatorUid:moderator,
+    decision:'approved',assetRevision:1,processedDigest,revision:1});
+   tx.set(binding.sdk.doc(db,cMedia.permissions,moderator),{uid:moderator,canModerate:true,suspended:false});
+  },{maxAttempts:3});
+  const policy=createStagingMandatoryPhotoPolicy({enabled:true,binding});
+  const canPublish=()=>binding.sdk.runTransaction(db,tx=>policy.check(tx,{
+   kind:'product',parentId:item,ownerUid:seller,parentRevision:1
+  }),{maxAttempts:3});
+  await seedReviewedFixture(sha('different bytes'));
+  assert.equal(await canPublish(),false);
+  await seedReviewedFixture(media.sha256);
+  assert.equal(await canPublish(),true);
+
   assert.equal((await ledger.stop({proof:'unsigned'})).allowed,false);
   assert.equal((await ledger.stop({proof:f.stop})).allowed,true);
   const rebuilt=makeLedger();

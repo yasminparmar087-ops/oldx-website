@@ -9,7 +9,7 @@ const roles=['assets','associations','reviews','publications','permissions','gen
 const fail=code=>({ok:false,code});
 // Server-only prepare/commit hook for the EXISTING parent transaction. All reads
 // finish before any writes. No own transaction, bytes, provider, credentials or URL.
-function atomicPhotoPublication(sdk,{db,collections:c},m,policy){
+function atomicPhotoPublication(sdk,{db,collections:c},m,policy,fixture){
  if(Object.values(c).some(v=>Object.values(m).includes(v)))throw new Error('Overlapping parent/media mapping');
  return Object.freeze({marketplaceCollections:m,async verifyReplay(raw,{kind,parentId,actorUid,requestKey,fingerprint,parentRevision,action}){
   const key=hash(['atomic-parent-media',actorUid,kind,parentId,requestKey]),fields=['actorUid','requestKey','fingerprint','kind','parentId','parentRevision','photoRevision','releaseRevision','generation','action'];
@@ -30,6 +30,8 @@ function atomicPhotoPublication(sdk,{db,collections:c},m,policy){
   const assets=new Map();for(const imageId of ids){const asset=await get('assets',imageId);if(!asset||asset.imageId!==imageId||asset.kind!==kind||asset.parentId!==next.id||asset.ownerUid!==actorUid||asset.service!==null||!int(asset.revision)||!Array.isArray(asset.references)||asset.references.length>12||new Set(asset.references).size!==asset.references.length||asset.references.some(r=>!safeId(r))||!['attached','quarantined'].includes(asset.state))return fail('DENIED');assets.set(imageId,asset);
    if(publish&&association.imageIds.includes(imageId)){const review=await get('reviews',imageId);if(!review||review.assetRevision!==asset.revision||review.processedDigest!==asset.processedDigest)return fail('PHOTOS_REQUIRED');reviews.set(imageId,review);}}
   const revision=(old?.revision??0)+1,newGeneration=generation.value+1,photos=publish?association.imageIds.map(imageId=>({imageId,derivativeId:'image_'+imageId,version:revision,processedDigest:assets.get(imageId).processedDigest,reviewRevision:reviews.get(imageId).revision})):[];
+  if(publish&&fixture&&(revision!==fixture.version||photos.length!==1||photos[0].derivativeId!==fixture.derivativeId||
+   photos[0].processedDigest!==fixture.sha256))return fail('PHOTOS_REQUIRED');
   let committed=false;return Object.freeze({ok:true,commit(){if(committed)throw new Error('Duplicate media staging');committed=true;
    for(const [imageId,asset] of assets){const references=asset.references.filter(r=>r!==referenceId),photo=photos.find(p=>p.imageId===imageId);if(photo)references.push(referenceId);if(references.length>12)throw new Error('Media reference limit');raw.set(ref('assets',imageId),{...asset,parentRevision:photo||association?.imageIds.includes(imageId)?next.revision:asset.parentRevision,references,state:references.length?'attached':'quarantined',revision:asset.revision+1,publicRelease:photo?{approved:true,kind,parentId:next.id,parentRevision:next.revision,photoRevision:association.photoRevision,imageId,derivativeId:photo.derivativeId,version:revision}:null,committedAt:sdk.serverTimestamp()});}
    // Bind the same approved immutable content to the accepted parent revision.
@@ -48,5 +50,5 @@ export function createIsolatedAtomicPhotoPublication({enabled=false,firestore,sd
 }
 export function createStagingAtomicPhotoPublication({enabled=false,binding}={}){
  if(enabled!==true)return Object.freeze({prepare:async()=>fail('UNAVAILABLE')});const b=requireStagingMarketplaceBinding(binding);
- return atomicPhotoPublication(b.sdk,{db:b.db,collections:b.mediaCollections},b.collections,createStagingMandatoryPhotoPolicy({enabled:true,binding}));
+ return atomicPhotoPublication(b.sdk,{db:b.db,collections:b.mediaCollections},b.collections,createStagingMandatoryPhotoPolicy({enabled:true,binding}),b.rehearsalFixture);
 }

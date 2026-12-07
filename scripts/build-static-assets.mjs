@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 // files other than the generated browser config, or server moderation modules.
 export const BROWSER_ASSETS = Object.freeze([
   'features/admin/admin-api-client.mjs', 'features/admin/users-panel.mjs',
-  'features/marketplace/http-transport.mjs',
+  'features/marketplace/http-transport.mjs', 'features/marketplace/public-directions.mjs',
   'features/chat/message-actions.mjs',
   'features/privacy/account-data-requests.mjs',
   'mobile-demo.html', 'features/mobile-demo/demo.mjs', 'features/mobile-demo/copy.mjs', 'features/mobile-demo/demo.css', 'features/mobile-demo/sample-art.svg',

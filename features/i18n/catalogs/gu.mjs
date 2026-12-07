@@ -25,6 +25,8 @@ export default Object.freeze({
   "website.photoError": "ફોટો તૈયાર થયો નથી. 3 MiB સુધીનો માન્ય JPG, PNG કે WebP પસંદ કરો. અગાઉની પસંદગી યથાવત છે.",
   "website.photoRequired": "સ્થાનિક તપાસ પૂરી કરવા પ્રોફાઇલ ફોટો પસંદ કરો. કંઈ save કે publish થતું નથી.",
 
+  "market.maps.directions": "માર્ગ જુઓ",
+  "market.maps.approximate": "અંદાજિત સ્થાનનો માર્ગ જુઓ",
   "market.nav.label": "મુખ્ય નેવિગેશન",
   "market.nav.home": "મુખ્ય પાનું",
   "market.nav.search": "શોધો",

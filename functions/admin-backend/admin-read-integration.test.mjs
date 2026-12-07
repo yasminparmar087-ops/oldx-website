@@ -103,3 +103,42 @@ test("Admin read executor denies operations until explicitly enabled", async () 
   );
   assert.equal(firestore.calls.length, 0);
 });
+
+test('staging directory serves only enabled GETs with revoked-token checks and a minimized page', async () => {
+ const {createStagingAdminDirectory}=await import('./staging-directory.mjs');
+ const firestore=Object.assign(fixtureFirestore(),{projectId:'oldx-staging',databaseId:'(default)'});
+ const verifications=[];
+ let active=true;
+ const config={enabled:true,
+  env:{OLDX_BACKEND_ENV:'staging',OLDX_FIREBASE_PROJECT_ID:'oldx-staging'},
+  firestore,Timestamp,documentIdField,enabledOperations:['users.list'],
+  adminAuth:{app:{options:{projectId:'oldx-staging'}},async verifyIdToken(token,checkRevoked){
+   verifications.push([token,checkRevoked]);
+   if(token==='revoked')throw Error('revoked');
+   return {uid:token,role:'admin'};
+  }},
+  resolveActiveRole:uid=>active&&uid==='admin'?'admin':null,
+  pageTokenSecret:'local-test-secret-more-than-thirty-two-bytes'
+ };
+ assert.throws(()=>createStagingAdminDirectory({...config,firestore:{...firestore,databaseId:'other'}}),/ADMIN_DIRECTORY_CONFIG/);
+ const serve=createStagingAdminDirectory(config);
+ const get=(path,token='admin',method='GET')=>serve(new Request('https://staging.example'+path,
+  {method,headers:{authorization:'Bearer '+token}}));
+ assert.equal((await createStagingAdminDirectory()()).status,503);
+ assert.equal((await get('/api/admin/products')).status,404);
+ assert.equal((await get('/api/admin/users','admin','POST')).status,405);
+ assert.equal((await get('/api/admin/users?pageSize=1&pageSize=2')).status,400);
+ assert.equal((await get('/api/admin/users','revoked')).status,401);
+ assert.equal((await get('/api/admin/users','ordinary')).status,403);
+ assert.equal(firestore.calls.length,0);
+ const first=await get('/api/admin/users?pageSize=2');
+ assert.equal(first.status,200);
+ assert.match(first.headers.get('cache-control'),/no-store/);
+ const {data}=await first.json();
+ assert.deepEqual(data.items,[{displayName:'Three',status:'active'},{displayName:'Two',status:'active'}]);
+ const next='/api/admin/users?pageSize=2&pageToken='+encodeURIComponent(data.nextPageToken);
+ assert.deepEqual((await (await get(next)).json()).data.items,[{displayName:'One',status:'active'}]);
+ active=false;
+ assert.equal((await get(next)).status,403);
+ assert.ok(verifications.every(([,checkRevoked])=>checkRevoked===true));
+});

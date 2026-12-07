@@ -25,6 +25,8 @@ export default Object.freeze({
   "website.photoError": "Photo could not be prepared. Choose a valid JPG, PNG or WebP up to 3 MiB. Existing selections are unchanged.",
   "website.photoRequired": "Select a profile photo before completing the local check. Nothing is saved or published.",
 
+  "market.maps.directions": "Directions",
+  "market.maps.approximate": "Directions to approximate location",
   "market.nav.label": "Main navigation",
   "market.nav.home": "Home",
   "market.nav.search": "Search",

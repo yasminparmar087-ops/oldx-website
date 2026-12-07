@@ -1,5 +1,23 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 7 Dec 2026 — Trusted directions, Admin directory and owner privacy decisions
+
+The trusted Product and Store detail pages now accept the proposed exact six-field public location contract and expose Google Maps directions only for the accepted publication revision. The browser receives only the approved point, clears it on scope change and hands off a destination on user click. The trusted resolver stays unbound pending the owner's decisions on precision and consent. Device location capture, installed-app handoff and web fallback still need real Android acceptance. [Public location contract](../LOCATION_ACCURACY_AND_GOOGLE_MAPS_REQUIREMENTS.md#trusted-public-destination-contract) · [Google Maps URL specification](https://developers.google.com/maps/documentation/urls/get-started#directions)
+
+The [staging Admin directory adapter](../functions/admin-backend/staging-directory.mjs) is ready to mount behind the existing same-origin Users and Products panels after staging approval. It accepts only explicitly enabled directory GETs, verifies token revocation and server-resolved active role, uses the existing bounded executor and signed pagination, and sends only the visible row fields plus the next-page token. The browser panels, source adapter and original disabled state stay separate from deployment. Remaining Admin prerequisites are the approved staging host, collection/index evidence and runtime read authority, active-role resolver and server-held cursor secret. Dashboard aggregates, user-case/audit access, and mutations remain gated by their own reviewed contracts. Destructive operations require exact operation schemas and atomic mutation/audit evidence before wiring.
+
+Owner privacy decisions before processing export or deletion requests:
+
+- Approve the inventory and purpose, permitted readers, deletion or anonymization outcome, and retention trigger and period for each affected record class. Name who may place, review and release a hold, and which evidence the hold protects.
+- Choose the public-location consent, precision and revocation policy by surface. Decide when a Product pickup point or Store visitor entrance may be exact, and which locations must remain broad or withheld.
+- Decide what the other participant retains for Product and Provider messages, sender display, attachments and read or block state. Separately decide when published ads, Stores and Provider pages disappear and how verified CDN or Storage copies are reconciled.
+- Approve the export payload and third-party redactions, who may retrieve it, the delivery channel, link expiry and file deletion trigger.
+- Specify when pending deletion stops new writes, how fresh authentication and recovery work, the final Auth-deletion postconditions, and the minimal job/audit record and its access. Approve the isolated worker and staging execution scope separately.
+
+The existing policy drafts remain proposals. [Deletion implementation contract](../ACCOUNT_DELETION_PRIVACY_IMPLEMENTATION_CONTRACT.md) · [Retention decision draft](../USER_PRIVACY_CONTROLS_AND_DATA_RETENTION_POLICY.md)
+
+Focused Admin authorization/pagination and directions validation passed, as did static import checks and the 320px Gujarati loopback Chromium Product/Store handoff. Steps06 and 07 gained the trusted public directions binding. No further independent Step08–10 gap was demonstrated outside the accepted repositories, transport and media custody gates recorded below. The offline WebP and website Auth integration are preserved. V3.8 and the approved logo checksum matched. Node, Storage and signing gates remain in force. Product and Production OFF.
+
 ## 7 Dec 2026 — Offline WebP fixture and trusted website entry point
 
 The checked-in [synthetic WebP fixture](../tests/integration/fixtures/step05-synthetic-32x24.webp) contains the actual derivative bytes. Reproduced the existing 32×24 RGBA recipe from the [processor tests](../tests/integration/trusted-image-processor.test.mjs), encoded the synthetic WebP input with lockfile-verified Sharp 0.35.5, libvips 8.18.7 and libwebp 1.6.0, and ran the existing trusted processor in isolated mode. Full raster decode and metadata inspection verified one 32×24 image with no EXIF, ICC, XMP or IPTC. The derivative is **116 bytes**, MIME **image/webp**, SHA-256 `22c3689729df208a89f4f7a2a845a8529578b3aba4f4ebda1bc3c9b95088e67c`. The 110-byte synthetic input SHA-256 is `69d37f0859aaf88b30bc6880cc2c4dca1ddf0fbc4328a2d468d46f212777f261`. The processor reports `awaiting-scan`. Keep the inspected bytes as offline evidence. Content-scanner disposition, upload custody, the private object/generation and the actual signed declaration and Firestore binding remain gated.

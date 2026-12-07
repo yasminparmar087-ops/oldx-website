@@ -706,3 +706,45 @@ test('trusted website entry point binds guest discovery, Product drafts, Provide
   assert.deepEqual(remote,[]);
  }finally{await context.close();}
 });
+
+test('trusted Product and Store Maps handoff follows only the approved public revision',async()=>{
+ const {context,page,remote}=await fixture(320,'gu');
+ try{
+  await page.evaluate(async()=>{
+   binding.destroy();
+   const {mountMarketplaceHost}=await import('/features/marketplace/host-integration.mjs');
+   const {loadTranslator}=await import('/features/i18n/i18n.mjs');
+   const {t}=await loadTranslator('gu');
+   window.locationReads=[];
+   const readPublicLocation=async scope=>{
+    locationReads.push(scope);
+    return scope.kind==='product'
+     ?{...scope,precision:'approximate',latitudeE6:23020000,longitudeE6:72570000}
+     :{...scope,precision:'exact',latitudeE6:23022500,longitudeE6:72571400};
+   };
+   const list=()=>({ok:true,items:[],nextCursor:null});
+   window.mapsHost=mountMarketplaceHost({enabled:true,
+    product:{translate:t,readPublicLocation,ports:{list,detail:({id})=>({ok:true,profile:{
+     id,kind:'product',revision:1,title:'Public Product',description:'Public listing',category:'cars',
+     locationLabel:'Broad area',basePrice:10,isSold:false,storeId:null}})}},
+    store:{translate:t,readPublicLocation,ports:{list,detail:({id})=>({ok:true,profile:{
+     id,kind:'store',revision:2,name:'Public Store',description:'Public store',category:'cars',locationLabel:'Broad area'}})}}});
+   await mapsHost.go('product','listing');
+  });
+  const productLink=page.locator('#detailNavigateBtn');
+  await productLink.waitFor();
+  assert.equal(await productLink.textContent(),'અંદાજિત સ્થાનનો માર્ગ જુઓ');
+  assert.equal(await page.locator('#detailMiniMap').isHidden(),true);
+  assert.equal(new URL(await productLink.getAttribute('href')).searchParams.get('destination'),'23.020000,72.570000');
+  await page.evaluate(()=>mapsHost.go('store','shop'));
+  const storeLink=page.locator('#storePublicWrap a');
+  await storeLink.waitFor();
+  assert.equal(new URL(await storeLink.getAttribute('href')).searchParams.get('destination'),'23.022500,72.571400');
+  assert.equal(await productLink.getAttribute('href'),null);
+  assert.deepEqual(await page.evaluate(()=>locationReads),[
+   {kind:'product',id:'listing',revision:1},{kind:'store',id:'shop',revision:2}
+  ]);
+  assert.deepEqual(remote,[]);
+  await page.evaluate(()=>mapsHost.destroy());
+ }finally{await context.close();}
+});

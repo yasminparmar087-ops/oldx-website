@@ -10,7 +10,7 @@ export function createStagingPublicQuerySdk({binding,Filter}={}){
  const count=(constraints,type)=>constraints.filter(v=>v.type===type);
  const condition=t=>{const v=value(t);if(!['where','and','or'].includes(v.type))throw Error('Invalid predicate');return v;};
  const sdk={...b.sdk,
-  collection(db,name){b.check();if(db!==b.db||name!==b.collections.publicViews)throw Error('Private collection denied');return token({type:'collection'});},
+  collection(db,name){b.check();if(b.rehearsal||db!==b.db||name!==b.collections.publicViews)throw Error('Private collection denied');return token({type:'collection'});},
   where(field,op,v){b.check();if(typeof v!=='string'||!safeId(v)||!(['kind','category','storeId'].includes(field)&&op==='=='||field==='categories'&&op==='array-contains')||field==='kind'&&!['product','store'].includes(v))throw Error('Unsafe public predicate');return token({type:'where',field,op,value:v});},
   and(...filters){if(filters.length<1||filters.length>3)throw Error('Unbounded predicates');return token({type:'and',filters:filters.map(condition)});},
   or(...filters){const rows=filters.map(condition);if(rows.length!==2||rows[0].type!=='where'||rows[1].type!=='where'||rows[0].field!=='category'||rows[0].op!=='=='||rows[1].field!=='categories'||rows[1].op!=='array-contains'||rows[0].value!==rows[1].value)throw Error('Unsafe OR scope');return token({type:'or',filters:rows});},
@@ -24,7 +24,7 @@ export function createStagingPublicQuerySdk({binding,Filter}={}){
    if(flat.some(r=>r.type==='or'&&kind!=='store'||r.type==='where'&&r.field==='storeId'&&kind!=='product'||r.type==='where'&&r.field==='categories')||new Set(flat.map(r=>r.type==='or'?'category':r.field)).size!==flat.length)throw Error('Conflicting public scope');
    return token({type:'query',rows,filters});
   },
-  async getDocFromServer(ref){b.check();if(ref?.path!==b.collections.generations+'/current')throw Error('Private get denied');const snapshot=await b.db.collection(b.collections.generations).doc('current').get();b.check();return {exists:()=>snapshot.exists,data:()=>snapshot.data()};},
+  async getDocFromServer(ref){b.check();if(b.rehearsal||ref?.path!==b.collections.generations+'/current')throw Error('Private get denied');const snapshot=await b.db.collection(b.collections.generations).doc('current').get();b.check();return {exists:()=>snapshot.exists,data:()=>snapshot.data()};},
   async getDocsFromServer(query){const plan=value(query);if(plan.type!=='query')throw Error('Unbound public query');let q=b.db.collection(b.collections.publicViews).select(...fields);
    const apply=(query,node)=>{if(node.type==='and'){for(const child of node.filters)query=apply(query,child);return query;}if(node.type==='or'){if(typeof Filter?.or!=='function'||typeof Filter?.where!=='function')throw Error('Native OR unavailable');return query.where(Filter.or(...node.filters.map(f=>Filter.where(f.field,f.op,f.value))));}return query.where(node.field,node.op,node.value);};
    for(const filter of plan.filters)q=apply(q,filter);q=q.orderBy('id','asc');const after=count(plan.rows,'after')[0];if(after)q=q.startAfter(after.id);const maximum=count(plan.rows,'limit')[0].n;q=q.limit(maximum);

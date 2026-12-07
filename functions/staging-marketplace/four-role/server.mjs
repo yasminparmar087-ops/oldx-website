@@ -1,10 +1,10 @@
 import {createServer} from 'node:http';
 import {c2LifecycleBoundary} from '../../../scripts/c2-h2-lifecycle-boundary.mjs';
-import {bootstrapFourRole} from './bootstrap.mjs';
+import {bootstrapFourRole,privateRehearsalEnabled} from './bootstrap.mjs';
 import {readBytes} from './protocol.mjs';
-import {candidateOrigins} from './contract.mjs';
-export function createFourRoleServer({role,runtime={ready:false},loadRuntime}={}){
- let activationAttempt;
+import {candidateOrigins,REHEARSAL_PROOF,REHEARSAL_CLIENT} from './contract.mjs';
+export function createFourRoleServer({role,runtime={ready:false},loadRuntime,rehearsal=false}={}){
+ let activationAttempt,acceptedProof;
  const bound=()=>{try{return runtime.ready===true&&typeof runtime.isBound==='function'&&runtime.isBound()===true;}catch{return false;}};
  const server=createServer(async(req,res)=>{
  const abort=new AbortController();req.on('aborted',()=>abort.abort());res.on('close',()=>abort.abort());
@@ -20,9 +20,18 @@ export function createFourRoleServer({role,runtime={ready:false},loadRuntime}={}
  if(req.method!=='POST'||!req.url.startsWith('/')||req.url.startsWith('//')||req.url.includes('?')||
  req.url.includes('#')||req.headers.cookie||
  runtime.routeOrigin&&req.headers.host!==new URL(runtime.routeOrigin).host){res.writeHead(403);res.end();return;}
+ const rehearsalProof=req.headers[REHEARSAL_PROOF],clientAssertion=req.headers[REHEARSAL_CLIENT];
+ if(rehearsal?typeof rehearsalProof!=='string'||rehearsalProof.length>5500||
+  acceptedProof!==undefined&&rehearsalProof!==acceptedProof:
+  rehearsalProof!==undefined||clientAssertion!==undefined){res.writeHead(403);res.end();return;}
  if(!bound()){
- activationAttempt??=Promise.resolve().then(loadRuntime).then(value=>{runtime=value;});
+ if(rehearsal&&acceptedProof!==undefined){res.writeHead(503);res.end();return;}
+ activationAttempt??=Promise.resolve().then(()=>loadRuntime({rehearsalProof,clientAssertion})).then(value=>{
+  runtime=value;
+  if(rehearsal&&bound())acceptedProof=rehearsalProof;
+ }).finally(()=>{if(rehearsal&&acceptedProof===undefined)activationAttempt=undefined;});
  await activationAttempt;
+ if(rehearsal&&rehearsalProof!==acceptedProof){res.writeHead(403);res.end();return;}
  if(!bound()||req.headers.host!==new URL(runtime.routeOrigin).host){
  res.writeHead(503,{'cache-control':'no-store'});res.end();return;
  }
@@ -53,12 +62,13 @@ export async function closeFourRoleServer(server,runtime,{timeoutMs=4500}={}){
  try{return await Promise.race([closing,deadline]);}finally{clearTimeout(timer);}
 }
 export async function runFourRole(role,{env=process.env}={}){
- const loadRuntime=env.OLDX_H2AH_ENABLED==='true'?()=>bootstrapFourRole(role,{env}):undefined;
+ const rehearsal=privateRehearsalEnabled(env);
+ const loadRuntime=env.OLDX_H2AH_ENABLED==='true'?proof=>bootstrapFourRole(role,{env,...proof}):undefined;
  let runtime,activation;
  const port=env.PORT??'8080';
  if(!/^[0-9]{1,5}$/.test(port)||Number(port)>65535)throw Error('PORT');
- const server=createFourRoleServer({role,loadRuntime:loadRuntime&&(()=>(
- activation??=loadRuntime().then(value=>{runtime=value;return value;})
+ const server=createFourRoleServer({role,rehearsal,loadRuntime:loadRuntime&&(proof=>(
+ activation=loadRuntime(proof).then(value=>{runtime=value;return value;})
  ))});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(Number(port),'0.0.0.0',resolve);});
  if(process.send)process.send({type:'h2ah-listening',role,port:server.address().port,pid:process.pid});

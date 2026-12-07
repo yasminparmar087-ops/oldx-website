@@ -1,3 +1,4 @@
+import {requireFourRoleAuthority} from '../functions/staging-marketplace/four-role/contract.mjs';
 import {createHash,createPublicKey,verify,constants} from 'node:crypto';
 import {requireC2H2MultiSignLifecyclePolicy} from './c2-h2-lifecycle-signing-status-contract.mjs';
 import {copyRecord} from './isolated-firestore-context.mjs';
@@ -41,3 +42,25 @@ export function createC2H2LifecycleApprovalVerifier({enabled=false,policy,
   };
   approvedVerifiers.set(result,p);return result;
 }
+
+
+// Only a fully admitted rehearsal capability can mint this separate verifier.
+// A normal V2 caller cannot supply a rehearsal envelope to the original parser.
+export function createRehearsalLifecycleApprovalVerifier({authority,policy}){
+ requireFourRoleAuthority(authority,{rehearsal:true});
+ const p=requireC2H2MultiSignLifecyclePolicy(policy);
+ const a=authority.rehearsal.claim;
+ const policyDigest=sha(JSON.stringify(p));
+ if(policyDigest!==a.policyDigest||p.runId!==a.runId||
+    p.startsAtMs!==authority.startsAtMs||p.expiresAtMs!==authority.expiresAtMs||
+    !p.phases.every(stage=>stage.actor===(stage.phase.startsWith('buyer-')?a.buyerUid:a.sellerUid)))
+  throw Error('REHEARSAL_POLICY');
+ const result=async(input,{signal}={})=>!signal?.aborted&&authority.fresh()&&
+  input?.policy===p&&input.policyDigest===policyDigest?
+  {authorized:true,policyDigest,mode:p.mode,maxSignAttempts:6,expiresAtMs:p.expiresAtMs}:{authorized:false};
+ approvedVerifiers.set(result,p);
+ rehearsalVerifiers.set(result,authority);
+ return result;
+}
+const rehearsalVerifiers=new WeakMap();
+export const rehearsalAuthorityForVerifier=verifier=>rehearsalVerifiers.get(verifier);

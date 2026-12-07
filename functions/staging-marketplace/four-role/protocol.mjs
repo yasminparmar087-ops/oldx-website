@@ -3,7 +3,7 @@ import {createGoogleGatewayPublicKeyResolver} from '../../../scripts/google-gate
 import {createGatewayAttestationVerifier,GATEWAY_ATTESTATION_HEADER} from '../../../scripts/gateway-attestation.mjs';
 import {c2LifecycleBoundary} from '../../../scripts/c2-h2-lifecycle-boundary.mjs';
 import {parseBoundedJson} from '../../../scripts/bounded-json.mjs';
-import {ROLES,canonical,sha,requireFourRoleAuthority,candidateRoute} from './contract.mjs';
+import {ROLES,canonical,sha,requireFourRoleAuthority,candidateRoute,REHEARSAL_PROOF} from './contract.mjs';
 export const CONTEXT='x-oldx-h2ah-context',ASSERTION='x-oldx-h2ah-assertion';
 const clients=new WeakMap(),verified=new WeakSet();
 const deny=()=>{throw Error('H2AH_PRIVATE_RPC_DENIED');};
@@ -17,15 +17,26 @@ const contextAudience=c=>'urn:oldx:h2ah:context:'+sha(canonical(c));
 export function requireVerifiedFourRoleContext(value){
  if(!verified.has(value))deny();return value;
 }
+export async function verifyRehearsalClient(configuration,token,fetchGoogleKeys,now,signal){
+ if(typeof token!=='string'||!/^[-\w]+\.[-\w]+\.[-\w]+$/.test(token)||token.length>4096)return false;
+ const iamAudience=configuration.roles.mediator.origin;
+ const assertionAudience='urn:oldx:h2ah:private-rehearsal:client:'+sha(canonical(configuration));
+ const resolvePublicKey=createGoogleGatewayPublicKeyResolver({enabled:true,issuer:'https://accounts.google.com',fetchRequest:fetchGoogleKeys,now});
+ const verifier=createGatewayAttestationVerifier({enabled:true,identityType:'google-service-account',
+  issuer:'https://accounts.google.com',expectedPrincipal:configuration.clientPrincipal,expectedSubject:configuration.clientUid,
+  attestationAudience:assertionAudience,iamAudience,resolvePublicKey,now});
+ return (await verifier?.(new Request(iamAudience,{headers:{[GATEWAY_ATTESTATION_HEADER]:token}}),{audience:iamAudience,signal}))?.verified===true;
+}
 // Separate FULL Google-signed assertion binds every context byte through its
 // signed audience. A stripped IAM token/header is NEVER authentication proof.
 // IAM/recognized-internal routing remain independently enforced by Cloud Run.
 export function createFourRoleProtocol({enabled=false,authority,role,fetchMetadata,
- fetchGoogleKeys,fetchPrivate,now=Date.now}={}){
+ fetchGoogleKeys,fetchPrivate,now=Date.now,rehearsal=false}={}){
  if(enabled!==true)return null;
- try{requireFourRoleAuthority(authority);}catch{return null;}
+ try{requireFourRoleAuthority(authority,{rehearsal});}catch{return null;}
  if(!ROLES[role]||[fetchMetadata,fetchGoogleKeys,fetchPrivate,now].some(x=>typeof x!=='function'))return null;
  const facts=authority.configuration.roles;
+ const purpose=rehearsal?'oldx.h2ah.private-rehearsal.stage-request.v1':'oldx.h2ah.stage-request.v1';
  const resolver=createGoogleGatewayPublicKeyResolver({enabled:true,issuer:'https://accounts.google.com',fetchRequest:fetchGoogleKeys,now});
  const verify=async(token,from,audience,iamAudience,signal)=>{
  const verifier=createGatewayAttestationVerifier({enabled:true,identityType:'google-service-account',
@@ -36,7 +47,7 @@ export function createFourRoleProtocol({enabled=false,authority,role,fetchMetada
  };
  const result=Object.freeze({role,authority,
  async ownRuntimeEvidence({signal}={}){
- requireFourRoleAuthority(authority);
+ requireFourRoleAuthority(authority,{rehearsal});
  const audience='urn:oldx:h2ah:boot:'+sha(canonical(facts[role]));
  const identity=createC2CloudRunMetadataIdentity({enabled:true,serviceAccount:ROLES[role].principal,
  expectedSubject:ROLES[role].uid,invokerAudience:facts[role].origin,assertionAudience:audience,fetchMetadata,now});
@@ -46,13 +57,13 @@ export function createFourRoleProtocol({enabled=false,authority,role,fetchMetada
  expiresAtMs:Math.min(authority.expiresAtMs,token.expiresAtMs)});
  },
  async send(to,path,bytes,{operation,reservation,phase='',headers={},signal}={}){
- requireFourRoleAuthority(authority);
+ requireFourRoleAuthority(authority,{rehearsal});
  if(!ROLES[to]||!(bytes instanceof Uint8Array)||bytes.byteLength>32768||
  !/^\/(?:internal\/(?:ledger|key-status)|api\/staging\/marketplace\/(?:save|owner|archive|list|detail))$/.test(path)||
  !/^[a-f0-9]{64}$/.test(reservation??'')||typeof operation!=='string'||operation.length>80)deny();
  const snapshot=Buffer.from(bytes),outHeaders=new Headers(headers);
  return c2LifecycleBoundary(async sig=>{
- const at=now(),candidate=authority.configuration.v===2,ctx={v:candidate?2:1,purpose:'oldx.h2ah.stage-request.v1',from:role,to,path,operation,phase,
+ const at=now(),candidate=rehearsal||authority.configuration.v===2,ctx={v:candidate?2:1,purpose,from:role,to,path,operation,phase,
  policyDigest:authority.configuration.policyDigest,...(candidate?{authoritySha256:authority.digest}:{}),reservation,bodySha256:sha(snapshot),issuedAtMs:at,expiresAtMs:at+15000};
  const audience=contextAudience(ctx),identity=createC2CloudRunMetadataIdentity({enabled:true,
  serviceAccount:ROLES[role].principal,expectedSubject:ROLES[role].uid,
@@ -62,18 +73,19 @@ export function createFourRoleProtocol({enabled=false,authority,role,fetchMetada
  const h=new Headers(outHeaders);h.delete('cookie');h.delete('host');h.set('content-type','application/json');
  h.set('x-serverless-authorization','Bearer '+iam.token);h.set(CONTEXT,Buffer.from(canonical(ctx)).toString('base64url'));
  h.set(ASSERTION,assertion.token);
+ if(rehearsal)h.set(REHEARSAL_PROOF,authority.rehearsal.encoded);
  const url=candidateRoute(facts[to])+path;
  const response=await fetchPrivate(url,{method:'POST',body:snapshot,headers:h,redirect:'error',
  credentials:'omit',cache:'no-store',signal:sig});
  if(!(response instanceof Response)||response.redirected||response.url&&response.url!==url)deny();
  const body=await readBytes(response);
- requireFourRoleAuthority(authority);
+ requireFourRoleAuthority(authority,{rehearsal});
  // Materialize inside deadline before cancellation; no response stream escapes.
  return new Response(body,{status:response.status,headers:response.headers});
  },{signal,timeoutMs:5000});
  },
  async receive(request,{fromRoles,path}={}){
- requireFourRoleAuthority(authority);
+ requireFourRoleAuthority(authority,{rehearsal});
  if(!(request instanceof Request)||request.method!=='POST'||new URL(request.url).origin!==facts[role].origin||
  new URL(request.url).pathname!==path||new URL(request.url).search||request.headers.has('cookie'))deny();
  const iam=request.headers.get('x-serverless-authorization');
@@ -83,8 +95,9 @@ export function createFourRoleProtocol({enabled=false,authority,role,fetchMetada
  const raw=Buffer.from(encoded,'base64url');if(raw.toString('base64url')!==encoded)deny();
  const parsed=parseBoundedJson(raw,{maxBytes:6144});if(!parsed.ok||canonical(parsed.value)!==raw.toString('utf8'))deny();
  const ctx=parsed.value,at=now();
- const candidate=authority.configuration.v===2;
- if(ctx.v!==(candidate?2:1)||candidate&&ctx.authoritySha256!==authority.digest||ctx.purpose!=='oldx.h2ah.stage-request.v1'||ctx.to!==role||
+ const candidate=rehearsal||authority.configuration.v===2;
+ if(ctx.v!==(candidate?2:1)||candidate&&ctx.authoritySha256!==authority.digest||ctx.purpose!==purpose||
+ rehearsal&&request.headers.get(REHEARSAL_PROOF)!==authority.rehearsal.encoded||ctx.to!==role||
  !fromRoles?.includes(ctx.from)||!ROLES[ctx.from]||ctx.path!==path||
  ctx.policyDigest!==authority.configuration.policyDigest||!/^[a-f0-9]{64}$/.test(ctx.reservation??'')||
  !Number.isSafeInteger(ctx.issuedAtMs)||!Number.isSafeInteger(ctx.expiresAtMs)||

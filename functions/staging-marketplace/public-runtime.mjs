@@ -12,7 +12,8 @@ export function createStagingMarketplacePublicRuntime({enabled=false,consumeRate
  if(enabled!==true||![consumeRateLimit,readCursor,issueCursor].every(f=>typeof f==='function'))return off();
  try{
   const binding=createStagingMarketplaceBinding(options);
-  const repository=createStagingMarketplacePublicRepository({enabled:true,binding,Filter,resolvePublicDestination,readCursor,issueCursor,timeoutMs,now});
+  if(binding.rehearsal&&!options.productScopeId)throw Error('Missing rehearsal scope');
+  const repository=createStagingMarketplacePublicRepository({enabled:true,binding,Filter,resolvePublicDestination,productScopeId:options.productScopeId,readCursor,issueCursor,timeoutMs,now});
   const http=createMarketplacePublicHttp({enabled:true,repository,consumeRateLimit,timeoutMs,now});
   const paths={'/api/staging/marketplace/list':'list','/api/staging/marketplace/detail':'detail'};
   return Object.freeze({handle(path,request,context){

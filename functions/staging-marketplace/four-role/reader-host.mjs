@@ -6,10 +6,10 @@ import {requireC2H2LifecycleStageLedger} from '../../../scripts/c2-h2-lifecycle-
 import {requireFourRoleAuthority} from './contract.mjs';
 import {requireFourRoleProtocol} from './protocol.mjs';
 import {parseBoundedJson} from '../../../scripts/bounded-json.mjs';
-export function createFourRoleReaderHost({enabled=false,authority,policy,ledger,protocol,fetchMetadata,fetchKms,now=Date.now}={}){
+export function createFourRoleReaderHost({enabled=false,authority,rehearsal=false,policy,ledger,protocol,fetchMetadata,fetchKms,now=Date.now}={}){
  const off=Object.freeze({ready:false,fetch:async()=>new Response(null,{status:503})});
  if(enabled!==true)return off;
- try{requireFourRoleAuthority(authority);requireC2H2LifecycleStageLedger(ledger,policy);
+ try{requireFourRoleAuthority(authority,{rehearsal});requireC2H2LifecycleStageLedger(ledger,policy);
  requireFourRoleProtocol(protocol,{policyDigest:ledger.policyDigest,role:'reader'});}catch{return off;}
  if(typeof fetchMetadata!=='function'||typeof fetchKms!=='function')return off;
  return Object.freeze({ready:true,async fetch(request){

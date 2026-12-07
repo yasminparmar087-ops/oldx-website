@@ -1,5 +1,6 @@
 import {requireFourRoleProtocol} from '../functions/staging-marketplace/four-role/protocol.mjs';
-import {requireC2H2LifecycleApprovalVerifier} from './c2-h2-lifecycle-approval.mjs';
+import {verifyRehearsalStop} from '../functions/staging-marketplace/four-role/contract.mjs';
+import {requireC2H2LifecycleApprovalVerifier,rehearsalAuthorityForVerifier} from './c2-h2-lifecycle-approval.mjs';
 import {c2LifecycleBoundary} from './c2-h2-lifecycle-boundary.mjs';
 import {createHash} from 'node:crypto';
 import {requireC2H2MultiSignLifecyclePolicy} from './c2-h2-lifecycle-signing-status-contract.mjs';
@@ -10,6 +11,7 @@ export function requireC2H2LifecycleStageLedger(value,policy){
   if(ledgers.get(value)!==policy)throw Error('C2_LIFECYCLE_LEDGER_UNVERIFIED');return value;
 }
 const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+export const lifecycleRecordId=p=>hash(['oldx.c2.permanent.multisign.lifecycle.v1',p.gatewayUid,p.keyVersion]);
 const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const deny=()=>Object.freeze({allowed:false});
 const fail=()=>{throw Error('C2_LIFECYCLE_LEDGER_UNAVAILABLE');};
@@ -23,10 +25,13 @@ export function createC2H2LifecycleStageLedger({enabled=false,binding,policy,
   requireC2H2LifecycleApprovalVerifier(verifyLifecycleApproval,p);
   if(typeof now!=='function')fail();
   const policyDigest=hash(p);
-  const id=hash(['oldx.c2.permanent.multisign.lifecycle.v1',p.gatewayUid,p.keyVersion]);
+  const authority=rehearsalAuthorityForVerifier(verifyLifecycleApproval);
+  const id=lifecycleRecordId(p);
   const ref=b.sdk.doc(b.db,STAGING_RATE_COLLECTION,id);
+  const matches=old=>old?.policyDigest===policyDigest&&old.authoritySha256===authority?.digest&&
+    (!authority||old.windowEndMs===p.expiresAtMs);
   const fresh=signal=>{const at=now();if(signal?.aborted||!Number.isSafeInteger(at)||
-    at<p.startsAtMs||at>=p.expiresAtMs)fail();return at;};
+    at<p.startsAtMs||at>=p.expiresAtMs||authority&&!authority.fresh())fail();return at;};
   // Approval port must verify independent signatures/authority for THIS policy;
   // not a browser boolean, callback-shape check or the old single-sign consent.
   async function approve(signal) {
@@ -38,7 +43,43 @@ export function createC2H2LifecycleStageLedger({enabled=false,binding,policy,
        proof.expiresAtMs!==p.expiresAtMs)fail();
   }
   const transaction=(work,signal)=>c2LifecycleBoundary(sig=>b.sdk.runTransaction(b.db,tx=>work(tx,sig),{maxAttempts:3}),{signal});
+  async function active(raw,reference,reservation,signal){
+    fresh(signal);
+    const snap=await raw.get(reference);fresh(signal);
+    const row=snap.exists()?snap.data():null;
+    return matches(row)&&row.state==='PENDING'&&row.reservation===reservation;
+  }
   const result=Object.freeze({ready:true,policyDigest,recordId:id,
+    ...(authority?{
+      async stop(input,{signal}={}){
+        const r=copyRecord(input,['proof']);
+        try{
+          const proofSha256=r&&verifyRehearsalStop(authority,r.proof);
+          if(!proofSha256)return deny();
+          await approve(signal);
+          return await transaction(async(tx,txSignal)=>{
+            const at=fresh(txSignal),snap=await tx.get(ref);fresh(txSignal);
+            const old=snap.exists()?snap.data():null;
+            if(old&&!matches(old))return deny();
+            if(old?.state==='STOPPED')return {allowed:old.stopProofSha256===proofSha256};
+            tx.set(ref,{...(old??{v:1,policyDigest,authoritySha256:authority.digest,keyVersion:p.keyVersion,
+              gatewayUid:p.gatewayUid,windowEndMs:p.expiresAtMs,signAttempts:0,statusReads:0,requests:0}),
+              state:'STOPPED',stoppedAtMs:at,stopProofSha256:proofSha256});
+            return {allowed:true};
+          },signal);
+        }catch{fail();}
+      },
+      async checkActive(input,{signal}={}){
+        const r=copyRecord(input,['reservation']);
+        if(!r||!hex(r.reservation))return deny();
+        return transaction(async(tx,txSignal)=>({allowed:await active(tx,ref,r.reservation,txSignal)}),signal);
+      },
+      guardTransaction(tx,binding,reservation,signal){
+        const target=requireStagingMarketplaceBinding(binding);
+        if(target.db!==b.db||!hex(reservation))return false;
+        return active(tx,target.sdk.doc(target.db,STAGING_RATE_COLLECTION,id),reservation,signal);
+      }
+    }:{}),
     async reserve(input,{signal}={}) {
       const r=copyRecord(input,['phase','actor','nonceSha256','requestSha256','sessionSha256','authSha256']);
       const index=p.phases.findIndex(s=>s.phase===r?.phase),stage=p.phases[index];
@@ -49,11 +90,11 @@ export function createC2H2LifecycleStageLedger({enabled=false,binding,policy,
         return await transaction(async (tx,txSignal)=>{
           const at=fresh(txSignal),snap=await tx.get(ref);fresh(txSignal);
           const old=snap.exists()?snap.data():null;
-          if(old&&(old.policyDigest!==policyDigest||old.state!=='READY'||
+          if(old&&(!matches(old)||old.state!=='READY'||
              old.nextStage!==index||old.signAttempts>=6||old.requests>=20)||
              !old&&index!==0)return deny();
           const reservation=hash([policyDigest,index,r.nonceSha256,r.requestSha256,r.sessionSha256]);
-          tx.set(ref,{v:1,policyDigest,keyVersion:p.keyVersion,gatewayUid:p.gatewayUid,
+          tx.set(ref,{v:1,policyDigest,...authority?{authoritySha256:authority.digest}:{},keyVersion:p.keyVersion,gatewayUid:p.gatewayUid,
             state:'PENDING',nextStage:index,signAttempts:(old?.signAttempts??0)+1,
             requests:(old?.requests??0)+1,statusReads:old?.statusReads??0,reservation,
             requestSha256:r.requestSha256,sessionSha256:r.sessionSha256,authSha256:r.authSha256,
@@ -74,7 +115,7 @@ export function createC2H2LifecycleStageLedger({enabled=false,binding,policy,
           if(!snap.exists())return deny();
           const old=snap.data();
           const op=['save','save','list','detail','save','save'][old.nextStage];
-          if(old.policyDigest!==policyDigest||old.state!=='PENDING'||old.signingClaimed===true||
+          if(!matches(old)||old.state!=='PENDING'||old.signingClaimed===true||
              old.reservation!==r.reservation||old.requestSha256!==r.bodyHash||
              old.authSha256!==r.authHash||r.path!=='/api/staging/marketplace/'+op)return deny();
           tx.set(ref,{...old,signingClaimed:true,proofSha256:r.proofSha256});
@@ -91,7 +132,7 @@ export function createC2H2LifecycleStageLedger({enabled=false,binding,policy,
           fresh(txSignal);const snap=await tx.get(ref);fresh(txSignal);
           if(!snap.exists())return deny();
           const old=snap.data(),op=['save','save','list','detail','save','save'][old.nextStage];
-          if(old.policyDigest!==policyDigest||old.state!=='PENDING'||
+          if(!matches(old)||old.state!=='PENDING'||
              old.signingClaimed!==true||old.backendClaimed===true||
              old.proofSha256!==r.proofSha256||old.requestSha256!==r.bodyHash||
              old.authSha256!==r.authHash||r.path!=='/api/staging/marketplace/'+op)return deny();
@@ -111,7 +152,7 @@ export function createC2H2LifecycleStageLedger({enabled=false,binding,policy,
           fresh(txSignal);const snap=await tx.get(ref);fresh(txSignal);
           if(!snap.exists())return deny();
           const old=snap.data(),reads=old.statusOperations??[];
-          if(old.policyDigest!==policyDigest||old.state!=='PENDING'||
+          if(!matches(old)||old.state!=='PENDING'||
              old.reservation!==r.reservation||old.signingClaimed!==true||
              reads.includes(r.operation)||slot%2===1&&!reads.includes(operations[slot-1])||
              (old.statusReads??0)>=24)return deny();
@@ -131,8 +172,12 @@ export function createC2H2LifecycleStageLedger({enabled=false,binding,policy,
           fresh(txSignal);const snap=await tx.get(ref);fresh(txSignal);
           if(!snap.exists())return deny();
           const old=snap.data();
-          if(old.policyDigest!==policyDigest||old.state!=='PENDING'||
-             old.reservation!==r.reservation)return deny();
+          if(!matches(old)||old.reservation!==r.reservation)return deny();
+          if(authority&&old.state==='STOPPED'){
+            if(!old.responseSha256)tx.set(ref,{...old,responseSha256:r.responseSha256,stoppedOutcome:r.outcome});
+            return deny();
+          }
+          if(old.state!=='PENDING')return deny();
           const done=r.outcome==='CONFIRMED'&&old.signingClaimed===true&&old.backendClaimed===true,next=old.nextStage+1;
           tx.set(ref,{...old,state:done?(next===6?'COMPLETE':'READY'):'UNKNOWN',
             nextStage:done?next:old.nextStage,responseSha256:r.responseSha256});
@@ -161,7 +206,7 @@ export function createC2H2RemoteLifecycleStageLedger({enabled=false,policy,proto
  if(result.allowed&&operation==='reserve'&&!hex(result.reservation))fail();
  return Object.freeze({allowed:result.allowed,...result.reservation?{reservation:result.reservation}:{}});
  };
- const result=Object.freeze({ready:true,policyDigest,reserve:call('reserve'),claimSign:call('claimSign'),
+ const result=Object.freeze({ready:true,policyDigest,...protocol.authority.rehearsal?{stop:call('stop'),checkActive:call('checkActive')}:{},reserve:call('reserve'),claimSign:call('claimSign'),
  claimBackend:call('claimBackend'),consumeStatusRead:call('consumeStatusRead'),finish:call('finish')});
  ledgers.set(result,p);return result;
 }

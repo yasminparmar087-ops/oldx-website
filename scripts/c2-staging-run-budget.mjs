@@ -4,7 +4,7 @@ import {consumeAtomicRate} from './atomic-rate.mjs';
 import {copyRecord} from './isolated-firestore-context.mjs';
 // Disabled by default; reuses native transaction budget core, not process memory.
 // No SDK initialization, TTL policy, reset, cleanup, credentials or cloud calls.
-export function createC2StagingRunBudget({enabled=false,binding,runId,contractDigest,maxRequests,expiresAtMs,now=Date.now}={}){
+export function createC2StagingRunBudget({enabled=false,binding,runId,contractDigest,maxRequests,expiresAtMs,guardTransaction,now=Date.now}={}){
  const off=async()=>({allowed:false});
  if(enabled!==true)return off;
  const b=requireStagingMarketplaceBinding(binding);
@@ -23,7 +23,7 @@ export function createC2StagingRunBudget({enabled=false,binding,runId,contractDi
   // exact hash/retention evidence still require trusted host/owner custody.
   return consumeAtomicRate({sdk:b.sdk,db:b.db,
    actorRef:b.sdk.doc(b.db,STAGING_RATE_COLLECTION,contractKey),globalRef:b.sdk.doc(b.db,STAGING_RATE_COLLECTION,runKey),
-   actorLimit:maxRequests,globalLimit:maxRequests,expiresAtMs,
+   actorLimit:maxRequests,globalLimit:maxRequests,expiresAtMs,guardTransaction,
    context:{signal:context.signal,deadlineAt:Math.min(clock+1000,expiresAtMs)},now});
  };
 }

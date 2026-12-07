@@ -7,11 +7,14 @@ export function createBackendLedgerRpc({policy,ledger,protocol,guestAdmission,no
  return async request=>{
  try{
  const ctx=await protocol.receive(request,{fromRoles:Object.keys(allowed),path:'/internal/ledger'});
- if(!allowed[ctx.from]?.includes(ctx.operation))throw Error('OPERATION');
+ const rehearsal=protocol.authority.rehearsal;
+ const stop=rehearsal&&ctx.operation==='stop'&&ctx.from==='mediator';
+ const active=rehearsal&&ctx.operation==='checkActive'&&['mediator','gateway'].includes(ctx.from);
+ if(!stop&&!active&&!allowed[ctx.from]?.includes(ctx.operation))throw Error('OPERATION');
  const input=parseBoundedJson(ctx.body,{maxBytes:8192});if(!input.ok)throw Error('BODY');
- if(ctx.operation!=='reserve'&&input.value.reservation!==ctx.reservation)throw Error('RESERVATION');
+ if(!stop&&ctx.operation!=='reserve'&&input.value.reservation!==ctx.reservation)throw Error('RESERVATION');
  const result=ctx.operation==='consumeGuest'?await guestAdmission({operation:input.value.operation},
- {signal:request.signal,deadlineAt:now()+1000}):await ledger[ctx.operation](input.value,{signal:request.signal});
+ {signal:request.signal,deadlineAt:now()+1000,reservation:ctx.reservation}):await ledger[ctx.operation](input.value,{signal:request.signal});
  return Response.json(result,{headers:{'cache-control':'no-store'}});
  }catch{return Response.json({allowed:false},{status:403});}
  };

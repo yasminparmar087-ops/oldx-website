@@ -52,6 +52,9 @@ jobs:
           npm run test:emulator:safety
           node --test scripts/check-staging-deny-all-rules.test.mjs
 
+      - name: Verify private rehearsal source boundaries
+        run: node --test tests/integration/private-rehearsal.test.mjs
+
       - name: Run synthetic product privacy migration tests
         run: npm run test:product-migration
 

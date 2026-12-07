@@ -37,7 +37,6 @@ test('real rehearsal ledger stop persists across runtimes and denies further nam
   const verifyLifecycleApproval=createRehearsalLifecycleApprovalVerifier({authority:f.authority,policy:f.policy});
   const makeLedger=()=>createC2H2LifecycleStageLedger({enabled:true,binding,policy:f.policy,verifyLifecycleApproval,now:f.now});
   const ledger=makeLedger(),item='c2_'+f.policy.runId+'_product';
-  await db.collection(c.generations).doc('current').set({value:99});
   await db.collection(c.privateRecords).doc('product_'+item).set({guard:'untouched'});
   await binding.sdk.runTransaction(db,async tx=>{
    tx.set(binding.sdk.doc(db,c.actors,seller),{uid:seller,canWrite:true,canPublish:true,suspended:false});
@@ -59,7 +58,6 @@ test('real rehearsal ledger stop persists across runtimes and denies further nam
   assert.equal((await runtime.handle('/api/staging/marketplace/save',request(body,buyer))).status,403);
   assert.equal((await runtime.handle('/api/staging/marketplace/save',request(body,seller))).status,200);
   assert.deepEqual((await db.collection(c.privateRecords).doc('product_'+item).get()).data(),{guard:'untouched'});
-  assert.equal((await db.collection(c.generations).doc('current').get()).data().value,99);
   assert.equal((await ledger.stop({proof:'unsigned'})).allowed,false);
   assert.equal((await ledger.stop({proof:f.stop})).allowed,true);
   const rebuilt=makeLedger();

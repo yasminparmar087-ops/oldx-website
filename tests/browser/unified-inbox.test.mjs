@@ -7,3 +7,43 @@ test('existing Provider message DOM acknowledges only delivered signed history t
 import {inboxWorkerAcceptance} from '../integration/inbox-worker-cases.mjs';test('existing Inbox UI consumes the actual trusted index pages, exact total, signed cursor and logout',async()=>{const data=fakeFirestoreSdk(),f=await inboxWorkerAcceptance({sdk:data.sdk,db:data.db,seed:data.seed,get:data.get,namespace:'BrowserNext'});f.session('buyer');const context=await browser.newContext({viewport:{width:320,height:800}});try{const p=await context.newPage();let serverUid='buyer',failNext=true;const requests=[];const http=createTrustedInboxHttp({enabled:true,verifyFirebaseToken:()=>({uid:serverUid}),consumeRateLimit:()=>({allowed:true}),createRepository:()=>({page:r=>f.index.page(r)})});await p.exposeFunction('trustedInboxPage',r=>{requests.push(r);if(r.cursor&&failNext){failNext=false;return {status:409,body:{ok:false,error:{code:'CURSOR_INVALID'}}};}return http.handle('page',{method:'POST',headers:{authorization:'Bearer fixture.test.only','content-type':'application/json'},body:JSON.stringify(r)});});await p.goto(origin+'/tests/browser/fixtures/unified-inbox.html');await p.evaluate(async()=>{const {mountUnifiedInbox}=await import('/features/chat/unified-inbox-dom.mjs');window.binding=mountUnifiedInbox({enabled:true,loadPage:r=>trustedInboxPage(r)});await binding.setSession({uid:'browser-scope',sessionId:'shared'});});assert.equal(await p.locator('#inboxConversationsList button').count(),20);assert.equal(await p.locator('#inboxBadgeCount').textContent(),'27');await p.locator('#productInboxNext').click();await p.waitForFunction(()=>binding.model.snapshot().status==='unavailable');assert.equal(await p.locator('#inboxConversationsList [data-thread-id]').count(),0);assert.equal(await p.locator('#inboxBadgeCount').textContent(),'?');await p.locator('[data-inbox-retry]').click();await p.waitForFunction(()=>binding.model.snapshot().status==='ready');assert.equal(requests.at(-1).cursor,null);assert.equal(requests.at(-1).snapshotId,null);assert.equal(await p.locator('#inboxBadgeCount').textContent(),'27');await p.locator('#productInboxNext').click();await p.waitForFunction(()=>binding.model.snapshot().status==='ready');assert.equal(await p.locator('#inboxConversationsList button').count(),20);await p.locator('#productInboxNext').click();await p.waitForFunction(()=>binding.model.snapshot().status==='ready');assert.equal(await p.locator('#inboxConversationsList button').count(),1);assert.equal(await p.locator('#inboxBadgeCount').textContent(),'27');f.session('foreign');serverUid='foreign';await p.evaluate(()=>binding.model.refresh());assert.equal(await p.locator('#inboxBadgeCount').textContent(),'?');await p.evaluate(()=>binding.setSession(null));assert.equal(await p.locator('#inboxConversationsList button').count(),0);assert.equal(await p.locator('#inboxBadgeCount').textContent(),'');}finally{await context.close();}});
 
 test('visible Provider history pages queue signed receipts behind a delayed acknowledgment in order',async()=>{const f=fakeFirestoreSdk(),fixture=await serviceConversationFixture({sdk:f.sdk,db:f.db,seed:f.seed,namespace:'BrowserFIFO'});let uid='journey-buyer',release,blocked=true;const codec=createProviderDiscoveryCursorCodec({key:new Uint8Array(32).fill(37)}),core=createProviderConversationRepository({enabled:true,readStateEnabled:true,authenticate:()=>({uid}),repository:fixture.enquiries,...codec}),ackSequences=[];for(let n=1;n<=61;n++)assert.equal((await core.send({...fixture.scope,expectedRevision:n-1,expectedEnquiryRevision:0,expectedGeneration:1,requestId:'fifo'+n,text:'મૂળ '+n})).ok,true);uid='journey-provider';const context=await browser.newContext({viewport:{width:320,height:850}});try{const p=await context.newPage();await p.exposeFunction('fifoExecute',async(op,b)=>{if(op==='acknowledge'){ackSequences.push(codec.readCursor(b.readReceipt).throughSequence);if(blocked){blocked=false;return new Promise(resolve=>release=async()=>resolve(await core.acknowledge(b)));}}return core[op](b);});await p.goto(origin+'/service-conversation-preview.html#conversation/provider/'+fixture.scope.providerId+'/'+fixture.scope.enquiryId);await p.evaluate(async()=>{const {mountProviderConversation}=await import('/features/service-providers/private-conversation-dom.mjs');window.ackStarted=0;window.binding=mountProviderConversation({enabled:true,audience:'provider',messaging:{enabled:true,readStateEnabled:true,execute:(op,b)=>{if(op==='acknowledge')ackStarted++;return fifoExecute(op,b);}}});await binding.setSession({uid:'journey-provider',sessionId:'fifo'});});await p.waitForFunction(()=>ackStarted===1);for(const expected of [40,60]){await p.locator('#conversationHistoryNext').click();await p.waitForFunction(sequence=>binding.model.snapshot().selection?.revision===61&&Number(document.querySelector('#messages li:last-child')?.textContent?.match(/(\d+)$/)?.[1])===sequence,expected);}assert.equal((await core.summary(fixture.scope)).unreadCount,61);await release();await p.waitForFunction(()=>ackStarted===3&&binding.model.snapshot().readAcknowledgement.status==='saved');assert.equal((await core.summary(fixture.scope)).unreadCount,1);assert.deepEqual([...ackSequences],[20,40,60]);await p.evaluate(()=>binding.setSession(null));assert.equal(await p.locator('#messages').textContent(),'');}finally{await context.close();}});
+
+test('retained Inbox viewer is read-only and clears late history when closed',async()=>{
+ const page=await browser.newPage({viewport:{width:320,height:800}});
+ try{
+  await page.goto(origin+'/tests/browser/fixtures/unified-inbox.html');
+  await page.evaluate(async()=>{
+   const {mountUnifiedInbox}=await import('/features/chat/unified-inbox-dom.mjs');
+   const item={kind:'provider',threadId:'enquiry',providerId:'provider',retained:true,title:'Retained history',
+    preview:'',unreadCount:1,readSequence:0,lastSequence:21,lastMessageAtMillis:100};
+   window.calls=[];
+   window.binding=mountUnifiedInbox({enabled:true,openConversation:()=>calls.push('ordinary'),
+    loadPage:()=>({ok:true,items:[item],nextCursor:null,snapshotId:'snapshot',totalUnread:1}),
+    readRetainedHistory:(input,{signal})=>{
+     calls.push(input);
+     if(input.afterSequence===20)return new Promise(resolve=>{
+      signal.addEventListener('abort',()=>calls.push('aborted'),{once:true});
+      window.releaseHistory=()=>resolve({status:200,body:{ok:true,messages:[{sequence:21,sender:'self',text:'Late private text'}],throughSequence:21,hasMore:false}});
+     });
+     return {status:200,body:{ok:true,messages:[{sequence:1,sender:'peer',displayName:'Deleted User',
+      text:'<img src=x> retained text'}],throughSequence:20,hasMore:true}};
+    }});
+   await binding.setSession({uid:'buyer',sessionId:'viewer'});
+  });
+  await page.locator('[data-thread-id=enquiry]').click();
+  assert.match(await page.locator('#inboxConversationsList').textContent(),/<img src=x> retained text/);
+  assert.equal(await page.locator('#inboxConversationsList img, textarea, input').count(),0);
+  await page.locator('#productInboxNext').click();
+  await page.waitForFunction(()=>window.releaseHistory);
+  await page.evaluate(()=>{
+   document.dispatchEvent(new Event('oldx:trusted-inbox-closed'));
+   releaseHistory();
+  });
+  assert.deepEqual(await page.evaluate(()=>calls),[
+   {kind:'provider',threadId:'enquiry',expectedRevision:21,afterSequence:0,limit:20},
+   {kind:'provider',threadId:'enquiry',expectedRevision:21,afterSequence:20,limit:20},'aborted']);
+  assert.doesNotMatch(await page.locator('#inboxConversationsList').textContent(),/private text|retained text/);
+  await page.evaluate(()=>binding.setSession(null));
+  assert.equal(await page.locator('[data-thread-id]').count(),0);
+ }finally{await page.close();}
+});

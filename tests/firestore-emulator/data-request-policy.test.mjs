@@ -457,3 +457,50 @@ test('retained history crosses the private HTTP and Firebase session transport w
  assert.equal((await serve(new Request('https://trusted.example/api/v1/me/data-requests/worker'))).status,404);
  bridge.destroy();
 });
+
+test('retained Inbox requires canonical authority and suppresses stale identity and preview',async()=>{
+ const {createHash}=await import('node:crypto');
+ const {createIsolatedRetainedChatReader}=await import('../../scripts/privacy-repository-adapters.mjs');
+ const {createIsolatedTrustedInboxIndex,INBOX_INDEX_TEST_SCHEMA}=await import('../../scripts/trusted-inbox-index.mjs');
+ const {createProviderDiscoveryCursorCodec}=await import('../../scripts/provider-discovery-cursor.mjs');
+ const {db,sdk,seed}=fakeFirestoreSdk();
+ const schema=Object.fromEntries(['productActors','productThreads','productMessages','productBlocks',
+  'providerActors','providerThreads','providerMessages','providerBlocks','enquiries'].map(k=>[k,'testOldxRetained'+k]));
+ const hash=parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+ const threadId=hash(['listing','buyer','seller']);
+ const now=()=>2000;
+ let approved=false,actor='buyer';
+ const authenticate=()=>({uid:actor});
+ const reader=createIsolatedRetainedChatReader({enabled:true,firestore:db,sdk,schema,now,authenticate,
+  allowRetainedThread:(_tx,scope)=>approved&&scope.viewerUid==='buyer'&&scope.peerUid==='seller'});
+ const codec=createProviderDiscoveryCursorCodec({key:new Uint8Array(32).fill(37),now});
+ const index=createIsolatedTrustedInboxIndex({enabled:true,firestore:db,sdk,schema:INBOX_INDEX_TEST_SCHEMA,
+  ...codec,now,authenticate,authenticateMaintenance:()=>({uid:'worker'}),
+  verifyInventory:()=>({complete:true,empty:true,epoch:'epoch1',threadCount:0}),
+  authorizeIndex:()=>true,authorizeRow:()=>false,authorizeRetainedRow:reader.authorizeInboxRow});
+ assert.equal((await index.initialize({actorUid:'buyer'})).status,'initialized');
+ const item={kind:'product',threadId,providerId:null,title:'private former display name',preview:'private cached preview',
+  unreadCount:1,readSequence:0,lastSequence:1,lastMessageAtMillis:1000};
+ await sdk.runTransaction(db,async tx=>{
+  const commit=await index.stage(tx,[{actorUid:'buyer',item,visible:true,sourceRevision:1,mode:'canonical'}]);
+  commit();
+ },{maxAttempts:3});
+ const seedThread=revision=>seed(schema.productThreads,threadId,{id:threadId,productId:'listing',buyerUid:'buyer',
+  sellerUid:'seller',revision,messageCount:revision,readState:{lastMessageAtMillis:1000}});
+ seedThread(1);
+ seed(schema.productActors,'buyer',{uid:'buyer',suspended:false,canInteract:true});
+ seed(schema.productActors,'seller',{uid:'seller',privacyRestriction:{requestId:'a'.repeat(64),state:'anonymized'}});
+ for(const [from,to] of [['buyer','seller'],['seller','buyer']])
+  seed(schema.productBlocks,hash([from,to]),{blockerUid:from,blockedUid:to,blocked:false});
+ const page=()=>index.page({limit:20,cursor:null,snapshotId:null});
+ assert.equal((await page()).code,'INDEX_UNAVAILABLE');
+ approved=true;
+ const result=await page();
+ assert.deepEqual(result.items,[{...item,title:'Retained history',preview:'',retained:true}]);
+ assert.equal(result.totalUnread,1);
+ seedThread(2);
+ assert.equal((await page()).code,'INDEX_UNAVAILABLE');
+ seedThread(1);
+ actor='stranger';
+ assert.equal((await page()).code,'INDEX_UNAVAILABLE');
+});

@@ -8,10 +8,10 @@ export const INBOX_INDEX_TEST_SCHEMA=Object.freeze({heads:'testOldxInboxHeads',r
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex'),num=v=>Number.isSafeInteger(v)&&v>=0;
 export const inboxRowId=(uid,kind,id)=>hash([uid,kind,id]);
 const sort=(uid,item,visible)=> (visible?uid+'|':'~'+uid+'|')+(item.unreadCount>0?'0':'1')+String(Number.MAX_SAFE_INTEGER-item.lastMessageAtMillis).padStart(16,'0')+'|'+item.kind+':'+item.threadId;
-function view(v){const r=copyRecord(v,['actorUid','item','visible','sourceRevision','mode']);if(!r||!safeId(r.actorUid)||typeof r.visible!=='boolean'||!num(r.sourceRevision)||r.sourceRevision!==r.item?.lastSequence||!['canonical','reconciled'].includes(r.mode)||!projectUnifiedInboxPage({ok:true,items:[r.item],nextCursor:null,snapshotId:'check',totalUnread:r.item?.unreadCount}))return null;return {...r,item:copyRecord(r.item,['kind','threadId','providerId','title','preview','unreadCount','readSequence','lastSequence','lastMessageAtMillis'])};}
+function view(v){const r=copyRecord(v,['actorUid','item','visible','sourceRevision','mode']);if(!r||Object.hasOwn(r.item??{},'retained')||!safeId(r.actorUid)||typeof r.visible!=='boolean'||!num(r.sourceRevision)||r.sourceRevision!==r.item?.lastSequence||!['canonical','reconciled'].includes(r.mode)||!projectUnifiedInboxPage({ok:true,items:[r.item],nextCursor:null,snapshotId:'check',totalUnread:r.item?.unreadCount}))return null;return {...r,item:copyRecord(r.item,['kind','threadId','providerId','title','preview','unreadCount','readSequence','lastSequence','lastMessageAtMillis'])};}
 const head=v=>!!copyRecord(v,['actorUid','generation','totalUnread','ready','inventoryEpoch','rowCount','reconciledCount'])&&safeId(v.actorUid)&&num(v.generation)&&num(v.totalUnread)&&typeof v.ready==='boolean'&&safeId(v.inventoryEpoch)&&num(v.rowCount)&&num(v.reconciledCount)&&v.reconciledCount<=v.rowCount;
 // Server-only and isolated. No live binding, endpoint or client-owned index writes.
-export function createIsolatedTrustedInboxIndex({enabled=false,firestore,sdk,schema=INBOX_INDEX_TEST_SCHEMA,authenticate,authenticateMaintenance,authorizeIndex,authorizeRow,verifyInventory,resolveHistory,readCursor,issueCursor,now=Date.now}={}){
+export function createIsolatedTrustedInboxIndex({enabled=false,firestore,sdk,schema=INBOX_INDEX_TEST_SCHEMA,authenticate,authenticateMaintenance,authorizeIndex,authorizeRow,authorizeRetainedRow,verifyInventory,resolveHistory,readCursor,issueCursor,now=Date.now}={}){
  if(enabled!==true)return null;const {db,collections:c}=isolatedFirestoreContext({firestore,sdk,schema,roles:['heads','rows']});
  const ref=(role,id)=>sdk.doc(db,c[role],id),get=async(tx,r)=>{const s=await tx.get(r);return s.exists()?s.data():null;};
  const run=(auth,options,work)=>runVerifiedOperation({authenticate:auth,credential:options?.credential,signal:options?.signal,now,run:ctx=>work(ctx)});
@@ -57,7 +57,23 @@ export function createIsolatedTrustedInboxIndex({enabled=false,firestore,sdk,sch
    // Actor-prefixed single-field range avoids an additional composite-index deployment.
    const q=sdk.query(sdk.collection(db,c.rows),sdk.where('lookupKey','>=',ctx.actorUid+'|'),sdk.where('lookupKey','<=',ctx.actorUid+'|\uf8ff'),sdk.orderBy('lookupKey','asc'),...(anchor?[sdk.startAfter(anchor.after)]:[]),sdk.limit(21));const found=await sdk.getDocsFromServer(q);ctx.checkpoint();if(found.metadata?.fromCache!==false||found.metadata?.hasPendingWrites!==false||found.docs.length>21)return {ok:false,code:'INDEX_UNAVAILABLE'};
    const result=await sdk.runTransaction(db,async raw=>{const reads=new Map(),tx={get(ref){if(!reads.has(ref.path))reads.set(ref.path,raw.get(ref));return reads.get(ref.path);}};const current=await get(tx,ref('heads',ctx.actorUid));if(!head(current)||!current.ready||current.generation!==h.generation)return {ok:false,code:'CURSOR_INVALID'};if(await authorizeIndex(tx,ctx.actorUid,current.inventoryEpoch,ctx)!==true)return {ok:false,code:'INDEX_UNAVAILABLE'};// Query rows are protected by the SAME head generation; no repeated point reads.
-const items=[];let previous=anchor?.after??'';for(const d of found.docs){const r=d.data();if(!r||!view({actorUid:r.actorUid,item:r.item,visible:r.visible,sourceRevision:r.sourceRevision,mode:r.mode})||r.actorUid!==ctx.actorUid||r.inventoryEpoch!==current.inventoryEpoch||!r.visible||d.id!==inboxRowId(ctx.actorUid,r.item.kind,r.item.threadId)||r.lookupKey!==sort(ctx.actorUid,r.item,true)||r.lookupKey<=previous||await authorizeRow(tx,r,ctx)!==true)return {ok:false,code:'INDEX_UNAVAILABLE'};previous=r.lookupKey;items.push(r.item);}ctx.checkpoint();return {ok:true,items,last:found.docs.length>20?sort(ctx.actorUid,items[19],true):null};},{maxAttempts:3});if(!result.ok)return result;
+    const items=[];
+    let previous=anchor?.after??'';
+    for(const d of found.docs){
+     const r=d.data();
+     if(!r||!view({actorUid:r.actorUid,item:r.item,visible:r.visible,sourceRevision:r.sourceRevision,mode:r.mode})||
+        r.actorUid!==ctx.actorUid||r.inventoryEpoch!==current.inventoryEpoch||!r.visible||
+        d.id!==inboxRowId(ctx.actorUid,r.item.kind,r.item.threadId)||
+        r.lookupKey!==sort(ctx.actorUid,r.item,true)||r.lookupKey<=previous)return {ok:false,code:'INDEX_UNAVAILABLE'};
+     if(await authorizeRow(tx,r,ctx)===true)items.push(r.item);
+     else if(typeof authorizeRetainedRow==='function'&&await authorizeRetainedRow(tx,r,ctx)===true)
+      items.push({...r.item,retained:true,title:'Retained history',preview:''});
+     else return {ok:false,code:'INDEX_UNAVAILABLE'};
+     previous=r.lookupKey;
+    }
+    ctx.checkpoint();
+    return {ok:true,items,last:found.docs.length>20?sort(ctx.actorUid,items[19],true):null};
+   },{maxAttempts:3});if(!result.ok)return result;
    const value={ok:true,items:result.items.slice(0,20),nextCursor:result.last?issueCursor({scope,generation:h.generation,after:result.last}):null,snapshotId:input.snapshotId??issueCursor({scope,generation:h.generation,after:null}),totalUnread:h.totalUnread};ctx.checkpoint();return projectUnifiedInboxPage(value)??{ok:false,code:'INDEX_UNAVAILABLE'};
   });}
  });

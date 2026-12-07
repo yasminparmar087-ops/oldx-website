@@ -91,7 +91,39 @@ export function createIsolatedRetainedChatReader({enabled=false,firestore,sdk,sc
  if(typeof allowRetainedThread!=='function'||typeof authenticate!=='function')throw Error('Retained history authority unavailable');
  const {db,collections}=isolatedFirestoreContext({firestore,sdk,schema,roles});
  const lookup=(tx,table,id)=>row(tx,sdk.doc(db,collections[table],id));
- return (input,{credential,signal}={})=>{
+ async function authorize(tx,{kind,threadId,expectedRevision},context){
+    const uid=context.actorUid,product=kind==='product';
+    const thread=await lookup(tx,kind+'Threads',threadId);
+    if(!thread||thread.revision!==expectedRevision||
+       (product?thread.id!==threadId||thread.messageCount!==thread.revision||
+        !safeId(thread.productId)||hash([thread.productId,thread.buyerUid,thread.sellerUid])!==threadId:
+        thread.enquiryId!==threadId||!safeId(thread.providerId)))return null;
+    const peer=product?thread.sellerUid:thread.providerUid,buyer=thread.buyerUid;
+    if(!safeId(buyer)||!safeId(peer)||buyer===peer||![buyer,peer].includes(uid))return null;
+    if(!product){
+     const enquiry=await lookup(tx,'enquiries',threadId);
+     if(enquiry?.id!==threadId||enquiry.providerId!==thread.providerId||enquiry.buyerUid!==buyer||
+        enquiry.providerUid!==peer||enquiry.service!==thread.service)return null;
+    }
+    const other=uid===buyer?peer:buyer;
+    const self=await lookup(tx,kind+'Actors',uid),counterparty=await lookup(tx,kind+'Actors',other);
+    const authority=marker(counterparty?.privacyRestriction);
+    if(self?.uid!==uid||self.suspended!==false||self[product?'canInteract':'canEnquire']!==true||
+       privacyRestricted(self)||counterparty?.uid!==other||!requestId(authority?.requestId)||
+       !states.includes(authority.state))return null;
+    for(const [from,to] of [[uid,other],[other,uid]]){
+     const edge=await lookup(tx,kind+'Blocks',hash([from,to]));
+     if(edge?.blockerUid!==from||edge.blockedUid!==to||edge.blocked!==false)return null;
+    }
+    const lastActivityAt=thread.readState?.lastMessageAtMillis,clock=now();
+    if(!Number.isSafeInteger(lastActivityAt)||lastActivityAt<0||!Number.isSafeInteger(clock)||lastActivityAt>clock||
+       clock-lastActivityAt>=RETENTION_V1.chat||
+       await allowRetainedThread(tx,{kind,threadId,revision:expectedRevision,viewerUid:uid,
+        peerUid:other,requestId:authority.requestId,lastActivityAt},context)!==true)return null;
+    context.checkpoint();
+    return {thread,other,authority,uid,product,lastActivityAt};
+ }
+ const read=(input,{credential,signal}={})=>{
   const request=copyRecord(input,['kind','threadId','expectedRevision','afterSequence','limit']);
   if(!request||!['product','provider'].includes(request.kind)||!safeId(request.threadId)||
      !Number.isSafeInteger(request.expectedRevision)||request.expectedRevision<1||request.expectedRevision>9999||
@@ -100,36 +132,10 @@ export function createIsolatedRetainedChatReader({enabled=false,firestore,sdk,sc
    return Promise.resolve({ok:false,code:'INVALID_REQUEST'});
   return runVerifiedOperation({authenticate,credential,signal,now,timeoutMs,
    run:context=>sdk.runTransaction(db,async tx=>{
-    const {kind,threadId,expectedRevision,afterSequence,limit}=request,uid=context.actorUid,product=kind==='product';
-    const denied={ok:false,code:'DENIED'};
-    const thread=await lookup(tx,kind+'Threads',threadId);
-    if(!thread||thread.revision!==expectedRevision||
-       (product?thread.id!==threadId||thread.messageCount!==thread.revision||
-        !safeId(thread.productId)||hash([thread.productId,thread.buyerUid,thread.sellerUid])!==threadId:
-        thread.enquiryId!==threadId||!safeId(thread.providerId)))return denied;
-    const peer=product?thread.sellerUid:thread.providerUid,buyer=thread.buyerUid;
-    if(!safeId(buyer)||!safeId(peer)||buyer===peer||![buyer,peer].includes(uid))return denied;
-    if(!product){
-     const enquiry=await lookup(tx,'enquiries',threadId);
-     if(enquiry?.id!==threadId||enquiry.providerId!==thread.providerId||enquiry.buyerUid!==buyer||
-        enquiry.providerUid!==peer||enquiry.service!==thread.service)return denied;
-    }
-    const other=uid===buyer?peer:buyer;
-    const self=await lookup(tx,kind+'Actors',uid),counterparty=await lookup(tx,kind+'Actors',other);
-    const authority=marker(counterparty?.privacyRestriction);
-    if(self?.uid!==uid||self.suspended!==false||self[product?'canInteract':'canEnquire']!==true||
-       privacyRestricted(self)||counterparty?.uid!==other||!requestId(authority?.requestId)||
-       !states.includes(authority.state))return denied;
-    for(const [from,to] of [[uid,other],[other,uid]]){
-     const edge=await lookup(tx,kind+'Blocks',hash([from,to]));
-     if(edge?.blockerUid!==from||edge.blockedUid!==to||edge.blocked!==false)return denied;
-    }
-    const lastActivityAt=thread.readState?.lastMessageAtMillis,clock=now();
-    if(!Number.isSafeInteger(lastActivityAt)||lastActivityAt<0||!Number.isSafeInteger(clock)||lastActivityAt>clock||
-       clock-lastActivityAt>=RETENTION_V1.chat||
-       await allowRetainedThread(tx,{kind,threadId,revision:expectedRevision,viewerUid:uid,
-        peerUid:other,requestId:authority.requestId,lastActivityAt},context)!==true)return denied;
-    context.checkpoint();
+    const {kind,threadId,expectedRevision,afterSequence,limit}=request;
+    const authorized=await authorize(tx,request,context);
+    if(!authorized)return {ok:false,code:'DENIED'};
+    const {thread,other,authority,uid,product}=authorized;
     const messages=[],throughSequence=Math.min(expectedRevision,afterSequence+limit);
     const facts=product?productMessageFacts:providerMessageFacts,visible=product?productMessageVisible:providerMessageVisible;
     const alias=authority.state==='anonymized'?anonymizeSharedChatParticipant({participantUid:other},other):null;
@@ -145,4 +151,12 @@ export function createIsolatedRetainedChatReader({enabled=false,firestore,sdk,sc
     return {ok:true,messages,throughSequence,hasMore:throughSequence<expectedRevision};
    },{maxAttempts:3})});
  };
+ // The trusted index supplies a row already scoped to this actor and snapshot.
+ return Object.freeze(Object.assign(read,{async authorizeInboxRow(tx,row,context){
+  const item=row.item;
+  if(row.actorUid!==context.actorUid||row.sourceRevision<1||row.sourceRevision>9999)return false;
+  const result=await authorize(tx,{kind:item.kind,threadId:item.threadId,expectedRevision:row.sourceRevision},context);
+  return !!result&&result.lastActivityAt===item.lastMessageAtMillis&&
+   (result.product?item.providerId===null:result.thread.providerId===item.providerId);
+ }}));
 }

@@ -104,7 +104,9 @@ export function mountFirebaseMarketplaceHost({
     deleteForEveryoneEnabled:firebase.productDeleteForEveryoneEnabled===true,
     blockEnabled:firebase.productBlockEnabled===true},
    store:{translate,...store,ports:integration.store,media:integration.storeMedia},
-   inbox:{translate,...integration.inbox},accountDataRequests:{translate,...integration.accountDataRequests}});
+   inbox:{translate,...integration.inbox,
+    readRetainedHistory:integration.accountDataRequests.enabled&&integration.accountDataRequests.processingEnabled
+     ?integration.accountDataRequests.readRetainedHistory:undefined},accountDataRequests:{translate,...integration.accountDataRequests}});
  }catch(error){
   active=false;
   integration.destroy();

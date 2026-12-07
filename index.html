@@ -2611,6 +2611,7 @@
         function closeInboxModal() {
             inboxViewGeneration++;
             document.getElementById('inboxModal').style.display = 'none';
+            document.dispatchEvent(new Event('oldx:trusted-inbox-closed'));
         }
 
         function openLiveChatModal() {

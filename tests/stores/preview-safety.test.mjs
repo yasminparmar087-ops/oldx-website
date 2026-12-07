@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { BROWSER_ASSETS } from '../../scripts/build-static-assets.mjs';
-const html = await readFile(new URL('../../store-preview.html', import.meta.url), 'utf8');
-const controller = await readFile(new URL('../../features/stores/store-preview.mjs', import.meta.url), 'utf8');
-const modules = await Promise.all(BROWSER_ASSETS.filter(path => path.startsWith('features/')).map(path => readFile(new URL('../../' + path, import.meta.url), 'utf8')));
-const source = [html, ...modules].join('\n');
+import { readPreviewScripts } from '../preview-script-graph.mjs';
+
+const { html, source, moduleSource } = await readPreviewScripts('store-preview.html');
+const controller = moduleSource('features/stores/store-preview.mjs');
+
 test('Store preview is visibly synthetic and restricts active browser capabilities', () => {
   assert.match(html, /Synthetic preview only/);
   assert.match(html, /form-action 'none'/);

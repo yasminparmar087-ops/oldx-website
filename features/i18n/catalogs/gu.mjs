@@ -25,6 +25,11 @@ export default Object.freeze({
   "website.photoError": "ફોટો તૈયાર થયો નથી. 3 MiB સુધીનો માન્ય JPG, PNG કે WebP પસંદ કરો. અગાઉની પસંદગી યથાવત છે.",
   "website.photoRequired": "સ્થાનિક તપાસ પૂરી કરવા પ્રોફાઇલ ફોટો પસંદ કરો. કંઈ save કે publish થતું નથી.",
 
+  "market.maps.publicDestination": "જાહેર માર્ગદર્શન",
+  "market.maps.destinationChoice": "મંજૂર જાહેર સ્થળ",
+  "market.maps.noDestination": "માર્ગદર્શન નહીં",
+  "market.maps.consentEntrance": "દુકાનનું ચોક્કસ જાહેર પ્રવેશસ્થાન બતાવો",
+  "market.maps.consentPickup": "માલ લેવાનું ચોક્કસ જાહેર સ્થળ બતાવો",
   "market.maps.directions": "માર્ગ જુઓ",
   "market.maps.approximate": "અંદાજિત સ્થાનનો માર્ગ જુઓ",
   "market.nav.label": "મુખ્ય નેવિગેશન",

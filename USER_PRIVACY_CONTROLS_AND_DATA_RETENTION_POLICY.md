@@ -162,16 +162,16 @@ This proposal does not:
 - create a backend, provider account, bucket, IAM identity, secret, or paid service;
 - perform a migration, deletion, deployment, or Play Store release.
 
-## 11. Owner decisions still required
+## 11. Owner approval needed before privacy processing
 
-The owner must approve, at minimum:
-- the final public/private field matrix and consent wording;
-- exact retention periods and any legal-hold exceptions;
-- whether IP/security telemetry is necessary at all;
-- report/moderation evidence scope and access roles;
-- data export format and support process;
-- third-party processor list and data-region requirements;
-- final deletion semantics for shared chats, stores, and externally hosted media;
-- implementation provider, budget, rollback plan, and release gate.
+The owner approved public location precision and consent only. The decisions below are still open. For each decision, record the approved choice, any exceptions, the accountable owner and the effective date. Earlier retention examples are drafts. [Approved public location decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7484218022)
 
-**Until those decisions and the required backend/security tests are complete, existing deny-all Staging Firestore rules must remain in place and no live client write path should be enabled as a workaround.**
+| Decision | Owner approval to record |
+| --- | --- |
+| Data inventory and retention | Which data is removed, anonymized or retained, for what purpose, by whom, and for how long. Confirm the event that starts each period and who can approve, review and release a legal or safety hold. Include moderation and audit evidence, telemetry, device tokens and external processors. |
+| Listings and shared records | When Products, Stores and Provider pages disappear. What the other participant keeps following deletion of an account, including messages, sender attribution, attachments and read/block state. Specify how CDN and external media copies are reconciled. |
+| Export | Which records and fields an export includes, what third-party data is redacted, and how the requester verifies access. Choose the private delivery method, access expiry, and file removal trigger. |
+| Deletion workflow | When new writes stop, when fresh authentication is required, the recovery or cancellation path, and what must be verified before deleting the Auth identity and closing the job. Approve the minimum job and audit fields and who can see them. |
+| Admin and processing authority | Which roles can review cases or perform each approved mutation, what gets audited, and which isolated worker, access limits and staging test scope are approved for export and deletion. |
+
+Approval of one row applies to that decision. Processing, Admin mutations and any production activation require their separate release approval.

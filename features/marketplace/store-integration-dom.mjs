@@ -1,5 +1,5 @@
 import {loadTranslator} from '../i18n/i18n.mjs';
-import {bindPublicDirections} from './public-directions.mjs';
+import {bindPublicDirections,mountLocationConsent} from './public-directions.mjs';
 import {buildPublicStoreCard,exportStoreCard,storeCardDownloadBrowser} from '../stores/preview-card.mjs';
 import {buildPublicStoreLink} from '../stores/preview-share.mjs';
 import {shareProviderLink} from '../service-providers/provider-mobile-share.mjs';
@@ -14,8 +14,11 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
  let directionsLocaleVersion=0;
  const directionsAnchor=root.createElement('a');
  directionsAnchor.className='oldx-public-card min-h-11';
- const directions=bindPublicDirections({anchor:directionsAnchor,kind:'store',
-  readPublicLocation:options.readPublicLocation,translate});
+ const readPublicLocation=options.readPublicLocation??(options.publicLocationEnabled===true&&typeof ports?.detail==='function'
+  ?async(scope,context)=>(await ports.detail(scope,context))?.location:null);
+ const directions=bindPublicDirections({anchor:directionsAnchor,kind:'store',readPublicLocation,translate,revalidateOnClick:options.publicLocationEnabled===true});
+ const locationConsent=mountLocationConsent({container:$('trustedStoreControls'),kind:'store',
+  choices:options.approvedLocationChoices,translate});
  const input=$('storePhotoFile');
  const ownedWorkflow=media?.enabled===true&&!injectedWorkflow&&input
   ?mountMandatoryPhotos({root,enabled:true,kind:'store',container:input.parentElement,input,mediaClient:media.mediaClient,translate}):null;
@@ -23,10 +26,10 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
   ?mountApprovedPhotoView({root,enabled:true,readManifest:media.readManifest,readBytes:media.readBytes,translate}):null;
  const photoWorkflow=injectedWorkflow??ownedWorkflow,publicPhotoView=options.publicPhotoView??ownedPhotoView;
  const listen=(node,type,fn,capture=false)=>{node?.addEventListener(type,fn,capture);listeners.push(()=>node?.removeEventListener(type,fn,capture));};
- if(directions)listen(root,'oldx:locale-changed',async event=>{
+ if(directions||locationConsent)listen(root,'oldx:locale-changed',async event=>{
   const version=++directionsLocaleVersion;
   const catalog=await loadTranslator(event.detail?.locale);
-  if(version===directionsLocaleVersion)directions.setTranslator(catalog.t);
+  if(version===directionsLocaleVersion){directions?.setTranslator(catalog.t);locationConsent?.setTranslator(catalog.t);}
  });
  const oldStyle=root.body.dataset.oldxStore;root.body.dataset.oldxStore='true';restore.push(()=>{if(oldStyle===undefined)delete root.body.dataset.oldxStore;else root.body.dataset.oldxStore=oldStyle;});
  const addProduct=$('trustedStoreAddProduct'),marketing=$('trustedStoreMarketing'),cardButton=$('trustedStoreCardDownload');
@@ -79,7 +82,7 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
   if(shareLink){shareLink.value='';shareLink.hidden=true;}
  }
  const canAddProduct=state=>view.location.hash==='#store'&&state.authenticated&&state.owner&&['ready','saved'].includes(state.status)&&typeof options.onAddProduct==='function';
- const model=createStoreIntegration({...options,enabled,ports,onOwnerSaved:profile=>{photos=[...profile.photos];},onOwnerDraft:value=>{photos=value?[...value.profile.photos]:[];loadedCategories=value?(value.profile.categories??[value.profile.category]):null;for(const input of root.querySelectorAll('input[name="storeCategory"]'))input.checked=!!loadedCategories?.includes(input.value);$('storeShopName').value=value?.profile.name??'';$('trustedStoreDescription').value=value?.profile.description??'';$('trustedStoreLocality').value=value?.profile.locationLabel??'';},onChange:state=>{
+ const model=createStoreIntegration({...options,enabled,ports,onOwnerSaved:profile=>{photos=[...profile.photos];},onOwnerDraft:value=>{locationConsent?.restore(value?.profile.locationConsent??null);options.restoreLocationConsent?.(value?.profile.locationConsent??null);photos=value?[...value.profile.photos]:[];loadedCategories=value?(value.profile.categories??[value.profile.category]):null;for(const input of root.querySelectorAll('input[name="storeCategory"]'))input.checked=!!loadedCategories?.includes(input.value);$('storeShopName').value=value?.profile.name??'';$('trustedStoreDescription').value=value?.profile.description??'';$('trustedStoreLocality').value=value?.profile.locationLabel??'';},onChange:state=>{
   if(!exiting)photoWorkflow?.setScope(photoSession&&state.owner?{...photoSession,parentId:state.owner.id,revision:state.owner.revision}:null);
   if(addProduct)addProduct.hidden=!canAddProduct(state);
   if(!state.store)clearShare();
@@ -106,7 +109,10 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
   storeSaveRevision=version;
   const writeIds=['saveStoreBtn','trustedStorePublish','trustedStoreWithdraw','trustedStoreLoad'];
   for(const id of writeIds)if($(id))$(id).disabled=true;
-  try{const controls=Array.from(root.querySelectorAll('input[name="storeCategory"]')),checked=controls.filter(n=>n.checked).map(n=>n.value),categories=getCategories?getCategories():controls.length?(loadedCategories?.length&&checked.includes(loadedCategories[0])?[loadedCategories[0],...checked.filter(v=>v!==loadedCategories[0])]:checked):loadedCategories??[getCategory()];const selection=photoWorkflow?.model.snapshot();if(ownedWorkflow&&selection?.changed&&selection.items.some(item=>item.status!=='uploaded'))throw Error('Pending photo');const photoChanged=selection?.changed,selected=ownedWorkflow||photoChanged?photoWorkflow.references():await readPhotoReferences?.(),profile={name:$('storeShopName').value,description:$('trustedStoreDescription').value,locationLabel:$('trustedStoreLocality').value,category:categories[0],categories,photos:photoChanged?selected:selected?.length?selected:[...photos]};if(version!==revision||exiting)return;if(publication==='publish'&&!profile.photos.length)throw new Error();await model.save(profile,publication);
+  try{
+   const choice=(locationConsent?.read??options.readLocationConsent)?.();
+   const location=choice===undefined?{}:{locationConsent:structuredClone(choice)};
+   const controls=Array.from(root.querySelectorAll('input[name="storeCategory"]')),checked=controls.filter(n=>n.checked).map(n=>n.value),categories=getCategories?getCategories():controls.length?(loadedCategories?.length&&checked.includes(loadedCategories[0])?[loadedCategories[0],...checked.filter(v=>v!==loadedCategories[0])]:checked):loadedCategories??[getCategory()];const selection=photoWorkflow?.model.snapshot();if(ownedWorkflow&&selection?.changed&&selection.items.some(item=>item.status!=='uploaded'))throw Error('Pending photo');const photoChanged=selection?.changed,selected=ownedWorkflow||photoChanged?photoWorkflow.references():await readPhotoReferences?.(),profile={name:$('storeShopName').value,description:$('trustedStoreDescription').value,locationLabel:$('trustedStoreLocality').value,category:categories[0],categories,...location,photos:photoChanged?selected:selected?.length?selected:[...photos]};if(version!==revision||exiting)return;if(publication==='publish'&&!profile.photos.length)throw new Error();await model.save(profile,publication);
   }catch{
    if(version===revision&&!exiting)$('storeSaveNotice').textContent=translate('market.product.photosUnavailable');
   }finally{
@@ -180,5 +186,5 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
  },true);
  async function route(){const hash=view.location.hash;if(hash==='#store'||/^#store-[A-Za-z0-9_-]{1,100}$/.test(hash)){$('storePage').style.display='block';for(const id of ['homeView','sellWizardPage','productDetailView','fullChatPage'])if($(id))$(id).style.display='none';}if(hash==='#store'){revision++;model.changeScope();const ownerSession=model.snapshot().authenticated;$('storeFormWrap').style.display=ownerSession?'block':'none';$('storePublicWrap').style.display='none';if(ownerSession){view.renderStoreCategoryChoices?.();await model.loadOwner();}}else if(/^#store-[A-Za-z0-9_-]{1,100}$/.test(hash)){revision++;$('storeFormWrap').style.display='none';$('storePublicWrap').style.display='block';return model.open(hash.slice(7));}}
  for(const type of managedRoutes?[]:['hashchange','popstate'])listen(view,type,event=>{if(view.location.hash==='#store'||view.location.hash.startsWith('#store-')){event.stopImmediatePropagation();route();}else {$('storePage').style.display='none';model.changeScope();}},true);listen(view,'pagehide',()=>{exiting=true;revision++;model.clear();});
- const api=Object.freeze({model,discover:options=>model.discover(options),restoreRoute:route,open(id){options.beforeNavigate?.();if(!/^[A-Za-z0-9_-]{1,100}$/.test(id))return;view.history.pushState(view.history.state,'',view.location.pathname+view.location.search+'#store-'+id);return route();},async setSession(value){exiting=false;photoSession=value?.uid&&value?.sessionId?{uid:value.uid,sessionId:value.sessionId}:null;revision++;model.setSession(value);if(!model.snapshot().authenticated)$('storeFormWrap').style.display='none';if(!managedRoutes)return route();},destroy(){directionsLocaleVersion++;directions?.clear();directionsAnchor.remove();exiting=true;photoWorkflow?.setScope(null);publicPhotoView?.clear();ownedWorkflow?.destroy();ownedPhotoView?.destroy();revision++;listeners.forEach(fn=>fn());model.clear();restore.forEach(fn=>fn());$('trustedStoreControls').hidden=true;if($('trustedDirectoryNext'))$('trustedDirectoryNext').hidden=true;$('trustedStoreNext').hidden=true;$('trustedStoreStatus').hidden=true;mounts.delete(root);}});mounts.set(root,api);return api;
+ const api=Object.freeze({model,discover:options=>model.discover(options),restoreRoute:route,open(id){options.beforeNavigate?.();if(!/^[A-Za-z0-9_-]{1,100}$/.test(id))return;view.history.pushState(view.history.state,'',view.location.pathname+view.location.search+'#store-'+id);return route();},async setSession(value){exiting=false;photoSession=value?.uid&&value?.sessionId?{uid:value.uid,sessionId:value.sessionId}:null;revision++;model.setSession(value);if(!model.snapshot().authenticated)$('storeFormWrap').style.display='none';if(!managedRoutes)return route();},destroy(){directionsLocaleVersion++;directions?.destroy();locationConsent?.destroy();directionsAnchor.remove();exiting=true;photoWorkflow?.setScope(null);publicPhotoView?.clear();ownedWorkflow?.destroy();ownedPhotoView?.destroy();revision++;listeners.forEach(fn=>fn());model.clear();restore.forEach(fn=>fn());$('trustedStoreControls').hidden=true;if($('trustedDirectoryNext'))$('trustedDirectoryNext').hidden=true;$('trustedStoreNext').hidden=true;$('trustedStoreStatus').hidden=true;mounts.delete(root);}});mounts.set(root,api);return api;
 }

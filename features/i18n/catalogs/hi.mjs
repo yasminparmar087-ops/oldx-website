@@ -25,6 +25,11 @@ export default Object.freeze({
   "website.photoError": "फोटो तैयार नहीं हुआ। 3 MiB तक मान्य JPG, PNG या WebP चुनें। पिछला चयन सुरक्षित है।",
   "website.photoRequired": "स्थानीय जाँच पूरी करने से पहले प्रोफाइल फोटो चुनें। कुछ save या publish नहीं होता।",
 
+  "market.maps.publicDestination": "सार्वजनिक रास्ता",
+  "market.maps.destinationChoice": "स्वीकृत सार्वजनिक स्थान",
+  "market.maps.noDestination": "रास्ता न दिखाएँ",
+  "market.maps.consentEntrance": "दुकान का सटीक सार्वजनिक प्रवेश दिखाएँ",
+  "market.maps.consentPickup": "सामान लेने का सटीक सार्वजनिक स्थान दिखाएँ",
   "market.maps.directions": "रास्ता देखें",
   "market.maps.approximate": "अनुमानित स्थान का रास्ता देखें",
   "market.nav.label": "मुख्य नेविगेशन",

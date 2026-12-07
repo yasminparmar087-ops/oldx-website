@@ -17,14 +17,20 @@ export function createMarketplacePublicHttp({enabled=false,repository,consumeRat
   const h=Object.create(null);for(const k of Reflect.ownKeys(r.headers)){const d=Object.getOwnPropertyDescriptor(r.headers,k);if(typeof k!=='string'||!Object.hasOwn(d,'value')||typeof d.value!=='string'||d.value.length>8192||/[\r\n]/.test(d.value)||Object.hasOwn(h,k.toLowerCase()))return fail(400,'INVALID_REQUEST');h[k.toLowerCase()]=d.value;}
   if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(h['content-type']??'')||h['content-encoding']&&h['content-encoding']!=='identity')return fail(415,'UNSUPPORTED_MEDIA_TYPE');
   const parsed=parseBoundedJson(r.body,{maxBytes:4096});if(!parsed.ok)return fail(parsed.code==='BODY_TOO_LARGE'?413:400,'INVALID_REQUEST');
-  const input=copyRecord(parsed.value,operation==='list'?['kind','limit','category','storeId','cursor']:['kind','id']);
-  if(!input||!['product','store'].includes(input.kind)||operation==='detail'&&!safeId(input.id)||operation==='list'&&(!Number.isInteger(input.limit)||input.limit<1||input.limit>24||input.category!==''&&!STORE_CATEGORY_IDS.includes(input.category)||input.storeId!==null&&(!safeId(input.storeId)||input.kind!=='product')||input.cursor!==null&&(typeof input.cursor!=='string'||input.cursor.length<1||input.cursor.length>1024)))return fail(400,'INVALID_REQUEST');
+  const forLocation=operation==='detail'&&Object.hasOwn(parsed.value??{},'revision');
+  const input=copyRecord(parsed.value,operation==='list'?['kind','limit','category','storeId','cursor']:
+   forLocation?['kind','id','revision']:['kind','id']);
+  if(!input||!['product','store'].includes(input.kind)||operation==='detail'&&(!safeId(input.id)||forLocation&&(!Number.isSafeInteger(input.revision)||input.revision<1))||operation==='list'&&(!Number.isInteger(input.limit)||input.limit<1||input.limit>24||input.category!==''&&!STORE_CATEGORY_IDS.includes(input.category)||input.storeId!==null&&(!safeId(input.storeId)||input.kind!=='product')||input.cursor!==null&&(typeof input.cursor!=='string'||input.cursor.length<1||input.cursor.length>1024)))return fail(400,'INVALID_REQUEST');
   if(typeof consumeRateLimit!=='function'||typeof repository?.[operation]!=='function')return fail(503,'ENFORCEMENT_UNAVAILABLE');
   const result=await runVerifiedOperation({authenticate:()=>({uid:'public-read'}),signal,timeoutMs,now,run:async context=>{
    const rate=copyRecord(await consumeRateLimit({operation:'marketplace.public.'+operation},{signal:context.signal,deadlineAt:context.deadlineAt}),['allowed']);context.checkpoint();if(!rate||typeof rate.allowed!=='boolean')return {ok:false,code:'ENFORCEMENT_UNAVAILABLE'};if(!rate.allowed)return {ok:false,code:'RATE_LIMITED'};
    const value=await repository[operation](input,{signal:context.signal});context.checkpoint();return value;
   }});
-  if(result?.ok===true){const rows=operation==='detail'?[result.profile]:result.items;if(!Array.isArray(rows)||rows.some(row=>{if(!row||typeof row!=='object')return true;const {id,kind,revision,...fields}=row;return kind!==input.kind||!validateMarketplaceProfile(kind,{...fields,photos:[]});}))return fail(503,'UNAVAILABLE');const dto=projectMarketplacePublicResponse(operation,input,result);return dto?reply(200,dto):fail(503,'UNAVAILABLE');}
+  if(forLocation&&result?.ok===true){
+   const dto=projectMarketplacePublicResponse(operation,input,result);
+   return dto?reply(200,dto):fail(503,'UNAVAILABLE');
+  }
+  if(result?.ok===true){const rows=operation==='detail'?[result.profile]:result.items;if(!Array.isArray(rows)||rows.some(row=>{if(!row||typeof row!=='object')return true;const {id,kind,revision,...fields}=row;return kind!==input.kind||Object.hasOwn(row,'locationConsent')||!validateMarketplaceProfile(kind,{...fields,photos:[]});}))return fail(503,'UNAVAILABLE');const dto=projectMarketplacePublicResponse(operation,input,result);return dto?reply(200,dto):fail(503,'UNAVAILABLE');}
   const codes={INVALID_REQUEST:400,CURSOR_INVALID:409,RATE_LIMITED:429,CANCELLED:408,DEADLINE_EXCEEDED:504,ENFORCEMENT_UNAVAILABLE:503,UNAVAILABLE:503};return fail(codes[result?.code]??503,Object.hasOwn(codes,result?.code)?result.code:'UNAVAILABLE');
  }});
 }

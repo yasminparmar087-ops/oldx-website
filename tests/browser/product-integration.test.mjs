@@ -748,3 +748,60 @@ test('trusted Product and Store Maps handoff follows only the approved public re
   await page.evaluate(()=>mapsHost.destroy());
  }finally{await context.close();}
 });
+
+test('seller consent controls and Maps handoff revalidate the trusted public revision',async()=>{
+ const {context,page,remote}=await fixture(320,'gu');
+ try{
+  await page.evaluate(async()=>{
+   binding.destroy();
+   const {mountMarketplaceHost}=await import('/features/marketplace/host-integration.mjs');
+   const {loadTranslator}=await import('/features/i18n/i18n.mjs');
+   const {t}=await loadTranslator('gu');
+   window.locationReads=[];window.consentWrites=[];window.liveLocation=true;
+   const list=()=>({ok:true,items:[],nextCursor:null});
+   const detail=input=>{
+    if(Object.hasOwn(input,'revision')){
+     locationReads.push(input);
+     return liveLocation?{ok:true,location:{...input,precision:'approximate',
+      latitudeE6:23020000,longitudeE6:72570000}}:{ok:false};
+    }
+    return {ok:true,profile:{kind:'product',id:input.id,revision:2,title:'Public item',
+     description:'Public listing',category:'cars',locationLabel:'Public area',basePrice:10,isSold:false,storeId:null}};
+   };
+   window.locationHost=mountMarketplaceHost({enabled:true,product:{
+    translate:t,publicLocationEnabled:true,getCategory:()=> 'cars',readPhotoReferences:async()=>[],
+    approvedLocationChoices:[{destinationId:'pickup',label:'Reviewed pickup',exactAllowed:true}],
+    makeRequestId:()=>crypto.randomUUID(),ports:{list,detail,save(body){
+     consentWrites.push(body.profile.locationConsent);
+     return {ok:true,id:'item',revision:body.expectedRevision+1};
+    }}
+   }});
+   await locationHost.setSession({uid:'seller',sessionId:'session'});
+   await locationHost.product.navigate('sell');
+  });
+  const picker=page.getByLabel('મંજૂર જાહેર સ્થળ');
+  const exact=page.getByRole('checkbox',{name:'માલ લેવાનું ચોક્કસ જાહેર સ્થળ બતાવો'});
+  await picker.selectOption('pickup');
+  assert.equal(await exact.isChecked(),false);
+  await page.locator('#adTitle').fill('Draft');
+  await page.locator('#adDesc').fill('Description');
+  await page.locator('#adPrice').fill('120');
+  await page.locator('#productSaveDraft').click();
+  await page.waitForFunction(()=>consentWrites.length===1);
+  await exact.check();
+  await page.locator('#productSaveDraft').click();
+  await page.waitForFunction(()=>consentWrites.length===2);
+  assert.deepEqual(await page.evaluate(()=>consentWrites),[
+   {destinationId:'pickup',exact:false},{destinationId:'pickup',exact:true}]);
+  await page.evaluate(()=>locationHost.go('product','item'));
+  const directions=page.getByRole('button',{name:'અંદાજિત સ્થાનનો માર્ગ જુઓ'});
+  await directions.waitFor();
+  assert.equal(await directions.getAttribute('href'),null);
+  await page.evaluate(()=>{liveLocation=false;});
+  await directions.press('Enter');
+  await page.waitForFunction(()=>locationReads.length===2&&document.getElementById('detailNavigateBtn').hidden);
+  assert.deepEqual(await page.evaluate(()=>locationReads),Array(2).fill({kind:'product',id:'item',revision:2}));
+  assert.deepEqual(remote,[]);
+  await page.evaluate(()=>locationHost.destroy());
+ }finally{await context.close();}
+});

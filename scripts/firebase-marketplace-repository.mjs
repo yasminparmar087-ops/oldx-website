@@ -8,9 +8,42 @@ import {STORE_CATEGORY_IDS} from '../features/stores/store-catalogue.mjs';
 const roles=['actors','privateRecords','publicViews','owners','generations','receipts','audits'];
 export const MARKETPLACE_TEST_SCHEMA=Object.freeze(Object.fromEntries(roles.map(k=>[k,'testOldxMarket'+k[0].toUpperCase()+k.slice(1)])));
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex'),integer=v=>Number.isSafeInteger(v)&&v>=0,fail=code=>({ok:false,code});
+function locationSelection(kind,value){
+ const selection=copyRecord(value,Object.hasOwn(value??{},'exact')?['destinationId','exact']:['destinationId']);
+ if(!selection||!safeId(selection.destinationId)||
+    Object.hasOwn(selection,'exact')&&typeof selection.exact!=='boolean'||
+    kind==='store'&&selection.exact!==true)return null;
+ return {destinationId:selection.destinationId,exact:selection.exact===true};
+}
+// Bind only reviewed, server-owned records. No seller-provided coordinates,
+// geocoding, legacy private-address lookup or new collection is used here.
+export function createReviewedPublicDestinationResolver(entries){
+ if(!Array.isArray(entries))throw Error('Public destinations unavailable');
+ const approved=new Map();
+ for(const entry of entries){
+  const row=copyRecord(entry,['kind','id','ownerUid','destinationId','type','latitudeE6','longitudeE6']);
+  if(!row||!['product','store'].includes(row.kind)||![row.id,row.ownerUid,row.destinationId].every(safeId)||
+     !(row.kind==='product'?['public-area','public-pickup'].includes(row.type):row.type==='store-entrance')||
+     !Number.isInteger(row.latitudeE6)||Math.abs(row.latitudeE6)>90000000||
+     !Number.isInteger(row.longitudeE6)||Math.abs(row.longitudeE6)>180000000||
+     row.latitudeE6===0&&row.longitudeE6===0)throw Error('Invalid reviewed public destination');
+  const {kind,id,ownerUid,destinationId,type,latitudeE6,longitudeE6}=row;
+  const key=JSON.stringify([kind,id,ownerUid,destinationId]);
+  if(approved.has(key))throw Error('Duplicate reviewed public destination');
+  approved.set(key,Object.freeze({type,latitudeE6,longitudeE6}));
+ }
+ return (_transaction,{kind,id,ownerUid,destinationId})=>
+  approved.get(JSON.stringify([kind,id,ownerUid,destinationId]))??null;
+}
 const text=(v,max,multiline=false)=>typeof v==='string'&&v.length<=max&&v.trim().length>0&&!(multiline?/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u:/[<>\u0000-\u001f\u007f]/u).test(v);
 function inspectProfile(kind,input){
- const keys=kind==='product'?['title','description','category','locationLabel','basePrice','isSold','storeId','photos']:['name','description','category','locationLabel','photos',...(Object.hasOwn(input??{},'categories')?['categories']:[])];const p=copyRecord(input,keys);
+ const keys=kind==='product'?['title','description','category','locationLabel','basePrice','isSold','storeId','photos']:['name','description','category','locationLabel','photos',...(Object.hasOwn(input??{},'categories')?['categories']:[])];
+ const p=copyRecord(input,Object.hasOwn(input??{},'locationConsent')?[...keys,'locationConsent']:keys);
+ if(p&&Object.hasOwn(p,'locationConsent')&&p.locationConsent!==null){
+  const selection=locationSelection(kind,p.locationConsent);
+  if(!selection)return null;
+  p.locationConsent=selection;
+ }
  if(p&&kind==='store'&&Object.hasOwn(p,'categories')&&(!Array.isArray(p.categories)||p.categories.length<1||p.categories.length>12||new Set(p.categories).size!==p.categories.length||p.categories[0]!==p.category||p.categories.some(v=>!STORE_CATEGORY_IDS.includes(v))))return null;
  if(!p||!text(p[kind==='product'?'title':'name'],120)||!text(p.description,5000,true)||!text(p.locationLabel,160)||!STORE_CATEGORY_IDS.includes(p.category)||!preparePhotoReferences(kind,p.photos).ok||kind==='product'&&(!Number.isFinite(p.basePrice)||p.basePrice<0||p.basePrice>1e9||typeof p.isSold!=='boolean'||p.storeId!==null&&!safeId(p.storeId))||Buffer.byteLength(JSON.stringify(p))>700000)return null;
  return structuredClone(p);
@@ -18,21 +51,39 @@ function inspectProfile(kind,input){
 // Admin SELECT and document reads may order map fields differently. Compare
 // the complete validated public field/value set, preserving array ordering.
 const publicIdentity=p=>JSON.stringify(Object.keys(p??{}).sort().map(key=>[key,p[key]]));
-function publicProfile(kind,id,profile,revision){const {photos,...fields}=profile;return {id,kind,revision,...fields};}
+function publicProfile(kind,id,profile,revision){const {photos,locationConsent,...fields}=profile;return {id,kind,revision,...fields};}
 // Shared transaction/query core; separate constructors enforce demo or staging scope.
 // No legacy collection access, browser import, app initialization or Production mode.
-function marketplaceCore({sdk,authenticate,mandatoryPhotos=false,photoPolicy,atomicPhotos,draftPhotos,allocateId=randomUUID,readCursor,issueCursor,timeoutMs=5000,now=Date.now}={}, {db,collections:c}){
+function marketplaceCore({sdk,authenticate,mandatoryPhotos=false,photoPolicy,atomicPhotos,draftPhotos,resolvePublicDestination,allocateId=randomUUID,readCursor,issueCursor,timeoutMs=5000,now=Date.now}={}, {db,collections:c}){
  if(draftPhotos&&Object.keys(c).some(k=>draftPhotos.marketplaceCollections?.[k]!==c[k]))throw Error('Draft media parent mapping mismatch');
  if(atomicPhotos&&Object.keys(c).some(k=>atomicPhotos.marketplaceCollections?.[k]!==c[k]))throw new Error('Atomic media parent mapping mismatch');
  const ref=(role,key)=>{if(!safeId(key))throw new Error('Invalid record identity');return sdk.doc(db,c[role],key);},recordKey=(kind,id)=>kind+'_'+id;
  const check=context=>isolatedTransactionCheck(context.signal,context.deadlineAt,now);
  async function read(raw,reference){const snap=await raw.get(reference);if(!snap.exists())return null;const {committedAt,...data}=snap.data();return data;}
  async function currentPublic(raw,row,sharedRead=reference=>read(raw,reference)){
-  if(!row||!['product','store'].includes(row.kind)||!safeId(row.id)||!integer(row.revision)||!inspectProfile(row.kind,{...Object.fromEntries(Object.entries(row).filter(([k])=>!['id','kind','revision'].includes(k))),photos:[]}))throw new Error('Invalid public projection');
-  const stored=await read(raw,ref('privateRecords',recordKey(row.kind,row.id)));if(!stored||stored.id!==row.id||stored.kind!==row.kind||stored.published!==true||stored.publicationRevision!==row.revision||publicIdentity(stored.publicProfile)!==publicIdentity(row)||!safeId(stored.ownerUid))throw new Error('Withdrawn public record');
+  if(!row||Object.hasOwn(row,'locationConsent')||!['product','store'].includes(row.kind)||!safeId(row.id)||!integer(row.revision)||!inspectProfile(row.kind,{...Object.fromEntries(Object.entries(row).filter(([k])=>!['id','kind','revision'].includes(k))),photos:[]}))throw new Error('Invalid public projection');
+  const stored=await read(raw,ref('privateRecords',recordKey(row.kind,row.id)));if(!stored||stored.id!==row.id||stored.kind!==row.kind||stored.published!==true||stored.archived===true||stored.publicationRevision!==row.revision||publicIdentity(stored.publicProfile)!==publicIdentity(row)||!safeId(stored.ownerUid))throw new Error('Withdrawn public record');
   const actor=await sharedRead(ref('actors',stored.ownerUid));if(actor?.uid!==stored.ownerUid||actor.suspended!==false||actor.canWrite!==true)throw new Error('Inactive seller');
   if(row.kind==='product'&&row.storeId!==null){const shop=await sharedRead(ref('privateRecords',recordKey('store',row.storeId)));if(!shop||shop.ownerUid!==stored.ownerUid||shop.published!==true)throw new Error('Withdrawn or foreign Store');}
   return stored;
+ }
+ async function locationPoint(raw,{kind,id,ownerUid,selection}){
+  const consent=locationSelection(kind,selection);
+  if(!consent||typeof resolvePublicDestination!=='function')return null;
+  const point=copyRecord(await resolvePublicDestination(raw,{kind,id,ownerUid,destinationId:consent.destinationId}),
+   ['type','latitudeE6','longitudeE6']);
+  if(!point||!(kind==='product'
+   ?consent.exact?point.type==='public-pickup':['public-area','public-pickup'].includes(point.type)
+   :point.type==='store-entrance'))return null;
+  let {latitudeE6,longitudeE6}=point;
+  if(!Number.isInteger(latitudeE6)||Math.abs(latitudeE6)>90000000||
+     !Number.isInteger(longitudeE6)||Math.abs(longitudeE6)>180000000)return null;
+  if(!consent.exact){
+   latitudeE6=Math.round(latitudeE6/10000)*10000||0;
+   longitudeE6=Math.round(longitudeE6/10000)*10000||0;
+  }
+  if(latitudeE6===0&&longitudeE6===0)return null;
+  return {precision:consent.exact?'exact':'approximate',latitudeE6,longitudeE6};
  }
  async function bounded(work,options={}){return runVerifiedOperation({authenticate:()=>({uid:'public-read'}),credential:null,signal:options.signal,timeoutMs,now,run:work});}
  return Object.freeze({
@@ -64,12 +115,26 @@ function marketplaceCore({sdk,authenticate,mandatoryPhotos=false,photoPolicy,ato
      if(kind==='product'&&profile.storeId!==null){const shop=await read(raw,ref('privateRecords',recordKey('store',profile.storeId)));if(shop?.ownerUid!==context.actorUid||input.publication==='publish'&&shop.published!==true)return expected=fail('DENIED');}
      if(mandatoryPhotos&&input.publication==='publish'&&(!previous||typeof photoPolicy?.check!=='function'||await photoPolicy.check(raw,{kind,parentId:id,ownerUid:context.actorUid,parentRevision:previous.revision})!==true))return expected=fail('PHOTOS_REQUIRED');
      const revision=input.expectedRevision+1,published=input.publication==='publish'||input.publication==='draft'&&previous?.published===true,view=input.publication==='draft'?previous?.publicProfile??null:published?publicProfile(kind,id,profile,revision):null,nextGeneration=generation.value+(input.publication==='draft'?0:1);
-     const stored={id,kind,ownerUid:context.actorUid,revision,profile,published,publicationRevision:view?.revision??0,publicProfile:view};check(context);
+     const selection=Object.hasOwn(profile,'locationConsent')?profile.locationConsent:
+      input.publication==='draft'?previous?.profile?.locationConsent:undefined;
+     const savedProfile=selection===undefined?profile:{...profile,locationConsent:selection};
+     let publishedLocation=null;
+     if(input.publication==='publish'&&selection){
+      const point=await locationPoint(raw,{kind,id,ownerUid:context.actorUid,selection});
+      if(!point)return expected=fail('INVALID_REQUEST');
+      publishedLocation={revision,selection,...point};
+     }else if(input.publication==='draft'&&published&&selection&&previous?.publishedLocation&&
+      publicIdentity(selection)===publicIdentity(previous.publishedLocation.selection)){
+      publishedLocation=previous.publishedLocation;
+     }
+     const stored={id,kind,ownerUid:context.actorUid,revision,profile:savedProfile,published,
+      publicationRevision:view?.revision??0,publicProfile:view,...(publishedLocation?{publishedLocation}:{})};
+     check(context);
      let media=null;if(atomicPhotos&&input.publication!=='draft'){media=await atomicPhotos.prepare(raw,{kind,previous,next:stored,actorUid:context.actorUid,requestKey:key,fingerprint,action:input.publication});check(context);if(media?.ok!==true)return expected=fail(media?.code??'UNAVAILABLE');}
      let draft=null;if(draftPhotos&&input.publication==='draft'){draft=await draftPhotos.prepare(raw,{kind,previous,next:stored,actorUid:context.actorUid,requestKey:key,fingerprint,signal:context.signal});check(context);if(draft?.ok!==true)return expected=fail(draft?.code??'UNAVAILABLE');}
      draft?.commit();media?.commit();raw.set(target,{...stored,committedAt:sdk.serverTimestamp()});if(kind==='store'&&!owner)raw.set(ref('owners',ownerKey),{ownerUid:context.actorUid,id});
      if(input.publication!=='draft'){if(view)raw.set(ref('publicViews',recordKey(kind,id)),view);else raw.delete(ref('publicViews',recordKey(kind,id)));raw.set(ref('generations','current'),{value:nextGeneration});}
-     raw.set(ref('receipts',key),{actorUid:context.actorUid,fingerprint,id,revision,generation:nextGeneration});raw.set(ref('audits',key),{requestKey:key,actorUid:context.actorUid,id,kind,fromRevision:input.expectedRevision,toRevision:revision,publication:input.publication});check(context);return expected={ok:true,status:'saved',id,revision,generation:nextGeneration};
+     raw.set(ref('receipts',key),{actorUid:context.actorUid,fingerprint,id,revision,generation:nextGeneration});raw.set(ref('audits',key),{requestKey:key,actorUid:context.actorUid,id,kind,fromRevision:input.expectedRevision,toRevision:revision,publication:input.publication,...(Object.hasOwn(profile,'locationConsent')?{locationConsentChanged:publicIdentity(previous?.profile?.locationConsent)!==publicIdentity(selection)}:{})});check(context);return expected={ok:true,status:'saved',id,revision,generation:nextGeneration};
     },{maxAttempts:3});if(JSON.stringify(expected)!==JSON.stringify(result))throw new Error('Invalid marketplace acknowledgement');return result;
    }});
   },
@@ -80,11 +145,31 @@ function marketplaceCore({sdk,authenticate,mandatoryPhotos=false,photoPolicy,ato
     if(actor?.uid!==context.actorUid||actor.canWrite!==true||actor.canPublish!==true||actor.suspended!==false||stored?.ownerUid!==context.actorUid||stored.id!==input.id||stored.kind!==kind)return fail('DENIED');
     if(receipt){if(receipt.actorUid!==context.actorUid||receipt.fingerprint!==fingerprint||receipt.id!==input.id||receipt.revision!==input.expectedRevision+1||audit?.requestKey!==key||audit.actorUid!==context.actorUid||audit.toRevision!==receipt.revision||stored.archived!==true||stored.revision<receipt.revision)return fail('IDEMPOTENCY_CONFLICT');if(atomicPhotos&&(typeof atomicPhotos.verifyReplay!=='function'||await atomicPhotos.verifyReplay(raw,{kind,parentId:input.id,actorUid:context.actorUid,requestKey:key,fingerprint,parentRevision:receipt.revision,action:'archive'})!==true))return fail('IDEMPOTENCY_CONFLICT');check(context);return {ok:true,status:'replayed',id:input.id,revision:receipt.revision,generation:receipt.generation};}
     if(audit||stored.archived===true||stored.revision!==input.expectedRevision||!generation||!integer(generation.value)||generation.value===Number.MAX_SAFE_INTEGER)return fail('REVISION_CONFLICT');const revision=stored.revision+1,next=generation.value+1;check(context);
-    if(atomicPhotos){const media=await atomicPhotos.prepare(raw,{kind,previous:stored,next:{...stored,revision,published:false,publicProfile:null,publicationRevision:0,archived:true},actorUid:context.actorUid,requestKey:key,fingerprint,action:'archive'});check(context);if(media?.ok!==true)return fail(media?.code??'UNAVAILABLE');media.commit();}
-    raw.set(target,{...stored,revision,published:false,publicProfile:null,publicationRevision:0,archived:true,committedAt:sdk.serverTimestamp()});raw.delete(ref('publicViews',recordKey(kind,input.id)));raw.set(ref('generations','current'),{value:next});raw.set(ref('receipts',key),{actorUid:context.actorUid,fingerprint,id:input.id,revision,generation:next});raw.set(ref('audits',key),{requestKey:key,actorUid:context.actorUid,id:input.id,kind,fromRevision:stored.revision,toRevision:revision,operation:'archive'});check(context);return {ok:true,status:'archived',id:input.id,revision,generation:next};
+    if(atomicPhotos){const media=await atomicPhotos.prepare(raw,{kind,previous:stored,next:{...stored,revision,published:false,publicProfile:null,publicationRevision:0,publishedLocation:null,archived:true},actorUid:context.actorUid,requestKey:key,fingerprint,action:'archive'});check(context);if(media?.ok!==true)return fail(media?.code??'UNAVAILABLE');media.commit();}
+    raw.set(target,{...stored,revision,published:false,publicProfile:null,publicationRevision:0,publishedLocation:null,archived:true,committedAt:sdk.serverTimestamp()});raw.delete(ref('publicViews',recordKey(kind,input.id)));raw.set(ref('generations','current'),{value:next});raw.set(ref('receipts',key),{actorUid:context.actorUid,fingerprint,id:input.id,revision,generation:next});raw.set(ref('audits',key),{requestKey:key,actorUid:context.actorUid,id:input.id,kind,fromRevision:stored.revision,toRevision:revision,operation:'archive'});check(context);return {ok:true,status:'archived',id:input.id,revision,generation:next};
    },{maxAttempts:3});}});
   },
-  async detail(request,{signal}={}){const input=copyRecord(request,['kind','id']);if(!input)return fail('INVALID_REQUEST');const {kind,id}=input;if(!['product','store'].includes(kind)||!safeId(id))return fail('INVALID_REQUEST');return bounded(async context=>sdk.runTransaction(db,async raw=>{const row=await read(raw,ref('publicViews',recordKey(kind,id)));check(context);if(!row)return fail('UNAVAILABLE');if(row.kind!==kind||row.id!==id||!inspectProfile(kind,{...Object.fromEntries(Object.entries(row).filter(([k])=>!['id','kind','revision'].includes(k))),photos:[]}))return fail('UNAVAILABLE');await currentPublic(raw,row);check(context);return {ok:true,profile:row};},{maxAttempts:3}),{signal});},
+  async detail(request,{signal}={}){
+   const forLocation=Object.hasOwn(request??{},'revision');
+   const input=copyRecord(request,forLocation?['kind','id','revision']:['kind','id']);
+   if(!input)return fail('INVALID_REQUEST');
+   const {kind,id,revision}=input;
+   if(!['product','store'].includes(kind)||!safeId(id)||
+      forLocation&&(!integer(revision)||revision<1))return fail('INVALID_REQUEST');
+   return bounded(async context=>sdk.runTransaction(db,async raw=>{
+    const row=await read(raw,ref('publicViews',recordKey(kind,id)));check(context);
+    if(!row||row.kind!==kind||row.id!==id||forLocation&&row.revision!==revision)return fail('UNAVAILABLE');
+    const stored=await currentPublic(raw,row);check(context);
+    if(!forLocation)return {ok:true,profile:row};
+    const published=copyRecord(stored.publishedLocation,['revision','selection','precision','latitudeE6','longitudeE6']);
+    if(!published||published.revision!==revision||
+       publicIdentity(published.selection)!==publicIdentity(stored.profile?.locationConsent))return fail('UNAVAILABLE');
+    const point=await locationPoint(raw,{kind,id,ownerUid:stored.ownerUid,selection:published.selection});check(context);
+    if(!point||point.precision!==published.precision||point.latitudeE6!==published.latitudeE6||
+       point.longitudeE6!==published.longitudeE6)return fail('UNAVAILABLE');
+    return {ok:true,location:{kind,id,revision,...point}};
+   },{maxAttempts:3}),{signal});
+  },
   async list(request,{signal}={}){
    const input=copyRecord(request,['kind','limit','category','storeId','cursor']);if(!input||!['product','store'].includes(input.kind)||!Number.isInteger(input.limit)||input.limit<1||input.limit>24||input.category!==''&&!STORE_CATEGORY_IDS.includes(input.category)||input.storeId!==null&&(!safeId(input.storeId)||input.kind!=='product')||input.cursor!==null&&(typeof input.cursor!=='string'||input.cursor.length>1024)||![readCursor,issueCursor].every(f=>typeof f==='function'))return fail('INVALID_REQUEST');
    return bounded(async context=>{
@@ -130,7 +215,7 @@ export function createStagingMarketplacePublicRepository(options={}){
   const scoped=options.productScopeId;if(!safeId(scoped))throw Error('Product scope unavailable');
   return Object.freeze({
    detail(input,context){
-    const r=copyRecord(input,['kind','id']);
+    const r=copyRecord(input,Object.hasOwn(input??{},'revision')?['kind','id','revision']:['kind','id']);
     return r?.kind==='product'&&r.id===scoped?core.detail(r,context):Promise.resolve(fail('UNAVAILABLE'));
    },
    async list(input,context){

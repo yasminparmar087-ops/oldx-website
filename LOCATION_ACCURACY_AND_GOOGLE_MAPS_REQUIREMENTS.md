@@ -1,6 +1,6 @@
 # Location Accuracy and Google Maps UX Requirements
 
-Status: owner-approved UX requirement. Trusted Product and Store directions are prepared in source. Public destination policy, trusted resolver and real-device acceptance remain pending.
+Status: owner-approved UX requirement. Trusted Product and Store directions are prepared in source. The approved policy, resolver and seller consent are implemented in source. Trusted staging binding and real-device acceptance remain pending.
 Branch: `security-hardening-review`
 Scope: Staging-first only. Do not change Production or deploy without owner approval.
 
@@ -16,17 +16,17 @@ A 100% GPS accuracy guarantee is not technically possible. The app must communic
 
 ## Trusted public destination contract
 
-The trusted Product and Store page may receive an opt-in `readPublicLocation(scope, { signal })` port. After accepting a public detail response it requests only `{ kind, id, revision }`, using that response's current public revision. The trusted server must check that the item remains published and the current revision matches, then return `null` when there is no independently approved public destination. A positive response is an exact plain record with these six fields.
+The trusted Product and Store page may receive an opt-in `readPublicLocation(scope, { signal })` port. After accepting a public detail response it requests only `{ kind, id, revision }`, using that response's current public revision. The existing detail operation accepts this revision-qualified request and returns a separate `location` response only after checking the current publication, owner and reviewed destination. Missing or revoked approval and stale revisions produce an unavailable result. A positive response is an exact plain record with these six fields.
 
 | Field | Rule |
 | --- | --- |
 | `kind`, `id`, `revision` | Must exactly match the requested public Product or Store revision. |
 | `precision` | `approximate` for an owner-approved public area or `exact` for an explicitly approved public storefront or safe pickup point. |
-| `latitudeE6`, `longitudeE6` | Signed integer microdegrees within ±90,000,000 and ±180,000,000. The draft approximate contract requires both values to be multiples of 10,000, a 0.01° grid. The default placeholder pair `0,0` is rejected. |
+| `latitudeE6`, `longitudeE6` | Signed integer microdegrees within ±90,000,000 and ±180,000,000. The approved approximate contract requires both values to be multiples of 10,000, a 0.01° grid. The default placeholder pair `0,0` is rejected. |
 
-For owner review, use broad area for a Product by default. A listing would receive an exact point only for an explicitly approved public pickup location. A public storefront could publish an exact visitor entrance on explicit owner consent. Confirm the precision policy before supplying a resolver. Withholding or withdrawing publication or replacing the approved point must invalidate the matching public revision. Provider service-area labels remain text until a separately approved public destination exists. Private pins, residential addresses and buyer GPS cannot supply this port, and directory cards carry only display labels.
+Product directions use a broad grid area by default. Exact Product directions require explicit seller consent and a reviewed public pickup location. Exact Store directions require explicit Store owner consent and a reviewed visitor entrance. The seller command accepts only an approved destination ID and an optional exact-consent boolean for Product, or exact consent for Store. A null selection revokes directions in the owner revision transaction. Changing the selection in a draft revokes the old destination immediately. A new point becomes public only when it is published with the updated listing. A trusted resolver is bound by the reviewed host to records scoped to kind, listing ID, owner UID and destination ID. No reviewed records were populated in this change. [Owner approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7484218022) Provider service-area labels remain text until a separately approved public destination exists. Private pins, residential addresses and buyer GPS cannot supply this port, and directory cards carry only display labels.
 
-The page removes the link when it leaves the detail scope and ignores late responses. A deliberate click opens the HTTPS Google Maps Directions URL with `api=1` and only the approved `destination`. Google Maps can hand off to its installed app where supported and otherwise opens on the web. The website sends no buyer origin or listing metadata and suppresses the referrer. Android app handoff, web fallback and accurate current-location capture still require real-device acceptance. [Google Maps URL specification](https://developers.google.com/maps/documentation/urls/get-started#directions)
+The page removes the link when it leaves the detail scope and ignores late responses. The trusted Maps control rechecks the public revision on click before opening the HTTPS Google Maps Directions URL with `api=1` and only the approved `destination`. Google Maps can hand off to its installed app where supported and otherwise opens on the web. The website sends no buyer origin or listing metadata and suppresses the referrer. Android app handoff, web fallback and accurate current-location capture still require real-device acceptance. [Google Maps URL specification](https://developers.google.com/maps/documentation/urls/get-started#directions)
 
 ## Static source findings (index.html, security-hardening-review)
 

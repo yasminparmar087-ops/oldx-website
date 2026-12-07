@@ -4,6 +4,10 @@ import {createBoundedRead} from '../shared/bounded-read.mjs';
 import {normalizeMessageDraft} from '../chat/message-text.mjs';
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v),rev=v=>Number.isSafeInteger(v)&&v>0;
 const exact=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Reflect.ownKeys(v).sort().join(',')===[...keys].sort().join(',');
+export function validOwnerLocationConsent(kind,value){
+ return value===undefined||value===null||exact(value,['destinationId','exact'])&&id(value.destinationId)&&
+  typeof value.exact==='boolean'&&(kind==='product'||value.exact);
+}
 const publicKeys=['id','kind','revision','title','description','category','locationLabel','basePrice','isSold','storeId'];
 export function projectProduct(value){if(!exact(value,publicKeys)||!id(value.id)||value.kind!=='product'||!rev(value.revision)||!['title','description','category','locationLabel'].every(k=>typeof value[k]==='string'&&value[k].length>0&&value[k].length<=5000)||!Number.isFinite(value.basePrice)||value.basePrice<0||value.basePrice>1e9||typeof value.isSold!=='boolean'||value.storeId!==null&&!id(value.storeId))return null;return Object.freeze({...value});}
 const ownerState=({id,revision},profile)=>({id,revision,storeId:profile?.storeId??null,isSold:profile?.isSold===true});
@@ -82,8 +86,8 @@ export function createProductIntegration({enabled=false,readStateEnabled=false,r
   changeScope(){draftStoreId=null;committedProfile=null;invalidate();},setOnline(value){online=value===true;if(!online)invalidate();},clear(){invalidate({logout:true});},retry:()=>pending?dispatch():ack.retry(),
   pendingReceipt(){return pending?.operation==='save'?{id:pending.body.id,requestId:pending.body.requestId}:null;},
   loadOwner(productId,{requestId=null}={}){if(!session){command={status:'denied',canRetry:false};onOwnerDraft(null);emit();return Promise.resolve();}if(pending||productId!==null&&!id(productId)||requestId!==null&&!id(requestId))return Promise.resolve();committedProfile=null;clearReads();command={status:'idle',canRetry:false};return load('owner',{kind:'product',id:productId,requestId},r=>{
-   if(!exact(r,['ok','id','revision','profile','published','publicationRevision','receipt'])||r.ok!==true||!id(r.id)||productId!==null&&r.id!==productId||!rev(r.revision)||typeof r.published!=='boolean'||!Number.isSafeInteger(r.publicationRevision)||r.publicationRevision<0||r.publicationRevision>r.revision||!exact(r.profile,['title','description','category','locationLabel','basePrice','isSold','storeId','photos']))return null;
-   const {photos,...fields}=r.profile;if(!projectProduct({id:r.id,kind:'product',revision:r.revision,...fields})||!Array.isArray(photos)||photos.length>6||photos.some(v=>typeof v==='string'?v.length>700000:!isManagedPhoto(v)))return null;
+   if(!exact(r,['ok','id','revision','profile','published','publicationRevision','receipt'])||r.ok!==true||!id(r.id)||productId!==null&&r.id!==productId||!rev(r.revision)||typeof r.published!=='boolean'||!Number.isSafeInteger(r.publicationRevision)||r.publicationRevision<0||r.publicationRevision>r.revision||!exact(r.profile,['title','description','category','locationLabel','basePrice','isSold','storeId','photos',...(Object.hasOwn(r.profile??{},'locationConsent')?['locationConsent']:[])])||!validOwnerLocationConsent('product',r.profile.locationConsent))return null;
+   const {photos,locationConsent,...fields}=r.profile;if(!projectProduct({id:r.id,kind:'product',revision:r.revision,...fields})||!Array.isArray(photos)||photos.length>6||photos.some(v=>typeof v==='string'?v.length>700000:!isManagedPhoto(v)))return null;
    if(requestId===null?r.receipt!==null:!exact(r.receipt,['requestId','revision','status'])||r.receipt.requestId!==requestId||r.receipt.status!=='committed'||!rev(r.receipt.revision)||r.receipt.revision>r.revision)return null;return structuredClone(r);
   });},
   async restoreThread(threadId){

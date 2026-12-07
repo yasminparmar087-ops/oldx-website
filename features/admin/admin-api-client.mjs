@@ -3,6 +3,7 @@ const ENDPOINTS = Object.freeze({
   "products.list": { method: "GET", path: "/products" },
   "users.list": { method: "GET", path: "/users" },
   "stores.list": { method: "GET", path: "/stores" },
+  "providers.list": { method: "GET", path: "/providers" },
   "reports.list": { method: "GET", path: "/reports" },
   "audit.list": { method: "GET", path: "/audit" },
   "users.case.read": { method: "GET", path: "/users/case" },

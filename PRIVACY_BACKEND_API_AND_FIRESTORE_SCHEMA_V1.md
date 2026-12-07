@@ -1,6 +1,6 @@
 # OLDX Privacy Backend API and Firestore Data Schema — V1
 
-**Status:** Architecture contract only — no runtime implementation  
+**Status:** Privacy V1.0 processing is prepared in source and remains disabled. Collection bindings require release review.
 **Branch:** `security-hardening-review`  
 **Related UX:** `PRIVACY_SETTINGS_SCREEN_UX_PLAN.md`  
 **Related policy:** `USER_PRIVACY_CONTROLS_AND_DATA_RETENTION_POLICY.md`
@@ -135,6 +135,8 @@ Base path is illustrative: `/api/v1/me`. All endpoints require verified authenti
 | POST `/data-requests` | Request export or deletion | Re-authentication/step-up where needed; idempotency |
 | GET `/data-requests` | List own request statuses | Caller-scoped and paginated |
 | GET `/data-requests/{requestId}` | Read one own request | Ownership; safe status only |
+| POST `/data-requests/{requestId}/cancel` | Cancel deletion | Verified owner, empty body, request-owned restriction, before 24 hours |
+| GET `/data-requests/{requestId}/download` | Retrieve own private JSON export | Fresh Auth and revocation check, owner-scoped audit, no-store bytes, access expires after 24 hours |
 
 Do not add a generic endpoint that accepts arbitrary Firestore paths, field names, roles, or document patches.
 
@@ -223,7 +225,7 @@ Run Firestore Emulator and Storage Emulator tests with synthetic identities and 
 5. Add collection-specific Firestore rules and emulator tests; do not loosen deny-all until this gate passes.
 6. Implement preference writes, then consent grant/revocation with consistency tests.
 7. Implement blocks/reports only after chat moderation semantics are approved.
-8. Implement export/deletion only after data inventory, retention exceptions, and external media reconciliation are verified.
+8. Keep V1.0 processing disabled until inventory and fixed trigger mappings, atomic restriction and cancellation, scoped hold authorities, private artifact expiry, external media reconciliation and final Auth deletion are accepted. Expose job actions through the authenticated UI. Worker claim/settlement and hold administration have no public route.
 9. Conduct security review, low-end Android/weak-network UX test, rollback rehearsal, and owner acceptance.
 10. Production release requires a separate explicit approval.
 

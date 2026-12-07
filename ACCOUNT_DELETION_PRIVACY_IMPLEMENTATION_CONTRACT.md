@@ -1,20 +1,12 @@
 # OLDX Account Deletion and Privacy Lifecycle — Implementation Contract
 
 **Branch:** `security-hardening-review`  
-**Status:** Design and source inventory only. No account data changed; no deletion code deployed.  
+**Status:** Privacy V1.0 source workflow verified with synthetic data. Processing remains disabled.
 **Production boundary:** Do not alter Production V13, Firebase project `oldx-1c983`, or `main`.
 
-## 1. Current implementation confirmed
+## 1. Current implementation
 
-The current `confirmDeleteAccount()` in `index.html`:
-1. Reads `auth.currentUser`.
-2. Queries `products` where `sellerUid == uid`.
-3. Deletes all matching products and `users/{uid}` in one Firestore batch.
-4. Commits the batch.
-5. Calls Firebase Auth `user.delete()`.
-6. On `auth/requires-recent-login`, shows a re-login message only after Firestore data has already been deleted.
-
-This ordering is unsafe: authentication deletion can fail after irreversible Firestore deletion. The UI also displays raw `error.message`. The single batch may exceed Firestore write limits for prolific sellers.
+The browser submits an authenticated, idempotent request to the existing account data request adapter. The V1.0 mode stages request creation and the reviewed public-hide and ordinary-write restriction in the same transaction. The owner can cancel until 24 hours after acceptance. Cancellation restores only restrictions owned by that request. The former browser deletion is disconnected. [Owner approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7486300259)
 
 ## 2. Required user-facing experience
 
@@ -50,18 +42,11 @@ Process bounded, retryable stages with checkpoints:
 
 Each stage must be idempotent. Use bounded pages/chunks, checkpoint cursors, retry counts, safe error categories, and a dead-letter/manual-review state. Never log message bodies, phone numbers, addresses, tokens, or uploaded file contents.
 
-## 4. Shared data policy decisions required
+## 4. Approved shared-data and external-media handling
 
-Do not blindly delete shared conversation records when one participant deletes their account.
+Keep the other participant's authorized necessary chat history for the approved retention period or lawful hold. Apply **Deleted User** to the viewer projection and preserve authorship and source evidence. Remove unnecessary personal data through the reviewed inventory. Hide public Products, Stores, Providers and contact at request intake.
 
-- **Chat rooms:** remove the departing UID from discoverable user-facing indexes only if the product model supports it; preserve the other participant's access to their own lawful conversation history.
-- **Messages:** decide whether to retain message content for the remaining participant, anonymize sender display, or delete content under a defined policy. Do not silently rewrite evidence or misrepresent authorship.
-- **Attachments:** define separate deletion/retention rules and remove only verified owner-owned objects when policy permits.
-- **Block lists:** remove references to the deleted UID from other users' block lists only through a trusted bounded worker; do not expose private block lists to chat participants.
-- **Stores:** decide whether store pages become unavailable immediately or are retained briefly for transaction/support continuity.
-- **Audit/legal evidence:** keep only the minimum lawful record, with purpose, access controls, retention deadline, and legal-hold override. Never retain everything by default.
-
-These policy choices require owner approval and legal/privacy review before implementation.
+Use the media inventory and existing guarded delete and reconciliation contract. Require current verified ownership, an immutable provider asset and generation, zero valid references, and no applicable hold. Provider confirmation must establish absence. Retain unresolved or shared references for review. Final Auth deletion follows durable reconciliation and verified Auth absence.
 
 ## 5. Data inventory still required
 
@@ -108,13 +93,8 @@ Local browser storage should be cleared on the user's device at sign-out/deletio
 12. Completion status is withheld until postcondition checks pass.
 13. Logs contain no message bodies, contact data, auth tokens, or file contents.
 
-## 8. Blockers — do not implement destructive code yet
+## 8. Processing release gates
 
-- Backend runtime, region, billing and staging service identity are not yet approved.
-- Storage upload paths and ownership conventions need full inventory.
-- Shared chat retention/anonymization policy needs owner and legal/privacy approval.
-- Store public/private field split needs owner decision.
-- All UID references and cleanup dependencies need complete inventory.
-- No deployable Firestore Rules or backend deletion worker currently exists.
+The bounded worker [claims and resumes durable steps](scripts/privacy-processing-worker.mjs) through the [existing request repository](scripts/firebase-account-data-request-repository.mjs). It uses leased checkpoints, stable page and asset operation keys and minimal audit events. It reports a request as waiting for review when a known prerequisite is unresolved. Uncertain provider results require reconciliation under the original key.
 
-**No changes to `confirmDeleteAccount()` are made in this commit.** This document is a safe implementation contract, not a claim that account deletion has been fixed.
+Before enabling, approve the inventory and transaction adapters that immediately restrict all public surfaces and ordinary writes, restore only request-owned restrictions, and preserve participant history. Review shared and external ownership, statutory exceptions and holds, the provider conditional delete and definitive absence proof, and final Auth and recovery handling. Approve the exact isolated worker identity, runtime, access, bounded execution and provider feasibility. A seven-day completion target applies to ordinary cases. Report exceptions truthfully.

@@ -46,10 +46,13 @@ export function createFirebaseMarketplaceIntegration({enabled=false,auth,sendCom
  const requests=Object.freeze({
   enabled:active&&accountDataRequests.enabled===true&&
    typeof accountDataRequests.sendRequest==='function'&&typeof accountDataRequests.reauthenticate==='function',
+  processingEnabled:active&&accountDataRequests.processingEnabled===true,
+  maxExportBytes:accountDataRequests.maxExportBytes,
   execute(operation,body,context={}){
-   if(!requests.enabled||!['create','list','get'].includes(operation))
+   if(!requests.enabled||!(['create','list','get'].includes(operation)||
+     requests.processingEnabled&&['cancel','download'].includes(operation)))
     return Promise.resolve({status:503,body:{ok:false,error:{code:'UNAVAILABLE'}}});
-   return provider.executeScoped(accountDataRequests.sendRequest,operation,body,context,operation==='create');
+   return provider.executeScoped(accountDataRequests.sendRequest,operation,body,context,operation==='create'||operation==='cancel');
   },
   async reauthenticate(type,{session:scope,signal}={}){
    const user=auth?.currentUser;

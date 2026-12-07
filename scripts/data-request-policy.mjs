@@ -1,14 +1,14 @@
 const TYPES = new Set(["export", "deletion"]);
-const STATES = new Set(["received", "processing", "waitingReview", "blocked", "completed", "failedRetryable"]);
-const TERMINAL = new Set(["completed"]);
+const STATES = new Set(["received", "processing", "waitingReview", "blocked", "completed", "failedRetryable", "cancelled"]);
 export const isDataRequestStatus=value=>STATES.has(value);
 const TRANSITIONS = Object.freeze({
-  received: new Set(["processing", "waitingReview", "blocked", "failedRetryable"]),
+  received: new Set(["processing", "waitingReview", "blocked", "failedRetryable", "cancelled"]),
   processing: new Set(["waitingReview", "blocked", "completed", "failedRetryable"]),
   waitingReview: new Set(["processing", "blocked", "failedRetryable"]),
   blocked: new Set(["processing", "failedRetryable"]),
   failedRetryable: new Set(["processing", "blocked"]),
   completed: new Set(),
+  cancelled: new Set(),
 });
 
 export function bindRequestOwner(verifiedUid, requestedUid) {

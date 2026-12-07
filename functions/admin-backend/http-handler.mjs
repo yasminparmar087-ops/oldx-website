@@ -7,6 +7,7 @@ const LIST_OPERATION_FILTERS = Object.freeze({
   "users.list": [],
   "products.list": ["status"],
   "stores.list": ["status"],
+  "providers.list": [],
   "reports.list": ["status"],
   "audit.list": ["targetType"]
 });

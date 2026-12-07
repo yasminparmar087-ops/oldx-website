@@ -154,7 +154,6 @@
                         <tr class="bg-gray-50 text-gray-500 border-b">
                             <th class="p-3">User Name</th>
                             <th class="p-3">Registered Email</th>
-                            <th class="p-3">IP Address</th>
                             <th class="p-3">Auth UID</th>
                             <th class="p-3 text-right">Audit File</th>
                         </tr>
@@ -321,7 +320,7 @@
             if (!users.length) {
                 const row = document.createElement('tr');
                 const cell = document.createElement('td');
-                cell.colSpan = 5;
+                cell.colSpan = 4;
                 cell.className = 'text-center py-6 text-gray-400';
                 cell.textContent = 'No users found.';
                 row.appendChild(cell);
@@ -333,7 +332,6 @@
                 tr.className = 'border-b hover:bg-gray-50 transition';
                 addTextCell(tr, u.displayName || 'Anonymous User', 'p-3 font-bold text-gray-900');
                 addTextCell(tr, u.email || 'N/A', 'p-3 text-gray-600');
-                addTextCell(tr, u.lastIp || 'N/A', 'p-3 text-gray-500 font-mono');
                 addTextCell(tr, u.uid || 'N/A', 'p-3 text-gray-400 font-mono text-[10px]');
                 const actions = document.createElement('td');
                 actions.className = 'p-3 text-right';
@@ -379,7 +377,6 @@
                 ['Google / Auth UID', userData.uid]
             ]);
             addSection('2. CONNECTION LOGS & NETWORK INFO', 'bg-blue-50/50 p-3.5 rounded-2xl border border-blue-100 space-y-1.5', [
-                ['IP Address', userData.lastIp || 'N/A'],
                 ['Last Recorded Activity (lastSeen)', userData.lastSeen && typeof userData.lastSeen.toDate === 'function' ? userData.lastSeen.toDate().toLocaleString() : 'Not available']
             ]);
             const listingSection = document.createElement('div');

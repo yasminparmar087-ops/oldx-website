@@ -805,3 +805,47 @@ test('seller consent controls and Maps handoff revalidate the trusted public rev
   await page.evaluate(()=>locationHost.destroy());
  }finally{await context.close();}
 });
+
+test('Privacy V1 profile cancels an owned request and downloads private bytes after reauthentication',async()=>{
+ const context=await browser.newContext({viewport:{width:320,height:850},acceptDownloads:true});
+ try{
+  const page=await context.newPage();
+  await page.route(origin+'/privacy-fixture',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'}));
+  await page.goto(origin+'/privacy-fixture');
+  const start=source.indexOf('<section id="accountDataRequests"'),end=source.indexOf('</section>',start)+10;
+  await page.setContent(source.slice(start,end));
+  await page.evaluate(async()=>{
+   const {mountAccountDataRequests}=await import('/features/privacy/account-data-requests.mjs');
+   const {loadTranslator}=await import('/features/i18n/i18n.mjs');
+   const {t}=await loadTranslator('en');
+   let cancelled=false;
+   window.privacyCalls=[];
+   const deletion={requestId:'a'.repeat(64),type:'deletion',status:'received'};
+   const example={requestId:'b'.repeat(64),type:'export',status:'completed'};
+   window.privacy=mountAccountDataRequests({enabled:true,processingEnabled:true,maxExportBytes:512,translate:t,
+    reauthenticate(type){privacyCalls.push('fresh:'+type);return true;},
+    execute(op,input,{session}){
+     if(session?.uid!=='owner')throw Error('Wrong scope');
+     privacyCalls.push(op);
+     if(op==='list')return {status:200,body:{ok:true,items:[{...deletion,status:cancelled?'cancelled':'received'},example],nextCursor:null}};
+     if(op==='cancel'&&input.requestId===deletion.requestId){
+      cancelled=true;
+      return {status:200,body:{ok:true,request:{...deletion,status:'cancelled'}}};
+     }
+     if(op==='download'&&input.requestId===example.requestId)return {status:200,body:new TextEncoder().encode('{"profile":[]}')};
+     throw Error('Unexpected operation');
+    }});
+   privacy.setSession({uid:'owner',sessionId:'session'});
+  });
+  await page.getByRole('button',{name:'View requests'}).click();
+  await page.getByRole('button',{name:'Cancel deletion'}).click();
+  await page.waitForFunction(()=>privacyCalls.filter(call=>call==='list').length===2);
+  assert.equal(await page.getByRole('button',{name:'Cancel deletion'}).count(),0);
+  const downloaded=page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download private export'}).click();
+  assert.equal((await downloaded).suggestedFilename(),'bajuto-data.json');
+  assert.deepEqual(await page.evaluate(()=>privacyCalls),['list','cancel','list','fresh:export','download']);
+  await page.evaluate(()=>privacy.setSession(null));
+  assert.equal(await page.locator('#accountDataRequests li').count(),0);
+ }finally{await context.close();}
+});

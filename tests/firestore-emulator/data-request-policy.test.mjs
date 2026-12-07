@@ -152,3 +152,165 @@ test("account data intake requires verified fresh credentials and persists one o
   assert.equal((await list('owner','pageSize=2&cursor='+encodeURIComponent(next))).body.error.code,'CURSOR_INVALID');
   assert.equal((await list('owner','uid=other')).status,400);
 });
+
+test('Privacy V1 worker resumes deletion, enforces cancellation and verifies private export retrieval',async()=>{
+ const {createPrivacyProcessingWorker}=await import('../../scripts/privacy-processing-worker.mjs');
+ const {DELETION_CANCEL_MS,EXPORT_ACCESS_MS,EXPORT_ARTIFACT_MS}=await import('../../scripts/privacy-processing-policy.mjs');
+ const f=fakeFirestoreSdk(),schema={requests:'testOldxPrivacyRequests',active:'testOldxPrivacyActive',audits:'testOldxPrivacyAudits'};
+ let clock=100000,approved=true,referenced=true,fresh=true,durable=false;
+ const now=()=>clock,events=[],artifacts=new Map();
+ const restriction=uid=>f.sdk.doc(f.db,'testOldxPrivacyControls',uid);
+ const workerAuth=credential=>credential==='private-worker'?{uid:'worker'}:null;
+ const processing={enabled:true,workerUid:'worker',leaseMs:2000,maxExportBytes:2048,authenticateWorker:workerAuth,
+  allowStep:()=>approved,
+  prepareRestriction(tx,scope){return {publicListingsHidden:true,publicContactHidden:true,ordinaryWritesBlocked:true,commit:()=>tx.set(restriction(scope.uid),{...scope,hidden:true,writesBlocked:true})};},
+  async prepareCancellation(tx,scope){
+   const row=(await tx.get(restriction(scope.uid))).data();
+   return row?.requestId===scope.requestId?{requestBound:true,commit:()=>tx.delete(restriction(scope.uid))}:null;
+  },
+  readExport:({artifact})=>artifacts.get(artifact.reference)?.bytes};
+ const repository=authenticate=>createIsolatedAccountDataRequestRepository({enabled:true,firestore:f.db,sdk:f.sdk,
+  schema,authenticate,processing,cursorKey:new Uint8Array(32).fill(8),policyVersion:'v1',now});
+ const http=createAccountDataRequestHttp({enabled:true,processingEnabled:true,maxExportBytes:2048,now,
+  verifyFirebaseToken:(token,{checkRevoked})=>{assert.equal(checkRevoked,true);return {uid:token.split('.')[0]};},
+  verifyStepUp:()=>fresh,consumeRateLimit:()=>({allowed:true}),createRepository:({authenticate})=>repository(authenticate)});
+ const call=(op,uid,requestId,body)=>http.handle(op,{
+  method:['create','cancel'].includes(op)?'POST':'GET',
+  headers:{authorization:'Bearer '+uid+'.fixture.token','content-type':'application/json'},
+  ...(['create','cancel'].includes(op)?{body:body??''}:{query:''})
+ },{requestId});
+ const create=(uid,type,idempotencyKey)=>call('create',uid,null,JSON.stringify({type,idempotencyKey}));
+ const first=await create('owner','deletion','approved_request_one');
+ assert.equal(first.status,202);
+ const firstId=first.body.request.requestId;
+ assert.equal(f.get('testOldxPrivacyControls','owner').hidden,true);
+ assert.equal(f.get('testOldxPrivacyControls','owner').writesBlocked,true);
+ assert.equal((await create('owner','deletion','approved_request_one')).body.request.requestId,firstId);
+ assert.equal((await call('cancel','other',firstId)).status,404);
+ clock+=DELETION_CANCEL_MS-1;
+ assert.equal((await call('cancel','owner',firstId)).body.request.status,'cancelled');
+ assert.equal(f.get('testOldxPrivacyControls','owner'),null);
+ assert.equal((await call('cancel','owner',firstId)).status,200);
+ const second=await create('owner','deletion','approved_request_two');
+ const secondId=second.body.request.requestId;
+ const ports={
+  eraseOwnedPage({cursor}){events.push('owned');return {done:!!cursor,nextCursor:cursor?null:'opaque_page_cursor_one',
+   ownershipVerified:true,retentionReviewed:true};},
+  anonymizeChatPage(_input,_context,project){
+   assert.deepEqual(project({participantUid:'owner',privateEmail:'hidden'}),{displayName:'Deleted User'});
+   assert.equal(project({participantUid:'other'}),null);
+   events.push('chat');
+   return {done:true,nextCursor:null,participantAccessPreserved:true,evidenceUnchanged:true};
+  },
+  readMediaPage:()=>({inventoryVerified:true,done:true,nextCursor:null,items:[{
+   assetId:'asset',providerId:'storage',generation:'1',ownerUid:'owner',
+   ownershipVerified:true,referencesVerified:true,validReferences:Number(referenced),guardedDelete:true,hold:null}]}),
+  deleteVerifiedMedia(scope){
+   events.push('media');
+   assert.equal(scope.generation,'1');
+   return {guardVerified:true,absenceVerified:true,idempotencyKey:scope.idempotencyKey};
+  },
+  reconcileDeletion(){
+   durable=true;
+   events.push('reconcile');
+   return {inventoryComplete:true,sharedDataResolved:true,mediaResolved:true,retentionReviewed:true,recoveryStateDurable:true};
+  },
+  deleteAuth(scope){
+   assert.equal(durable,true);
+   events.push('auth');
+   return {uid:scope.uid,idempotencyKey:scope.idempotencyKey,absenceVerified:true};
+  },
+  readExportPage:({section})=>({ownerMatches:true,sharedDataRedacted:true,privateMediaResolved:true,
+   retentionReviewed:true,nextCursor:null,rows:[{title:section,thirdPartyPrivate:'secret'}]}),
+  writePrivateExport(scope){
+   assert.equal(scope.deleteAt-scope.createdAt,EXPORT_ARTIFACT_MS);
+   const reference='private_artifact_reference';
+   artifacts.set(reference,scope);
+   return {...scope,reference,private:true,expiryEnforced:true,byteLength:scope.bytes.byteLength};
+  }
+ };
+ const options={enabled:true,jobs:repository(()=>null),ports,authenticateWorker:workerAuth,workerUid:'worker',
+  fieldMap:{profile:['title'],products:['title'],store:['title'],providers:['title'],chat:['title']},
+  maxExportRows:50,maxExportBytes:2048,now};
+ const run=key=>createPrivacyProcessingWorker(options).run(key,{credential:'private-worker'});
+ assert.equal((await createPrivacyProcessingWorker().run(secondId)).code,'UNAVAILABLE');
+ assert.equal((await run(secondId)).code,'CANCELLATION_OPEN');
+ clock+=DELETION_CANCEL_MS;
+ assert.equal((await call('cancel','owner',secondId)).body.error.code,'CANCELLATION_CLOSED');
+ approved=false;
+ assert.equal((await run(secondId)).code,'REVIEW_REQUIRED');
+ assert.deepEqual(events,[]);
+ approved=true;
+ assert.equal((await run(secondId)).status,'processing');
+ assert.equal((await run(secondId)).status,'processing');
+ assert.equal((await run(secondId)).status,'processing');
+ assert.equal((await run(secondId)).code,'REVIEW_REQUIRED');
+ assert.deepEqual(events,['owned','owned','chat']);
+ referenced=false;
+ assert.equal((await run(secondId)).code,'BUSY');
+ clock+=2000;
+ for(const expected of ['processing','processing','completed'])
+  assert.equal((await run(secondId)).status,expected);
+ assert.deepEqual(events,['owned','owned','chat','media','reconcile','auth']);
+ assert.equal((await run(secondId)).code,'NOT_FOUND');
+
+ const requested=await create('owner','export','approved_export_one');
+ const exportId=requested.body.request.requestId;
+ assert.equal((await run(exportId)).status,'completed');
+ assert.equal((await call('download','other',exportId)).status,404);
+ fresh=false;
+ assert.equal((await call('download','owner',exportId)).status,403);
+ fresh=true;
+ const download=await call('download','owner',exportId);
+ assert.equal(download.status,200);
+ assert.match(download.headers['Content-Disposition'],/attachment/);
+ assert.deepEqual(JSON.parse(Buffer.from(download.body)).chat,[{title:'chat'}]);
+ assert.equal(Buffer.from(download.body).includes('thirdPartyPrivate'),false);
+ clock+=EXPORT_ACCESS_MS;
+ assert.equal((await call('download','owner',exportId)).status,404);
+ const audits=[...f.snapshot().entries()].filter(([path])=>path.startsWith(schema.audits+'/')).map(([,value])=>value);
+ assert.ok(audits.some(event=>event.action==='export_access'));
+ assert.doesNotMatch(JSON.stringify(audits),/private_artifact_reference|opaque_page_cursor_one|approved_request_two/);
+});
+
+test('retention enforces the approved trigger and preserves holds until an authorized release',async()=>{
+ const {RETENTION_V1,RETENTION_TRIGGERS_V1,retentionDecision}=await import('../../scripts/privacy-processing-policy.mjs');
+ const {createPrivacyRetentionProcessor,createPrivacyLegalHoldService}=await import('../../scripts/privacy-processing-worker.mjs');
+ const day=86400000;
+ assert.deepEqual(Object.fromEntries(Object.entries(RETENTION_V1).map(([k,v])=>[k,v===null?null:v/day])),{
+  profile:null,savedAds:null,registration:180,product:90,draft:30,chat:365,presence:1,
+  audit:365,caseEvidence:365,exportArtifact:7});
+ const f=fakeFirestoreSdk(),ref=f.sdk.doc(f.db,'testOldxPrivacyInventory','draft1');
+ const record={dataClass:'draft',recordId:'draft1',trigger:RETENTION_TRIGGERS_V1.draft,triggerAt:10,custodyReviewed:true};
+ f.seed('testOldxPrivacyInventory','draft1',record);
+ let clock=30*day+9;
+ const now=()=>clock;
+ assert.equal(retentionDecision({record,hold:null,now:clock}),'KEEP');
+ assert.equal(retentionDecision({record:{...record,trigger:'creation'},hold:null,now:clock+day}),'REVIEW');
+ assert.equal(retentionDecision({record:{...record,dataClass:'backup'},hold:null,now:clock+day}),'REVIEW');
+ const holdRef=f.sdk.doc(f.db,'testOldxPrivacyHold','draft1');
+ const transaction=fn=>f.sdk.runTransaction(f.db,fn,{maxAttempts:3});
+ const readHold=async tx=>(await tx.get(holdRef)).data()??null;
+ const appendAudit=(tx,event)=>tx.set(f.sdk.doc(f.db,'testOldxPrivacyAudit',event.action),event);
+ const holdService=createPrivacyLegalHoldService({enabled:true,now,transaction,readHold,appendAudit,
+  authenticateApprover:credential=>({uid:credential}),
+  authorizeHold:(_tx,scope)=>scope.approver==='hold-owner'&&scope.recordId==='draft1',
+  writeHold:(tx,_scope,value)=>value?tx.set(holdRef,value):tx.delete(holdRef)});
+ const process=createPrivacyRetentionProcessor({enabled:true,now,transaction,readHold,appendAudit,
+  authenticateWorker:credential=>({uid:credential}),workerUid:'worker',
+  readCandidate:async tx=>(await tx.get(ref)).data(),
+  prepareExpiry:tx=>({commit:()=>tx.delete(ref)})});
+ const command={action:'place',holdId:'hold1',dataClass:'draft',recordId:'draft1',reasonCode:'legal',
+  reviewAt:clock+day,expiresAt:clock+2*day};
+ assert.equal((await holdService(command,{credential:'ordinary'})).code,'DENIED');
+ assert.equal((await holdService(command,{credential:'hold-owner'})).ok,true);
+ clock++;
+ assert.equal((await process('draft1',{credential:'worker'})).status,'HOLD');
+ clock+=2*day;
+ assert.equal((await process('draft1',{credential:'worker'})).status,'REVIEW');
+ assert.equal((await holdService({...command,action:'release'},{credential:'hold-owner'})).ok,true);
+ assert.equal((await process('draft1',{credential:'worker'})).status,'EXPIRED');
+ assert.equal(f.get('testOldxPrivacyInventory','draft1'),null);
+ assert.deepEqual([...f.snapshot().keys()].filter(key=>key.startsWith('testOldxPrivacyAudit/')).sort(),[
+  'testOldxPrivacyAudit/expired','testOldxPrivacyAudit/hold_placed','testOldxPrivacyAudit/hold_released']);
+});

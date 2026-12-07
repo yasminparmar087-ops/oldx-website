@@ -5,7 +5,7 @@ import {runVerifiedOperation} from './verified-operation.mjs';
 import {validateDataRequest} from './data-request-policy.mjs';
 
 const statuses={AUTH_REQUIRED:401,STEP_UP_REQUIRED:403,NOT_FOUND:404,VALIDATION_FAILED:400,
- CURSOR_INVALID:400,REQUEST_PENDING:409,IDEMPOTENCY_CONFLICT:409,RATE_LIMITED:429,
+ CANCELLATION_CLOSED:409,CURSOR_INVALID:400,REQUEST_PENDING:409,IDEMPOTENCY_CONFLICT:409,RATE_LIMITED:429,
  OUTCOME_UNKNOWN:202,CANCELLED:408,DEADLINE_EXCEEDED:504,UNAVAILABLE:503};
 const reply=(status,body)=>({status,headers:{'Content-Type':'application/json; charset=utf-8',
  'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',Vary:'Authorization'},body});
@@ -23,12 +23,15 @@ function listQuery(query){
 // Explicit composition only. The router supplies the matched operation and path
 // ID, and bounds the buffered body. The verifier supplies trusted auth freshness.
 export function createAccountDataRequestHttp({
- enabled=false,verifyFirebaseToken,verifyStepUp,consumeRateLimit,createRepository,timeoutMs=5000,now=Date.now
+ enabled=false,processingEnabled=false,maxExportBytes,verifyFirebaseToken,verifyStepUp,consumeRateLimit,createRepository,timeoutMs=5000,now=Date.now
 }={}){
  return Object.freeze({async handle(operation,request,{requestId,signal}={}){
   if(enabled!==true)return failure(503,'UNAVAILABLE');
-  if(!['create','get','list'].includes(operation))return failure(404,'NOT_FOUND');
-  const mutation=operation==='create';
+  if(!['create','get','list','cancel','download'].includes(operation)||
+     ['cancel','download'].includes(operation)&&processingEnabled!==true)return failure(404,'NOT_FOUND');
+  const create=operation==='create',cancel=operation==='cancel',download=operation==='download';
+  const mutation=create||cancel;
+  if(download&&(!Number.isSafeInteger(maxExportBytes)||maxExportBytes<1))return failure(503,'UNAVAILABLE');
   const r=copyRecord(request,mutation?['method','headers','body']:['method','headers','query']);
   if(!r)return failure(400,'VALIDATION_FAILED');
   if(r.method!==(mutation?'POST':'GET'))return failure(405,'METHOD_NOT_ALLOWED');
@@ -38,7 +41,7 @@ export function createAccountDataRequestHttp({
   const token=authorization.length<=8192&&/^Bearer ([-\w]+\.[-\w]+\.[-\w]+)$/.exec(authorization)?.[1];
   if(!token)return failure(401,'AUTH_REQUIRED');
   let input;
-  if(mutation){
+  if(create){
    if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(headers.get('content-type')??'')||
       headers.has('content-encoding')&&headers.get('content-encoding')!=='identity')
     return failure(415,'UNSUPPORTED_MEDIA_TYPE');
@@ -50,12 +53,12 @@ export function createAccountDataRequestHttp({
    input=listQuery(r.query);
    if(!input)return failure(400,'VALIDATION_FAILED');
   }else{
-   if(r.query!==''||typeof requestId!=='string'||!/^[a-f0-9]{64}$/.test(requestId))
+   if((cancel?r.body!=='':r.query!=='')||typeof requestId!=='string'||!/^[a-f0-9]{64}$/.test(requestId))
     return failure(400,'VALIDATION_FAILED');
    input={requestId};
   }
   if(![verifyFirebaseToken,consumeRateLimit,createRepository].every(fn=>typeof fn==='function')||
-     mutation&&typeof verifyStepUp!=='function')return failure(503,'UNAVAILABLE');
+     (create||download)&&typeof verifyStepUp!=='function')return failure(503,'UNAVAILABLE');
   let identity;
   const result=await runVerifiedOperation({credential:token,signal,timeoutMs,now,
    authenticate:async(credential,context)=>{
@@ -69,18 +72,25 @@ export function createAccountDataRequestHttp({
     context.checkpoint();
     if(!rate||typeof rate.allowed!=='boolean')return {ok:false,code:'UNAVAILABLE'};
     if(!rate.allowed)return {ok:false,code:'RATE_LIMITED'};
-    if(mutation&&await verifyStepUp({identity,type:input.type},scope)!==true)
+    if((create||download)&&await verifyStepUp({identity,type:download?'export':input.type},scope)!==true)
      return {ok:false,code:'STEP_UP_REQUIRED'};
     context.checkpoint();
     const repository=createRepository({authenticate:()=>({uid:context.actorUid}),
      timeoutMs:Math.max(1,context.deadlineAt-now())});
-    if(typeof repository?.[operation]!=='function')return {ok:false,code:'UNAVAILABLE'};
+    if(processingEnabled===true&&repository?.processingEnabled!==true||typeof repository?.[operation]!=='function')return {ok:false,code:'UNAVAILABLE'};
     if(mutation)context.markMutationAttempted();
     return repository[operation](input,{signal:context.signal});
    }});
   if(result?.ok!==true){
    const code=Object.hasOwn(statuses,result?.code)?result.code:'UNAVAILABLE';
    return failure(statuses[code],code);
+  }
+  if(download){
+   if(!(result.bytes instanceof Uint8Array)||!result.bytes.byteLength||result.bytes.byteLength>maxExportBytes)
+    return failure(503,'UNAVAILABLE');
+   return {status:200,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'private, no-store',
+    'X-Content-Type-Options':'nosniff','Content-Disposition':'attachment; filename="bajuto-data.json"',Vary:'Authorization'},
+    body:result.bytes};
   }
   if(operation==='list'){
    const rows=copyRecord(result,['ok','items','nextCursor']);
@@ -92,7 +102,7 @@ export function createAccountDataRequestHttp({
    return reply(200,{ok:true,items,nextCursor:rows.nextCursor});
   }
   const row=projectAccountDataRequest(copyRecord(result,['ok','request'])?.request);
-  return row&&(!mutation?row.requestId===requestId:row.type===input.type)?
-   reply(mutation?202:200,{ok:true,request:row}):failure(503,'UNAVAILABLE');
+  return row&&(create?row.type===input.type:row.requestId===requestId)&&(!cancel||row.status==='cancelled')?
+   reply(create?202:200,{ok:true,request:row}):failure(503,'UNAVAILABLE');
  }});
 }

@@ -1,9 +1,9 @@
-# OLDX User Privacy Controls and Data Retention Policy
+# Bajuto Privacy and Data Retention Policy V1.0
 
-**Status:** Design proposal only — not an active product policy  
-**Scope:** Static source-informed privacy and retention design for OLDX  
+**Status:** Owner-approved source implementation basis. Processing remains disabled pending release review.
+**Scope:** Step11 source and synthetic verification only
 **Branch:** `security-hardening-review`  
-**Last reviewed:** 2026-11-01
+**Approved:** 2026-12-07
 
 ## 1. Purpose and safety boundary
 
@@ -11,7 +11,7 @@ This document defines a privacy-first target design for user controls, data mini
 
 No production or staging Firebase data was read or changed to prepare this proposal. No runtime settings, Firestore rules, Storage rules, provider accounts, billing, IAM, secrets, or deployments are changed by this document.
 
-All retention periods and limits below are proposals. The owner must approve them after jurisdiction-specific legal review and operational feasibility review. Do not claim compliance with any law solely because this proposal exists.
+The owner approved these operational choices for source implementation. Field inventory, legal review and provider feasibility remain release prerequisites. Applicable statutory requirements may require longer retention under a specific, restricted and audited exception. [Owner approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7486300259)
 
 ## 2. Privacy principles
 
@@ -97,23 +97,22 @@ Target decision:
 - Avoid sending IP addresses to third parties unless necessary, disclosed, and approved.
 - Review external IP lookup, Cloudinary, Firebase, Vercel, analytics, map tiles, fonts, and CDN dependencies as separate processors/service providers. Confirm current contracts, regions, subprocessors, and data transfer terms before production use.
 
-## 6. Draft retention schedule — owner/legal approval required
+## 6. Approved retention schedule
 
-The following is a starting proposal, not an active retention promise:
+| Data | Trigger and period |
+| --- | --- |
+| Active profile and saved ads | While the account is active |
+| Minimum necessary registration records | 180 days after closure, or longer where applicable law requires |
+| Published Products | 90 days from publication or renewal |
+| Abandoned drafts | 30 days of inactivity |
+| Shared chat | 365 days from last conversation activity, subject to lawful retention and shared-record review |
+| Latest presence state | 24 hours after update |
+| Security and Admin audit logs | 365 days |
+| Complaint and fraud evidence | 365 days after case closure, or longer for applicable legal need |
+| Private export | Access expires after 24 hours. Artifact maximum is 7 days |
+| Backup purge | 30-day target subject to provider capabilities and statutory exceptions |
 
-| Data | Draft retention approach |
-|---|---|
-| Unpublished/abandoned listing drafts | Delete after a short inactivity window selected by the owner |
-| Published listing | Retain while active; prompt owner to renew or expire after a defined listing lifecycle |
-| IP/security event data | Avoid collecting by default; if approved, use a short fixed window (suggested starting point: 7–30 days) |
-| Presence | Keep only current state; clear stale state on a short TTL (suggested starting point: 24–48 hours) |
-| Chat content | Retain while needed for the conversation; define a separate, disclosed dispute/safety hold period before implementation |
-| Reports/moderation cases | Retain until case closure plus a defined appeal/safety window; restrict access and log access |
-| Admin audit events | Retain for a defined security/accountability period; proposed 90–180 days pending legal and operational review |
-| Deletion job metadata | Retain minimal non-content completion/failure metadata long enough to support retries and prove processing; no message bodies or secrets |
-| Backups and external media | Publish a realistic purge window only after provider capabilities and backup lifecycle are verified |
-
-No suggested number above should be implemented without explicit owner approval. Legal holds, fraud investigations, and statutory requirements must be handled through a documented exception process, not indefinite blanket retention.
+Use the trusted class-specific timestamp and review hold custody before expiry. Holds must name the specific record or case scope, reason, authorized approver, review and expiry dates, and have access and disposition records. Overdue holds need a recorded disposition before destructive processing proceeds. Ordinary external IP lookup is disabled. Keep only necessary security/network records under the approved schedule and applicable legal obligations.
 
 ## 7. Account deletion and external media reconciliation
 
@@ -162,16 +161,13 @@ This proposal does not:
 - create a backend, provider account, bucket, IAM identity, secret, or paid service;
 - perform a migration, deletion, deployment, or Play Store release.
 
-## 11. Owner approval needed before privacy processing
+## 11. Release gates
 
-The owner approved public location precision and consent only. The decisions below are still open. For each decision, record the approved choice, any exceptions, the accountable owner and the effective date. Earlier retention examples are drafts. [Approved public location decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7484218022)
+- Verify the actual field inventory, per-class delete or anonymize operations and the minimum registration and audit fields. Review applicable IT, CERT-In and DPDP obligations with the responsible reviewer.
+- Verify restriction and recovery across Product, Store, Provider, contact and ordinary account writes. Approved deletion hides these public surfaces immediately and permits cancellation for 24 hours before irreversible cleanup. Seven days is the internal completion target. Report holds and provider exceptions truthfully.
+- Preserve the remaining participant's authorized chat access and display the departing participant as **Deleted User** while preserving underlying evidence. Reconcile verified external ownership, zero valid references and immutable object identity before provider cleanup.
+- Verify provider artifact expiry, destination region, private UID-bound retrieval and third-party redactions for the authorized profile, Products, Store, Provider and chat export. The source worker emits JSON.
+- Bind named worker, approver and owner-operated Admin authorities. Verify bounded case-specific access and audit. The approved directory scope is minimized users, Products, Stores and Providers. An unlawful-listing removal operation requires separate server approval. Ordinary Admin access excludes listing edits, impersonation, sending or reading private chats, passwords, secrets, raw IP dashboards and bulk exports.
+- Review Gujarati, Hindi and English notice and consent copy. Use an India region where feasible. Private phone is the default, WhatsApp requires explicit consent, and the approved public location contract applies.
 
-| Decision | Owner approval to record |
-| --- | --- |
-| Data inventory and retention | Which data is removed, anonymized or retained, for what purpose, by whom, and for how long. Confirm the event that starts each period and who can approve, review and release a legal or safety hold. Include moderation and audit evidence, telemetry, device tokens and external processors. |
-| Listings and shared records | When Products, Stores and Provider pages disappear. What the other participant keeps following deletion of an account, including messages, sender attribution, attachments and read/block state. Specify how CDN and external media copies are reconciled. |
-| Export | Which records and fields an export includes, what third-party data is redacted, and how the requester verifies access. Choose the private delivery method, access expiry, and file removal trigger. |
-| Deletion workflow | When new writes stop, when fresh authentication is required, the recovery or cancellation path, and what must be verified before deleting the Auth identity and closing the job. Approve the minimum job and audit fields and who can see them. |
-| Admin and processing authority | Which roles can review cases or perform each approved mutation, what gets audited, and which isolated worker, access limits and staging test scope are approved for export and deletion. |
-
-Approval of one row applies to that decision. Processing, Admin mutations and any production activation require their separate release approval.
+Processing remains disabled. Release requires evidence for the reviewed read/write adapters, provider retention and recovery, and separately authorized staged execution. [Deletion implementation contract](ACCOUNT_DELETION_PRIVACY_IMPLEMENTATION_CONTRACT.md) · [Backend contract](PRIVACY_BACKEND_API_AND_FIRESTORE_SCHEMA_V1.md)

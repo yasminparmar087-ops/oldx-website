@@ -142,3 +142,28 @@ test('staging directory serves only enabled GETs with revoked-token checks and a
  assert.equal((await get(next)).status,403);
  assert.ok(verifications.every(([,checkRevoked])=>checkRevoked===true));
 });
+
+test('Privacy V1 directory restricts reviewed Provider reads to the owner and audits before response',async()=>{
+ const {createStagingAdminDirectory}=await import('./staging-directory.mjs');
+ const firestore=Object.assign(fixtureFirestore(),{projectId:'oldx-staging',databaseId:'(default)'});
+ const events=[];
+ let audited=true;
+ const route=createStagingAdminDirectory({enabled:true,env:{OLDX_BACKEND_ENV:'staging',OLDX_FIREBASE_PROJECT_ID:'oldx-staging'},
+  firestore,Timestamp,documentIdField,enabledOperations:['providers.list'],
+  adminAuth:{app:{options:{projectId:'oldx-staging'}},verifyIdToken:(token,revoked)=>revoked?{uid:token}:null},
+  resolveActiveRole:()=> 'admin',pageTokenSecret:'synthetic-cursor-secret-with-more-than-32-bytes',
+  privacyV1:{enabled:true,ownerUid:'owner',listReviewedProviders:()=>{
+   events.push('read');return {items:[{displayName:'Public Provider',phone:'private'}],nextPosition:null};
+  },auditDirectoryRead:scope=>{events.push(scope);return audited;}}});
+ const get=(path,token,method='GET')=>route(new Request('https://staging.example'+path,
+  {method,headers:{authorization:'Bearer '+token}}));
+ assert.equal((await get('/api/admin/providers','ordinary')).status,403);
+ assert.equal((await get('/api/admin/providers','owner','POST')).status,405);
+ assert.equal((await get('/api/admin/users/case','owner')).status,404);
+ assert.deepEqual(events,[]);
+ assert.deepEqual((await (await get('/api/admin/providers','owner')).json()).data,
+  {items:[{displayName:'Public Provider'}],nextPageToken:null});
+ assert.deepEqual(events,['read',{actorUid:'owner',operation:'providers.list',rowCount:1}]);
+ audited=false;
+ assert.equal((await get('/api/admin/providers','owner')).status,500);
+});

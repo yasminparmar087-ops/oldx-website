@@ -1,10 +1,10 @@
 # Account Deletion, Data Retention and Erasure Contract
 
-Status: source audit and design only. No user records, Firebase Auth accounts, Firestore documents, storage objects, rules, backend or deployment were changed.
+Status: historical audit plus Privacy V1.0 source contract. Processing stays disabled. See the [current workflow](ACCOUNT_DELETION_PRIVACY_IMPLEMENTATION_CONTRACT.md) and [approved retention schedule](USER_PRIVACY_CONTROLS_AND_DATA_RETENTION_POLICY.md#6-approved-retention-schedule).
 
-## Current source finding
+## Historical source finding
 
-The current `confirmDeleteAccount()` browser flow:
+The former `confirmDeleteAccount()` browser flow:
 1. Queries products where `sellerUid == current UID`.
 2. Deletes those product documents and the user's `users/{uid}` document in one Firestore batch.
 3. Calls Firebase Auth `user.delete()`.
@@ -14,11 +14,12 @@ This does not demonstrate deletion of chat messages, chat participant state, inb
 
 ## Required deletion workflow
 
-A future trusted backend must create an authenticated deletion request and a durable job:
+The trusted backend creates an authenticated deletion request and a durable job:
 - Verify the Firebase ID token and require recent reauthentication for sensitive deletion.
 - Bind the request to the verified UID; ignore any client-supplied UID.
 - Create a deletion job with an opaque job ID, explicit schema version, state, timestamps and idempotency key.
 - Immediately revoke or restrict sessions and prevent new writes/listings/messages while deletion is pending, without destroying the ability to finish cleanup.
+- Allow cancellation during the first 24 hours. Restore only the request-owned restrictions before any irreversible cleanup.
 - Discover records through an approved UID-reference inventory, not only a single seller query.
 - Process bounded pages with checkpoints; never assume one Firestore batch can delete an entire account.
 - Make each step idempotent so retries do not duplicate side effects or skip work.

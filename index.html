@@ -2351,14 +2351,6 @@
                     photoURL: user.photoURL || ''
                 }, { merge: true }).catch(err => console.log("User email sync error:", err));
 
-                fetch('https://api.ipify.org?format=json')
-                    .then(res => res.json())
-                    .then(data => {
-                        db.collection('users').doc(user.uid).set({
-                            lastIp: data.ip || 'N/A'
-                        }, { merge: true });
-                    }).catch(err => console.log("User IP fetch error:", err));
-
                 startRealtimeSavedAdsSync(user);
                 importGuestSavedAds(user);
                 startGlobalUnreadMessagesListener(user.uid);

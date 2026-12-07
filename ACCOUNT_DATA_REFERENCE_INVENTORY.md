@@ -1,47 +1,40 @@
-# Account Data Reference Inventory (Source-Only)
+# Account Data Reference Inventory
 
-Status: static source inventory for the `security-hardening-review` branch. This is not a live database inventory. No user records were queried and no data was modified.
+Source inventory for Privacy V1.0 on the review branch. This records current writers, identity links and the required disposition. Physical collections, historical field variants, live writers and external objects still require a separately authorized staging reconciliation. No user records were inspected.
 
-## Observed Firestore paths
+## Legacy website and device paths
 
-Static references in `index.html` and `admin.html` include the following top-level paths:
+| Record or store | Fields and writer | Privacy handling and release boundary |
+| --- | --- | --- |
+| Firebase Auth identity | UID, provider linkage, email, display name, photo and authentication metadata. Registration, Google sign-in, password/session and profile operations in the website. | Use verified UID. Keep fresh-auth, status and cancellation access. Delete Auth only after durable reconciliation and independent absence verification. Separate the minimum necessary registration fields from profile content. Never export passwords, session tokens or internal secrets. |
+| `users/{uid}` | Login/profile flows merge `email`, `displayName`, `photoURL`. Saved-ad synchronization and guest import write `savedAds`. Presence writes `isOnline`, `lastSeen`. Chat block writes `blockedUsers`. Historical `lastIp` may still exist. | Owned profile, saved ads and settings are deletion inventory. Separate the 24-hour latest presence record and any lawful minimum registration retention. Remove stale IP fields only through the reviewed inventory. Ordinary IP collection remains off. |
+| `products/{id}` | Legacy create/edit/sold/feature/remove. `sellerUid`, `sellerName`, listing title/description, category/subcategory, price, product attributes, `createdAt`, `phone`, `coords`, locality fields and `images` including inline bytes. | Hide at restriction. Reconcile owner records, listing renewal/expiry and media references. Export only approved owner fields. Legacy phone/pin reads and writes require a separate disablement or policy proof before V1 processing can run. |
+| `stores/{uid}` | Legacy Store save merges `uid`, `shopName`, `ownerName`, `address`, `mobile`, `whatsapp`, `sameAsMobile`, `photoURL`, `categories`, `coords`, `updatedAt`. Upload can create an object before Firestore save. | Withhold private contact/address/pins and hide the Store. Reconcile Store and listing links plus failed-save orphans. A displayed URL proves neither object ownership nor an authorized deletion path. |
+| `chats/{id}`, nested `messages/{id}` | Legacy room/typing state, participants and unread/status. Message add, read-status update, hide-for-self and sender deletion use `senderUid`, `text`, `attachment`, `status`, `hiddenFor` and deletion state. Room IDs and dynamic typing fields can reference UIDs. | Shared inventory. Keep authorized history with a separate Deleted User display projection. Reconcile room membership, read/block state and independently retained evidence. Do not erase a thread by matching a participant UID. |
+| `serviceProviders`, `serviceProviderAudit` | Legacy Rules and service source references cover owner-linked drafts and service publication/audit metadata. | Treat as a separate historical namespace. Confirm whether writers and records exist before assigning it to a native Provider inventory job. |
+| `stats/traffic` and device cache | Aggregate view counter. Browser storage includes saved/guest ads, recent ads, category views, local PIN settings and unlocked state. Website Auth persistence may be session or local. Buyer distance state is held in memory. | Verify the aggregate has no subject fields. Device cleanup affects the current device only. Device PIN state is not an account recovery credential. Buyer coordinates stay on-device during startup distance filtering. |
 
-| Path / collection | Source-observed purpose | Deletion/privacy concern |
-|---|---|---|
-| `users/{uid}` | User profile and account-related fields | Profile removal alone does not erase references elsewhere. |
-| `products/{productId}` | Marketplace listings; source includes `sellerUid` references | Must find seller-owned records and UID references in moderation/verification metadata; deletion must be paginated. |
-| `stores/{storeId}` | Store records and store profile data | Store owner reference and any image object must be reconciled. |
-| `chats/{chatId}` | Conversation documents | Shared conversation must not be erased wholesale by one participant's request. |
-| `chats/{chatId}/messages/{messageId}` | Nested messages and attachments | Must handle both sender and participant references, per-user visibility and retention rules. |
-| `stats/traffic` | Traffic aggregate/document path | Determine whether any identifiers are present; preserve only genuinely aggregated, non-identifying metrics. |
+Source paths include [website writers](index.html), [client access inventory](FIRESTORE_CLIENT_ACCESS_INVENTORY.md), [profile field inventory](USER_PROFILE_DATA_INVENTORY.md), and [legacy Chat and Store writes](CHAT_STORE_WRITE_CONTRACT_INVENTORY.md).
 
-The static path scan also sees the nested `messages` collection. It is not a separate top-level collection in this model.
+## Trusted repository paths
 
-## Source-observed identity and reference fields
+| Record family | Keys, writer and read guards | Required disposition |
+| --- | --- | --- |
+| Marketplace Product and Store | `marketplaceActors_v1` UID eligibility; `marketplacePrivate_v1` kind/ID with `ownerUid`, draft `profile`, revisions, publication and consent/destination binding; `marketplacePublic_v1` minimized published rows; `marketplaceOwners_v1` Store owner slot; generation, receipts and audits. Existing save/withdraw/archive transactions own writes. | Guard ordinary reads and writes with the request-owned actor marker. Preserve the owner slot, generation and receipt invariants through storage reconciliation. Retire public/private rows and verified photo references by owner/revision. Do not turn private consent and destination metadata into export or public fields without reviewed projection. |
+| Trusted Provider | `serviceProviderActors_v1`, `serviceProviderOwners_v1`, `serviceProviderIdentities_v1`, `serviceProviderDrafts_v1`, permissions/publications/public views, receipts/audits/generation. Ownership uses both provider ID and UID. Profile contains display name, approved service selection, service area and description. | Existing actor guard hides profile, public media and enquiry target and denies ordinary writes. Preserve service-area-only location policy. Reconcile all published versions, identity/owner pointers, albums and contact/consent projections. |
+| Product and Provider private conversations | Product chat actor, thread, block, message, receipt/audit collections. Provider namespace uses `providerParticipantBlocks_v1`, `providerEnquiries_v1`, `providerEnquiryHistory_v1`, `providerConversations_v1`, `providerMessages_v1`, and operation receipts/audits. Thread/enquiry fields include participant UIDs, role, Product or Provider identity, service and revisions. Messages have sender, sequence, visibility flags, text and read prefixes. | Restrict ordinary send and mutations. Retain exact canonical participant, visibility and block evidence for the separately authorized read-only history. The overlay adds the alias without changing the original message. Ensure expiry, reconciliation and access proofs can still be checked after listing/profile removal. |
+| Trusted Inbox and notifications | Inbox heads/rows use actor UID, thread scope, revisions, read/unread state, last sender and preview. Notification directories contain preference/worker bindings, receipts/audits and outbox events with recipient/sender and message scope. | Invalidate or reconcile derived rows and pending events, remove owner-private preferences, and suppress restricted recipients. Exclude tokens, payload bodies and shared private identities from operational audit. Physical collection/transport activation still requires host evidence. |
+| Managed media | Marketplace and Provider album associations, assets, quotas, permissions, moderation reviews, releases, publications and journals. Links use `ownerUid`, `parentId`, service, image ID, object/provider identity, immutable generation or version, references and proof. | Guard owner upload and reference writes and all trusted public bytes. After inventory proves ownership, guard the exact generation and zero valid references before external deletion. Confirm definitive absence and reconcile journal/references. Inline images are owned record content and are not provider objects. |
+| Owner privacy requests and holds | Request owner, opaque request ID, hashed idempotency key, active slot, durable step/cursor/lease, export UID/private reference/hash/byte count/timestamps, minimal processing and access audit. Holds contain record/class, authorized approver, reason code and review/expiry. Existing request repo and separate worker/hold service own writes. | Request and cancellation gates stay separate from worker authority. Preserve limited authorized job evidence for recovery. Use reviewed registration/audit retention and scoped holds. Expire private artifact access after 24 hours, artifact custody by 7 days. |
+| Admin, security, and moderation | Server role resolver, signed list cursor, minimized response, access audit events; trusted collection-scoped Provider moderation and host enforcement are separate capabilities. | Ordinary Admin access is owner-operated and audited. Case evidence and legal holds require exact case authority. No raw IP dashboard, chat access, secrets, impersonation, bulk exports or listing mutations through the directory. Confirm which moderation, legal and provider audit systems have UID references before processing. |
 
-The current frontend uses or writes identity-related fields including `uid`, `sellerUid`, `senderUid`, participant identifiers, seller names, and user-facing profile details. The account deletion source specifically queries products by `sellerUid` and deletes `users/{uid}`. Chat code checks `senderUid`, participant membership, and per-message `hiddenFor` arrays.
+Repository definitions are in [staging bindings](scripts/staging-marketplace-context.mjs), [Provider schema](scripts/provider-schema-v1.mjs), [Product Conversation](scripts/firebase-product-conversation-repository.mjs), [Inbox index](scripts/trusted-inbox-index.mjs), [notification bindings](scripts/notification-bindings.mjs), and [account requests](scripts/firebase-account-data-request-repository.mjs). Use the approved [V1.0 schedule and authorities](USER_PRIVACY_CONTROLS_AND_DATA_RETENTION_POLICY.md).
 
-These fields are not a complete schema contract. The final inventory must inspect every writer, admin operation, nested path, and external provider integration before implementation.
+## Exact prerequisites for an isolated staging execution
 
-## External and embedded media references
+1. **Inventory and enforcement evidence.** Bind the actual staging project and database, each logical family to its exact collection/index and UID ownership query, and the class-specific timestamps. Review the retained projection and all dependent indexes. Account for direct legacy Firestore/Storage SDK paths, caches and readers before certifying they cannot bypass restriction. A present marker leaves unrelated eligibility and moderation fields intact, so cancellation can remove the same request's marker without restoring an outdated snapshot.
+2. **Worker and hold authorities.** Supply the named worker principal, exact service-account identity, reviewed audience and authenticated caller, distinct from owner or hold approver. Bind its only eligible namespaces and operations for claim, audited checkpoint, owned-data expiry, shared projection and verified cleanup. Supply a separately authorized approver and case-scoped hold lookup. Confirm the limited Auth deletion and absence verification path can act only after reconciliation. No user token or general Admin permission substitutes for these bindings.
+3. **Provider and storage evidence.** Map each physical asset/provider ID and generation to verified ownership and current references. Prove conditional deletion, stable-key recovery, definitive absence and private export access/expiry. Review backup purge feasibility, statutory exceptions, export redaction and case evidence. Preserve the existing Node, Storage and signing gates.
+4. **Execution and recovery approval.** Bind the existing request, cancellation, recovery and authorized retained-history surfaces to a reviewed staging host. Confirm the worker's lease/deadline, authorized test identities, failure stop, rollback and audit custody. Grant no browser database write path. A separate approval is required for live resource or IAM changes and any staging processing.
 
-- Product, profile and chat image data may be stored inline as data URLs in Firestore fields.
-- Store images use an existing Cloudinary unsigned upload preset/folder reference in source.
-- A Firestore document deletion does not prove that an external Cloudinary object or a separately stored object was deleted.
-- Do not assume Firebase Storage is available: the Staging console previously requested a plan upgrade and no Storage provider was configured or tested here.
-
-## Gaps requiring owner/data review
-
-The static scan does not prove whether separate collections for favourites, saved ads, reports, blocks, push tokens, moderation, support, audit events, or notification preferences exist. These are investigation targets only; do not create deletion queries against guessed collection names.
-
-Before implementing deletion:
-1. Inventory all Firestore collection and subcollection paths from every client and admin source file.
-2. Inventory all UID-bearing fields and query patterns, including historical schema variants.
-3. Confirm all media providers, account ownership, object identifiers and provider deletion APIs.
-4. Distinguish shared records from user-private records.
-5. Approve legal/fraud/support retention categories and timelines.
-6. Build a dry-run report using synthetic/emulator fixtures first, then obtain explicit approval for any real data access or migration.
-
-## Safety boundary
-
-This document is a source-derived checklist only. No production or staging data was accessed. No Auth account, Firestore document, media object, provider setting, Firebase rule, secret, IAM identity, or deployment was changed.
+V1 processing remains disabled. Product and Production OFF.

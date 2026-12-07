@@ -1,3 +1,4 @@
+import {privacyRestricted} from './isolated-firestore-context.mjs';
 import {requireProviderMediaRelease} from './provider-media-release.mjs';
 import {requireStagingMarketplaceBinding} from './staging-marketplace-context.mjs';
 import {createHash} from 'node:crypto';
@@ -19,7 +20,10 @@ function providerRepository({sdk,photoPolicy,mediaRelease,publicationAllowed=tru
    const fields=async(reference,keys)=>{const data=await get(reference);return data===null?null:Object.fromEntries(keys.map(k=>[k,data[k]]));};
    const tx={
     checkPublicationPhotos:claims=>typeof photoPolicy?.check==='function'?photoPolicy.check(raw,claims):Promise.resolve(false),
-    getActorState:uid=>fields(ref('actors',uid),['uid','canWrite','suspended']),
+    async getActorState(uid){
+     const actor=await get(ref('actors',uid));
+     return actor?{uid:actor.uid,canWrite:actor.canWrite===true&&!privacyRestricted(actor),suspended:actor.suspended}:null;
+    },
     getOwnedProvider:uid=>fields(ref('owners',uid),['providerId','ownerUid','revision','status']),
     getProviderIdentity:providerId=>fields(ref('identities',providerId),['providerId','ownerUid']),
     getDraftMetadata:providerId=>fields(ref('drafts',providerId),['providerId','ownerUid','revision']),

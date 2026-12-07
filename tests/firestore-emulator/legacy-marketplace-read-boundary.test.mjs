@@ -149,3 +149,15 @@ test('Saved Ads retry keeps concurrent changes and failed removal leaves the con
  assert.deepEqual(f.ads, ['existing', 'other-device']);
  assert.equal(f.writes, 2);
 });
+
+test('startup location keeps previously granted buyer coordinates on-device',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const html=await readFile(new URL('../../index.html',import.meta.url),'utf8');
+ const start=html.indexOf('function detectPreviouslyGrantedLocation');
+ const end=html.indexOf("window.addEventListener('offline'",start);
+ assert.ok(start>0&&end>start);
+ const source=html.slice(start,end);
+ assert.match(source,/permission\.state === 'granted'/);
+ assert.match(source,/userCurrentLocation\.lat = position\.coords\.latitude/);
+ assert.doesNotMatch(source,/fetch\(|nominatim|localStorage|\.collection\(/);
+});

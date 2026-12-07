@@ -1,3 +1,4 @@
+import {privacyRestricted} from './isolated-firestore-context.mjs';
 import {requireStagingMarketplaceBinding} from './staging-marketplace-context.mjs';
 import {createStagingProviderQuerySdk} from './staging-provider-query-sdk.mjs';
 import {createBoundedRead} from '../features/shared/bounded-read.mjs';
@@ -19,7 +20,7 @@ function providerPublicRead({sdk,catalog,now=Date.now,timeoutMs=5000}={}, {db,co
   if(!publication)return null;exact(publication,['providerId','ownerUid','published','services','publicationEpoch']);
   if(publication.providerId!==providerId||!id(publication.ownerUid)||publication.published!==true||!integer(publication.publicationEpoch)||publication.publicationEpoch>global||!Array.isArray(publication.services)||publication.services.length<1||publication.services.length>12||publication.services.some(category=>!trusted.services.includes(category))||new Set(publication.services).size!==publication.services.length)throw new Error('Invalid canonical publication');
   const identity=data(await raw.get(ref('identities',providerId))),owner=data(await raw.get(ref('owners',publication.ownerUid))),actor=data(await raw.get(ref('actors',publication.ownerUid)));check(signal,deadline);
-  if(actor?.uid!==publication.ownerUid||actor.canWrite!==true||actor.suspended!==false)throw new Error('Inactive Provider owner');
+  if(actor?.uid!==publication.ownerUid||privacyRestricted(actor)||actor.canWrite!==true||actor.suspended!==false)throw new Error('Inactive Provider owner');
   if(identity?.providerId!==providerId||identity.ownerUid!==publication.ownerUid||owner?.providerId!==providerId||owner.ownerUid!==publication.ownerUid||owner.status!=='published')throw new Error('Invalid canonical identity');
   return publication;
  }

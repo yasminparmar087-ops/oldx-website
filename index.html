@@ -1642,20 +1642,7 @@
                     userCurrentLocation.lat = position.coords.latitude;
                     userCurrentLocation.lng = position.coords.longitude;
                     
-                    fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${userCurrentLocation.lat}&lon=${userCurrentLocation.lng}`)
-                    .then(res => res.json())
-                    .then(data => {
-                        if(data && data.address) {
-                            const detectedState = data.address.state || 'Gujarat';
-                            const matched = allStatesList.find(s => detectedState.includes(s.id));
-                            if(matched && matched.id) {
-                                currentSelectedState = matched.id;
-                                document.getElementById('selectedStateText').innerText = matched.name.replace(' (Default)', '');
-                                renderStateList();
-                                renderProducts();
-                            }
-                        }
-                    }).catch(e => console.log("Geocoding fetch error:", e));
+                    // Buyer coordinates stay in memory for local distance filtering.
                 }, () => {
                     console.log("GPS Location permission denied or unavailable.");
                 });

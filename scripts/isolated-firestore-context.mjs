@@ -7,3 +7,7 @@ export function isolatedFirestoreContext({firestore,sdk,schema,roles}={}){
 export const safeId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
 export function copyRecord(value,keys){try{if(!value||Object.getPrototypeOf(value)!==Object.prototype||Reflect.ownKeys(value).sort().join(',')!==[...keys].sort().join(','))return null;const out={};for(const key of keys){const d=Object.getOwnPropertyDescriptor(value,key);if(!d||!Object.hasOwn(d,'value'))return null;out[key]=d.value;}return out;}catch{return null;}}
 export function isolatedTransactionCheck(signal,deadlineAt,now=Date.now){if(signal?.aborted||!Number.isSafeInteger(deadlineAt)||now()>=deadlineAt)throw new Error('Isolated transaction stopped');}
+
+// A malformed marker must also stop ordinary disclosure and writes. Workflow
+// and retained-history adapters separately validate its owner and request.
+export const privacyRestricted=actor=>Object.hasOwn(actor??{},'privacyRestriction');

@@ -4,7 +4,7 @@ import {providerMessageFacts} from './provider-message-facts.mjs';
 import {requireStagingMarketplaceBinding} from './staging-marketplace-context.mjs';
 import {createHash} from 'node:crypto';
 import {getIsolatedProviderSdkContext} from './firebase-provider-repository.mjs';
-import {isolatedFirestoreContext,safeId,copyRecord,isolatedTransactionCheck} from './isolated-firestore-context.mjs';
+import {privacyRestricted,isolatedFirestoreContext,safeId,copyRecord,isolatedTransactionCheck} from './isolated-firestore-context.mjs';
 import {projectPublicRow} from '../features/service-providers/provider-discovery.mjs';
 const roles=['actors','blocks','enquiries','receipts','audits','history'];
 export const ENQUIRY_TEST_SCHEMA=Object.freeze(Object.fromEntries(roles.map(k=>[k,'testOldxEnquiry'+k[0].toUpperCase()+k.slice(1)])));
@@ -31,12 +31,12 @@ function enquiryRepository({sdk,catalog,now=Date.now,notificationOutbox=null,inb
  function readContext(raw,check=()=>{}){if(contexts.has(raw))return contexts.get(raw);
    const cache=new Map(),snapshots=new Map(),indexReader={get(reference){if(!snapshots.has(reference.path))snapshots.set(reference.path,raw.get(reference));return snapshots.get(reference.path);}};check();
    async function get(reference){check();if(!cache.has(reference.path)){const snap=await indexReader.get(reference);check();const value=snap.exists()?snap.data():null;if(value){const {committedAt,...facts}=value;cache.set(reference.path,facts);}else cache.set(reference.path,null);}return cache.get(reference.path);}
-   const actor=async uid=>{const value=await get(ref(c,'actors',uid));return native&&value?{uid:value.uid,canEnquire:value.canEnquire,suspended:value.suspended}:value;};
+   const actor=async uid=>{const value=await get(ref(c,'actors',uid));return value&&(native||privacyRestricted(value))?{uid:value.uid,canEnquire:value.canEnquire,suspended:privacyRestricted(value)?true:value.suspended}:value;};
    async function provider(providerId){
     const publication=await get(ref(p,'publications',providerId)),identity=await get(ref(p,'identities',providerId)),view=await get(ref(p,'publicViews',providerId)),generation=await get(ref(p,'generations','current'));
     if(!publication||!identity||!view||!generation||!safeId(publication.ownerUid))return null;
     const owner=await get(ref(p,'owners',publication.ownerUid)),eligibility=await get(ref(p,'actors',publication.ownerUid));
-    if(publication.providerId!==providerId||publication.published!==true||identity.providerId!==providerId||identity.ownerUid!==publication.ownerUid||owner?.providerId!==providerId||owner.ownerUid!==identity.ownerUid||owner.status!=='published'||eligibility?.uid!==identity.ownerUid||eligibility.canWrite!==true||eligibility.suspended!==false||!Number.isSafeInteger(generation.value)||generation.value<1||!Number.isSafeInteger(publication.publicationEpoch)||publication.publicationEpoch<1||publication.publicationEpoch>generation.value||view.id!==providerId||view.publicationEpoch!==publication.publicationEpoch||JSON.stringify(view.services)!==JSON.stringify(publication.services)||!projectPublicRow(view,catalog,view.publicationEpoch))return null;
+    if(publication.providerId!==providerId||publication.published!==true||identity.providerId!==providerId||identity.ownerUid!==publication.ownerUid||owner?.providerId!==providerId||owner.ownerUid!==identity.ownerUid||owner.status!=='published'||eligibility?.uid!==identity.ownerUid||privacyRestricted(eligibility)||eligibility.canWrite!==true||eligibility.suspended!==false||!Number.isSafeInteger(generation.value)||generation.value<1||!Number.isSafeInteger(publication.publicationEpoch)||publication.publicationEpoch<1||publication.publicationEpoch>generation.value||view.id!==providerId||view.publicationEpoch!==publication.publicationEpoch||JSON.stringify(view.services)!==JSON.stringify(publication.services)||!projectPublicRow(view,catalog,view.publicationEpoch))return null;
     return {providerId,ownerUid:identity.ownerUid,published:true,suspended:false,ownerActive:true,generation:generation.value,services:[...publication.services]};
    }
    const tx={getEnquiryActor:actor,getPublishedProvider:provider,

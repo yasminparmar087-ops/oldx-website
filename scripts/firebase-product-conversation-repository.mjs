@@ -2,7 +2,7 @@ import {reconciledPhysicalPrefix,validReconciledReadProof} from './reconciled-ch
 import {productMessageFacts,productMessageVisible} from './product-message-facts.mjs';
 import {createHash} from 'node:crypto';
 import {runVerifiedOperation} from './verified-operation.mjs';
-import {isolatedFirestoreContext,safeId,copyRecord,isolatedTransactionCheck} from './isolated-firestore-context.mjs';
+import {privacyRestricted,isolatedFirestoreContext,safeId,copyRecord,isolatedTransactionCheck} from './isolated-firestore-context.mjs';
 import {normalizeMessageDraft} from '../features/chat/message-text.mjs';
 import {initialReadState,validReadState} from './trusted-chat-read-state.mjs';
 import {advanceReadCursor} from './chat-read-receipt-policy.mjs';
@@ -33,7 +33,7 @@ export function createIsolatedProductConversationRepository({enabled=false,fires
   if(!thread||!safeId(thread.id)||!safeId(thread.productId)||!safeId(thread.buyerUid)||!safeId(thread.sellerUid)||thread.buyerUid===thread.sellerUid||![thread.buyerUid,thread.sellerUid].includes(uid)||!revision(thread.revision)||thread.messageCount!==thread.revision||!revision(thread.productRevision))return false;
   if(Object.hasOwn(thread,'inboxIndexed')&&thread.inboxIndexed!==true)return false;if(checkIndex&&thread.inboxIndexed===true&&(!inboxIndex||!await inboxIndex.assertAccessible(indexReader,{actorUid:uid,kind:'product',threadId:thread.id,revision:thread.revision})&&!(allowReconciled&&await reconciledRow(indexReader,thread,uid))))return false;
   const buyer=await get(raw,ref(c,'actors',thread.buyerUid)),seller=await get(raw,ref(c,'actors',thread.sellerUid));
-  if([buyer,seller].some((a,i)=>a?.uid!==[thread.buyerUid,thread.sellerUid][i]||a.canInteract!==true||a.suspended!==false))return false;
+  if([buyer,seller].some((a,i)=>a?.uid!==[thread.buyerUid,thread.sellerUid][i]||privacyRestricted(a)||a.canInteract!==true||a.suspended!==false))return false;
   const product=await get(raw,ref(m,'privateRecords','product_'+thread.productId)),view=await get(raw,ref(m,'publicViews','product_'+thread.productId)),owner=await get(raw,ref(m,'actors',thread.sellerUid));
   if(product?.id!==thread.productId||product.kind!=='product'||product.archived===true||product.ownerUid!==thread.sellerUid||product.published!==true||product.publicationRevision!==thread.productRevision||view?.id!==thread.productId||view.kind!=='product'||view.revision!==thread.productRevision||view.isSold!==false||JSON.stringify(view)!==JSON.stringify(product.publicProfile)||owner?.uid!==thread.sellerUid||owner.canWrite!==true||owner.suspended!==false)return false;
   if(view.storeId!==null){if(!safeId(view.storeId))return false;const store=await get(raw,ref(m,'privateRecords','store_'+view.storeId));if(store?.id!==view.storeId||store.kind!=='store'||store.ownerUid!==thread.sellerUid||store.published!==true||store.archived===true)return false;}

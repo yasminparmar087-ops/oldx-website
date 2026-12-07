@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {requireStagingMarketplaceBinding} from './staging-marketplace-context.mjs';
 import {createStagingMediaJournal,createStagingProviderMediaJournal} from './firebase-media-journal.mjs';
-import {copyRecord,safeId} from './isolated-firestore-context.mjs';
+import {privacyRestricted,copyRecord,safeId} from './isolated-firestore-context.mjs';
 import {snapshotVerifiedMediaProof} from './media-proof-snapshot.mjs';
 import {validateProcessedImage} from './image-upload-contract-policy.mjs';
 import {runVerifiedOperation} from './verified-operation.mjs';
@@ -23,7 +23,7 @@ function mediaProviderRuntime({enabled=false,binding,authenticate,processor,crea
   const asset=await read(tx,ref('assets',input.imageId));
   if(!asset||asset.ownerUid!==context.actorUid||!(providerScope?['provider']:['product','store']).includes(asset.kind)||asset.publicId!=='oldx/quarantine/'+input.imageId||!safeId(asset.parentId))throw Error('Denied lease');
   const c=providerScope?b.providerCollections:b.collections,actor=await read(tx,sdk.doc(db,c.actors,context.actorUid)),parent=await read(tx,sdk.doc(db,providerScope?c.drafts:c.privateRecords,providerScope?asset.parentId:asset.kind+'_'+asset.parentId));
-  if(actor?.uid!==context.actorUid||actor.canWrite!==true||actor.suspended!==false||parent?.ownerUid!==context.actorUid||(providerScope?parent.providerId!==asset.parentId:parent.id!==asset.parentId||parent.kind!==asset.kind))throw Error('Denied owner');
+  if(actor?.uid!==context.actorUid||privacyRestricted(actor)||actor.canWrite!==true||actor.suspended!==false||parent?.ownerUid!==context.actorUid||(providerScope?parent.providerId!==asset.parentId:parent.id!==asset.parentId||parent.kind!==asset.kind))throw Error('Denied owner');
   if(providerScope){const identity=await read(tx,sdk.doc(db,c.identities,asset.parentId)),owner=await read(tx,sdk.doc(db,c.owners,context.actorUid));if(identity?.providerId!==asset.parentId||identity.ownerUid!==context.actorUid||owner?.providerId!==asset.parentId||owner.ownerUid!==context.actorUid||owner.revision!==parent.revision||!['draft','published'].includes(owner.status)||asset.service!==null&&!parent.profile?.services?.includes(asset.service))throw Error('Denied Provider identity');}
   const nonce=purpose==='upload'?asset.attemptNonce:asset.deleteNonce;
   if(!imageId(nonce)||!Number.isSafeInteger(input.expectedRevision)||input.expectedRevision<1||asset.revision<input.expectedRevision)throw Error('Invalid lease');

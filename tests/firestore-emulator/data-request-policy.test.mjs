@@ -314,3 +314,92 @@ test('retention enforces the approved trigger and preserves holds until an autho
  assert.deepEqual([...f.snapshot().keys()].filter(key=>key.startsWith('testOldxPrivacyAudit/')).sort(),[
   'testOldxPrivacyAudit/expired','testOldxPrivacyAudit/hold_placed','testOldxPrivacyAudit/hold_released']);
 });
+
+test('privacy repository adapters restrict, restore and anonymize without rewriting canonical records',async()=>{
+ const {createHash}=await import('node:crypto');
+ const {createIsolatedPrivacyRestrictionAdapters,createIsolatedRetainedChatReader}=
+  await import('../../scripts/privacy-repository-adapters.mjs');
+ const {createIsolatedMarketplaceRepository,MARKETPLACE_TEST_SCHEMA:market}=
+  await import('../../scripts/firebase-marketplace-repository.mjs');
+ const {PRODUCT_CONVERSATION_TEST_SCHEMA:chat}=await import('../../scripts/firebase-product-conversation-repository.mjs');
+ const f=fakeFirestoreSdk(),sdk=f.sdk,db=f.db,owner='seller',buyer='buyer';
+ const actors={marketplace:market.actors,provider:'testOldxPrivacyProviderActors',productChat:chat.actors};
+ const auditCollection='testOldxPrivacyProjectionAudit';
+ const schema={requests:'testOldxPrivacyV1Requests',active:'testOldxPrivacyV1Active',audits:'testOldxPrivacyV1Audits'};
+ let time=2*86400000,allowFreeze=false,allowShared=false;
+ const now=()=>time;
+ for(const path of Object.values(actors))
+  f.seed(path,owner,{uid:owner,canWrite:true,canPublish:true,canInteract:true,suspended:false});
+ f.seed(chat.actors,buyer,{uid:buyer,canInteract:true,suspended:false});
+ f.seed(actors.provider,buyer,{uid:buyer,canEnquire:true,suspended:false});
+ f.seed(market.generations,'current',{value:0});
+ const auth=credential=>({uid:credential??owner});
+ const listing=createIsolatedMarketplaceRepository({enabled:true,firestore:db,sdk,schema:market,now,
+  authenticate:auth,allocateId:()=> 'listing'});
+ const profile={title:'Listing',description:'Description',category:'cars',locationLabel:'Broad area',
+  basePrice:10,isSold:false,storeId:null,photos:[]};
+ const publish=await listing.save('product',{requestId:'publish',id:null,expectedRevision:0,publication:'publish',profile});
+ assert.equal(publish.ok,true);
+ const adapters=createIsolatedPrivacyRestrictionAdapters({enabled:true,firestore:db,sdk,actorCollections:actors,
+  auditCollection,now,verifyWriteBoundary:()=>allowFreeze,authorizeSharedStep:()=>allowShared});
+ const repo=createIsolatedAccountDataRequestRepository({enabled:true,firestore:db,sdk,schema,now,authenticate:auth,
+  cursorKey:new Uint8Array(32),policyVersion:'v1',processing:{...adapters,enabled:true,maxExportBytes:4096,readExport:()=>null}});
+ const intake=key=>repo.create({type:'deletion',idempotencyKey:key});
+ assert.equal((await intake('verified_account_first')).code,'UNAVAILABLE');
+ assert.equal(f.get(market.actors,owner).privacyRestriction,undefined);
+ allowFreeze=true;
+ const first=(await intake('verified_account_first')).request.requestId;
+ assert.ok(Object.values(actors).every(path=>f.get(path,owner).privacyRestriction.requestId===first));
+ assert.equal((await listing.detail({kind:'product',id:'listing'})).ok,false);
+ assert.equal((await listing.save('product',{requestId:'edit',id:'listing',expectedRevision:1,publication:'draft',profile})).code,'DENIED');
+ assert.equal(f.get(market.publicViews,'product_listing').title,'Listing');
+ f.seed(market.actors,owner,{...f.get(market.actors,owner),canPublish:false});
+ assert.equal((await repo.cancel({requestId:first},{credential:buyer})).code,'NOT_FOUND');
+ assert.equal((await repo.cancel({requestId:first})).request.status,'cancelled');
+ assert.ok(Object.values(actors).every(path=>f.get(path,owner).privacyRestriction===undefined));
+ assert.equal(f.get(market.actors,owner).canPublish,false);
+ assert.equal((await listing.detail({kind:'product',id:'listing'})).ok,true);
+
+ const second=(await intake('verified_account_second')).request.requestId;
+ time+=86400000;
+ const scope={uid:owner,requestId:second,step:'sharedChat',cursor:null,leaseUntil:time+5000};
+ assert.equal(await adapters.anonymizeChatPage(scope,{checkpoint(){}}),null);
+ allowShared=true;
+ const chatSchema={productActors:chat.actors,productThreads:chat.threads,productMessages:chat.messages,
+  productBlocks:chat.blocks,providerActors:actors.provider,providerThreads:'testOldxPrivacyProviderThreads',
+  providerMessages:'testOldxPrivacyProviderMessages',providerBlocks:'testOldxPrivacyProviderBlocks',
+  enquiries:'testOldxPrivacyEnquiries'};
+ const hash=parts=>createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+ const productThread=hash(['listing',buyer,owner]),providerThread='enquiry';
+ const productMessage={threadId:productThread,sequence:1,senderUid:owner,text:'Product history'};
+ const providerMessage={providerId:'provider',enquiryId:providerThread,sequence:1,senderUid:owner,text:'Provider history'};
+ f.seed(chat.threads,productThread,{id:productThread,productId:'listing',buyerUid:buyer,sellerUid:owner,
+  revision:1,messageCount:1,readState:{lastMessageAtMillis:time}});
+ f.seed(chat.messages,hash([productThread,1]),productMessage);
+ f.seed(chatSchema.providerThreads,providerThread,{providerId:'provider',enquiryId:providerThread,buyerUid:buyer,
+  providerUid:owner,service:'repair',revision:1,readState:{lastMessageAtMillis:time}});
+ f.seed(chatSchema.enquiries,providerThread,{id:providerThread,providerId:'provider',buyerUid:buyer,providerUid:owner,service:'repair'});
+ f.seed(chatSchema.providerMessages,hash([providerThread,1]),providerMessage);
+ for(const path of [chat.blocks,chatSchema.providerBlocks])
+  for(const [from,to] of [[owner,buyer],[buyer,owner]])
+   f.seed(path,hash([from,to]),{blockerUid:from,blockedUid:to,blocked:false});
+ const read=createIsolatedRetainedChatReader({enabled:true,firestore:db,sdk,schema:chatSchema,now,authenticate:auth,
+  allowRetainedThread:(_tx,access)=>access.viewerUid===buyer&&access.peerUid===owner&&access.requestId===second});
+ assert.equal((await adapters.anonymizeChatPage(scope,{checkpoint(){}})).evidenceUnchanged,true);
+ const commits=f.commits;
+ assert.equal((await adapters.anonymizeChatPage(scope,{checkpoint(){}})).done,true);
+ assert.equal(f.commits,commits);
+ for(const [kind,threadId,text] of [['product',productThread,'Product history'],['provider',providerThread,'Provider history']]){
+  const request={kind,threadId,expectedRevision:1,afterSequence:0,limit:20};
+  assert.deepEqual((await read(request,{credential:buyer})).messages,[
+   {sequence:1,sender:'peer',text,displayName:'Deleted User'}]);
+  assert.equal((await read(request,{credential:owner})).code,'DENIED');
+  assert.equal((await read(request,{credential:'stranger'})).code,'DENIED');
+ }
+ assert.deepEqual(f.get(chat.messages,hash([productThread,1])),productMessage);
+ assert.deepEqual(f.get(chatSchema.providerMessages,hash([providerThread,1])),providerMessage);
+ assert.equal((await repo.cancel({requestId:second})).code,'CANCELLATION_CLOSED');
+ time+=365*86400000;
+ assert.equal((await read({kind:'product',threadId:productThread,expectedRevision:1,afterSequence:0,limit:20},
+  {credential:buyer})).code,'DENIED');
+});

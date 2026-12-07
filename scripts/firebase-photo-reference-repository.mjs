@@ -1,7 +1,7 @@
 import {requireStagingMarketplaceBinding} from './staging-marketplace-context.mjs';
 import {createHash} from 'node:crypto';
 import {runVerifiedOperation} from './verified-operation.mjs';
-import {isolatedFirestoreContext,safeId,copyRecord,isolatedTransactionCheck} from './isolated-firestore-context.mjs';
+import {privacyRestricted,isolatedFirestoreContext,safeId,copyRecord,isolatedTransactionCheck} from './isolated-firestore-context.mjs';
 const roles=['assets','associations','receipts','audits'];
 export const PHOTO_REFERENCE_TEST_SCHEMA=Object.freeze(Object.fromEntries(roles.map(k=>[k,'testOldxPhoto'+k[0].toUpperCase()+k.slice(1)])));
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex'),fail=code=>({ok:false,code}),int=v=>Number.isSafeInteger(v)&&v>=0;
@@ -17,7 +17,7 @@ function referenceCore({sdk,parentCollections,actorCollections,providerCollectio
   const snapshot=structuredClone(input);return runVerifiedOperation({authenticate,credential,signal,timeoutMs,now,run:async context=>{
    const uid=context.actorUid,key=hash([uid,snapshot.requestId]),associationId=hash([snapshot.kind,snapshot.parentId,snapshot.service]),fingerprint=hash(snapshot);context.markMutationAttempted();
    return sdk.runTransaction(db,async raw=>{
-    const check=()=>isolatedTransactionCheck(context.signal,context.deadlineAt,now);check();const actor=await read(raw,sdk.doc(db,actors[snapshot.kind],uid));if(actor?.uid!==uid||actor.canWrite!==true||actor.suspended!==false)return fail('DENIED');const parentKey=snapshot.kind==='provider'?snapshot.parentId:snapshot.kind+'_'+snapshot.parentId,parentRef=sdk.doc(db,parents[snapshot.kind],parentKey),parent=await read(raw,parentRef),association=await read(raw,ref('associations',associationId)),receipt=await read(raw,ref('receipts',key)),audit=await read(raw,ref('audits',key));
+    const check=()=>isolatedTransactionCheck(context.signal,context.deadlineAt,now);check();const actor=await read(raw,sdk.doc(db,actors[snapshot.kind],uid));if(actor?.uid!==uid||privacyRestricted(actor)||actor.canWrite!==true||actor.suspended!==false)return fail('DENIED');const parentKey=snapshot.kind==='provider'?snapshot.parentId:snapshot.kind+'_'+snapshot.parentId,parentRef=sdk.doc(db,parents[snapshot.kind],parentKey),parent=await read(raw,parentRef),association=await read(raw,ref('associations',associationId)),receipt=await read(raw,ref('receipts',key)),audit=await read(raw,ref('audits',key));
     if(!parent||parent.ownerUid!==uid||(snapshot.kind==='provider'?parent.providerId:parent.id)!==snapshot.parentId||!int(parent.revision)||snapshot.kind!=='provider'&&parent.kind!==snapshot.kind||snapshot.service!==null&&!parent.profile?.services?.includes(snapshot.service)&&!(nativeScope==='provider'&&snapshot.imageIds.length===0))return fail('DENIED');
     let album=null,albumKey=null,nextGroups=null;
     if(nativeScope==='provider'){
@@ -96,7 +96,7 @@ export function createStagingOwnerPhotoRead({enabled=false,binding,authenticate,
   return runVerifiedOperation({authenticate,credential,signal,now,run:context=>sdk.runTransaction(db,async tx=>{
    const get=async(collection,id)=>{context.checkpoint();const s=await tx.get(sdk.doc(db,collection,id));return s.exists()?s.data():null;};
    const parent=await get(b.collections.privateRecords,r.kind+'_'+r.parentId),actor=await get(b.collections.actors,context.actorUid),associationId=hash([r.kind,r.parentId,null]),a=await get(c.associations,associationId);
-   if(parent?.id!==r.parentId||parent.kind!==r.kind||parent.ownerUid!==context.actorUid||parent.archived===true||actor?.uid!==context.actorUid||actor.canWrite!==true||actor.suspended!==false)return fail('DENIED');
+   if(parent?.id!==r.parentId||parent.kind!==r.kind||parent.ownerUid!==context.actorUid||parent.archived===true||actor?.uid!==context.actorUid||privacyRestricted(actor)||actor.canWrite!==true||actor.suspended!==false)return fail('DENIED');
    if(parent.revision!==r.expectedParentRevision)return fail('REVISION_CONFLICT');
    if(!a)return {ok:true,parentId:r.parentId,parentRevision:parent.revision,photoRevision:0,photos:[]};
    if(a.ownerUid!==context.actorUid||a.kind!==r.kind||a.parentId!==r.parentId||a.parentRevision!==parent.revision||a.service!==null||a.visibility!=='private'||!int(a.photoRevision)||!Array.isArray(a.imageIds)||a.imageIds.length>(r.kind==='store'?1:6)||new Set(a.imageIds).size!==a.imageIds.length)return fail('CONFLICT');
@@ -116,7 +116,7 @@ export function createStagingProviderOwnerPhotoRead({enabled=false,binding,authe
  return async(request,{credential,signal}={})=>{const r=copyRecord(request,['kind','parentId','expectedParentRevision','service']);if(!r||r.kind!=='provider'||!safeId(r.parentId)||!int(r.expectedParentRevision)||r.expectedParentRevision<1||r.service!==null&&(typeof r.service!=='string'||r.service.length>80))return fail('INVALID_REQUEST');
   return runVerifiedOperation({authenticate,credential,signal,now,run:context=>sdk.runTransaction(db,async tx=>{const get=async(collection,key)=>{context.checkpoint();const s=await tx.get(sdk.doc(db,collection,key));return s.exists()?s.data():null;},uid=context.actorUid;
    const parent=await get(c.drafts,r.parentId),actor=await get(c.actors,uid),identity=await get(c.identities,r.parentId),owner=await get(c.owners,uid);
-   if(parent?.providerId!==r.parentId||parent.ownerUid!==uid||actor?.uid!==uid||actor.canWrite!==true||actor.suspended!==false||identity?.providerId!==r.parentId||identity.ownerUid!==uid||owner?.providerId!==r.parentId||owner.ownerUid!==uid||owner.revision!==parent.revision||!['draft','published'].includes(owner.status))return fail('DENIED');if(parent.revision!==r.expectedParentRevision)return fail('REVISION_CONFLICT');
+   if(parent?.providerId!==r.parentId||parent.ownerUid!==uid||actor?.uid!==uid||privacyRestricted(actor)||actor.canWrite!==true||actor.suspended!==false||identity?.providerId!==r.parentId||identity.ownerUid!==uid||owner?.providerId!==r.parentId||owner.ownerUid!==uid||owner.revision!==parent.revision||!['draft','published'].includes(owner.status))return fail('DENIED');if(parent.revision!==r.expectedParentRevision)return fail('REVISION_CONFLICT');
    const scope=hash(['provider',r.parentId,r.service]),a=await get(b.referenceCollections.associations,scope);if(!a)return {ok:true,parentId:r.parentId,parentRevision:parent.revision,photoRevision:0,photos:[]};
    if(a.kind!=='provider'||a.parentId!==r.parentId||a.ownerUid!==uid||a.service!==r.service||a.visibility!=='private'||!int(a.photoRevision)||!Array.isArray(a.imageIds)||a.imageIds.length>(r.service===null?1:6)||new Set(a.imageIds).size!==a.imageIds.length)return fail('CONFLICT');
    for(const imageId of a.imageIds){if(typeof imageId!=='string'||!/^[A-Za-z0-9_-]{20,80}$/.test(imageId))return fail('CONFLICT');const asset=await get(b.referenceCollections.assets,imageId);if(asset?.imageId!==imageId||asset.ownerUid!==uid||asset.kind!=='provider'||asset.parentId!==r.parentId||asset.service!==r.service||asset.state!=='attached'||!asset.references?.includes(scope))return fail('DENIED');}

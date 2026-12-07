@@ -3,3 +3,16 @@ const profile={name:'Original',description:'Private',category:'cars',categories:
 const value={ok:true,id:'store',revision:2,profile,published:false,publicationRevision:0,receipt:null};
 test('Store recovery rejects malformed publication/receipt/photo metadata before restoring private form',async()=>{for(const patch of [{ok:1},{published:'true'},{publicationRevision:3},{publicationRevision:-1},{published:true,publicationRevision:0},{receipt:{requestId:'forged',status:'committed',revision:2}},{profile:{...profile,photos:[{phone:'private'}]}}]){let restored='not-cleared';const ui=createStoreIntegration({enabled:true,ports:{owner:()=>({...value,...patch})},onOwnerDraft:p=>restored=p});ui.setSession({uid:'owner',sessionId:'session'});await ui.loadOwner();assert.equal(ui.snapshot().status,'unavailable');assert.equal(ui.snapshot().owner,null);assert.equal(restored,null);}});
 test('Store recovery retains multiple categories and rejects late previous-session owner responses',async()=>{let resolve,restored;const ui=createStoreIntegration({enabled:true,ports:{owner:()=>new Promise(r=>resolve=r)},onOwnerDraft:p=>restored=p});ui.setSession({uid:'owner',sessionId:'one'});let pending=ui.loadOwner();await new Promise(r=>setImmediate(r));resolve(value);await pending;assert.deepEqual(restored.profile.categories,['cars','electronics']);pending=ui.loadOwner();await new Promise(r=>setImmediate(r));ui.setSession({uid:'owner',sessionId:'two'});resolve(value);await pending;assert.equal(restored,null);assert.equal(ui.snapshot().owner,null);});
+
+test('Store clear drops the old owner and session before notifying the form',async()=>{
+ const cleared=[];
+ const model=createStoreIntegration({enabled:true,ports:{owner:()=>value},
+  onOwnerDraft:draft=>{if(!draft)cleared.push(model.snapshot());}});
+ model.setSession({uid:'owner',sessionId:'first'});
+ await model.loadOwner();
+ assert.equal(model.snapshot().owner.id,'store');
+ model.clear();
+ assert.equal(cleared.at(-1).owner,null);
+ assert.equal(cleared.at(-1).authenticated,false);
+ assert.equal(model.snapshot().authenticated,false);
+});

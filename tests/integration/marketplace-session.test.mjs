@@ -62,3 +62,30 @@ test('invalid latest session cancels pending private lifecycle and ignores extra
  assert.deepEqual(seen,[{uid:'first',sessionId:'a'},null]);
  assert.equal(model.snapshot(),null);
 });
+
+test('Marketplace rolls back a session when the Provider host explicitly declines it',async()=>{
+ const {createProviderHost}=await import('../../features/service-providers/host-integration.mjs');
+ const provider=createProviderHost({enabled:true,inbox:{setSession:value=>value===null}});
+ const calls=[];
+ const model=createMarketplaceSessionIntegration({enabled:true,bindings:[
+  {setSession:value=>calls.push(value?.uid??null)},providerSessionBinding(provider.journey)
+ ]});
+ assert.equal(await model.setSession({uid:'buyer',sessionId:'session'}),false);
+ assert.deepEqual(calls,['buyer',null]);
+ assert.equal(model.snapshot(),null);
+});
+
+test('Provider session failure from an older account leaves the newer account in place',async()=>{
+ const {createProviderHost}=await import('../../features/service-providers/host-integration.mjs');
+ let decline;
+ const calls=[];
+ const provider=createProviderHost({enabled:true,inbox:{setSession(value){
+  calls.push(value?.uid??null);
+  if(value?.uid==='old')return new Promise(resolve=>{decline=resolve;});
+ }}});
+ const first=provider.setSession({uid:'old',sessionId:'first'});
+ assert.equal(await provider.setSession({uid:'new',sessionId:'second'}),true);
+ decline(false);
+ assert.equal(await first,false);
+ assert.deepEqual(calls,['old','new']);
+});

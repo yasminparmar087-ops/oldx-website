@@ -15,6 +15,16 @@ export function createProviderHost({enabled=false,audience='buyer',publicPage,in
   openInbox(value){if(!enabled)return false;if(typeof value!=='string'&&!scope(value))return false;const v=typeof value==='string'?{providerId:value,enquiryId:null}:value;if(!id(v.providerId))return false;return inbox?inbox.open(v):open('service-inbox-preview.html','#inbox/'+v.providerId+(v.enquiryId?'/enquiry/'+v.enquiryId:''));},
   openConversation(value){if(!enabled||!scope(value))return false;return conversation?conversation.open(value):open('service-conversation-preview.html','#conversation/'+audience+'/'+value.providerId+'/'+value.enquiryId);}
  });
- const journey=Object.freeze({changeScope,async setSession(value){if(!enabled)return false;try{await Promise.all(pages.map(async page=>{const result=await page.setSession(value&&page!==publicPage?{uid:value.uid,sessionId:value.sessionId}:value);if(result===false)throw new Error('Unavailable Provider session');}));return true;}catch{await Promise.allSettled(pages.map(page=>page.setSession(null)));return false;}}});
+ let sessionVersion=0;
+ const journey=Object.freeze({changeScope,async setSession(value){
+  if(!enabled)return false;
+  const version=++sessionVersion;
+  const results=await Promise.allSettled(pages.map(async page=>
+   page.setSession(value&&page!==publicPage?{uid:value.uid,sessionId:value.sessionId}:value)));
+  if(version!==sessionVersion)return false;
+  if(results.every(result=>result.status==='fulfilled'&&result.value!==false))return true;
+  await Promise.allSettled(pages.map(async page=>page.setSession(null)));
+  return false;
+ }});
  return Object.freeze({navigation,journey,changeScope,setSession:journey.setSession});
 }

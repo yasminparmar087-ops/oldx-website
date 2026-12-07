@@ -1,9 +1,9 @@
 {
   "enabled": false,
-  "notice": "NONEXECUTABLE placeholders; signed controller evidence and real source/image/URI values required",
+  "notice": "NONEXECUTABLE V2 configuration example. Use private verified selections, observed numeric versions and independent authorization.",
   "configuration": {
-    "v": 1,
-    "purpose": "oldx.h2ah.four-private-hosts.v1",
+    "v": 2,
+    "purpose": "oldx.h2ah.candidate-declaration.v2",
     "projectId": "oldx-staging",
     "databaseId": "(default)",
     "sourceRevision": "UNKNOWN_40_HEX_VERIFIED_SOURCE_COMMIT",
@@ -26,7 +26,12 @@
         "image": "asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-c2-mediator-h2ah@sha256:UNKNOWN_NEW_CHILD_IMAGE",
         "origin": "UNKNOWN_REAL_RUN_APP_URI",
         "revision": "UNKNOWN_NEW_REVISION",
-        "attachmentEvidenceSha256": "UNKNOWN_INDEPENDENT_CONTROL_PLANE_EVIDENCE_SHA256"
+        "routeOrigin": null,
+        "serviceUid": null,
+        "attachments": {
+          "config": "projects/38472235077/secrets/oldx-step05-v2-config/versions/UNASSIGNED",
+          "trust": "projects/38472235077/secrets/oldx-step05-v2-trust/versions/UNASSIGNED"
+        }
       },
       "gateway": {
         "principal": "oldx-c2-private-gateway@oldx-staging.iam.gserviceaccount.com",
@@ -34,7 +39,12 @@
         "image": "asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-c2-gateway-h2ah@sha256:UNKNOWN_NEW_CHILD_IMAGE",
         "origin": "UNKNOWN_REAL_RUN_APP_URI",
         "revision": "UNKNOWN_NEW_REVISION",
-        "attachmentEvidenceSha256": "UNKNOWN_INDEPENDENT_CONTROL_PLANE_EVIDENCE_SHA256"
+        "routeOrigin": null,
+        "serviceUid": null,
+        "attachments": {
+          "config": "projects/38472235077/secrets/oldx-step05-v2-config/versions/UNASSIGNED",
+          "trust": "projects/38472235077/secrets/oldx-step05-v2-trust/versions/UNASSIGNED"
+        }
       },
       "backend": {
         "principal": "oldx-c2-product-backend@oldx-staging.iam.gserviceaccount.com",
@@ -42,7 +52,13 @@
         "image": "asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-c2-backend-h2ah@sha256:UNKNOWN_NEW_CHILD_IMAGE",
         "origin": "UNKNOWN_REAL_RUN_APP_URI",
         "revision": "UNKNOWN_NEW_REVISION",
-        "attachmentEvidenceSha256": "UNKNOWN_INDEPENDENT_CONTROL_PLANE_EVIDENCE_SHA256"
+        "routeOrigin": null,
+        "serviceUid": null,
+        "attachments": {
+          "config": "projects/38472235077/secrets/oldx-step05-v2-config/versions/UNASSIGNED",
+          "trust": "projects/38472235077/secrets/oldx-step05-v2-trust/versions/UNASSIGNED",
+          "cursor": "projects/38472235077/secrets/oldx-step05-v2-cursor/versions/1"
+        }
       },
       "reader": {
         "principal": "oldx-c2-kms-reader@oldx-staging.iam.gserviceaccount.com",
@@ -50,18 +66,28 @@
         "image": "asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-c2-kms-reader@sha256:UNKNOWN_NEW_CHILD_IMAGE",
         "origin": "UNKNOWN_REAL_RUN_APP_URI",
         "revision": "UNKNOWN_NEW_REVISION",
-        "attachmentEvidenceSha256": "UNKNOWN_INDEPENDENT_CONTROL_PLANE_EVIDENCE_SHA256"
+        "routeOrigin": null,
+        "serviceUid": null,
+        "attachments": {
+          "config": "projects/38472235077/secrets/oldx-step05-v2-config/versions/UNASSIGNED",
+          "trust": "projects/38472235077/secrets/oldx-step05-v2-trust/versions/UNASSIGNED"
+        }
       }
     },
     "media": {
-      "provider": "UNKNOWN_EXISTING_APPROVED_PROVIDER_NO_MIGRATION",
-      "bucket": null,
+      "provider": "firebase-storage",
+      "bucket": "oldx-staging-step05-fixtures-38472235077",
       "object": null,
       "generation": null,
       "derivativeId": null,
       "version": null,
-      "contentType": null,
+      "contentType": "image/webp",
       "sha256": null
+    },
+    "activation": {
+      "bucket": "oldx-staging-step05-v2-38472235077",
+      "object": null,
+      "spkiSha256": null
     }
   },
   "controllerPublicKeyPem": "UNKNOWN_INDEPENDENT_TRUSTED_CONTROLLER_PUBLIC_KEY",

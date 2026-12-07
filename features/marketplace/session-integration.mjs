@@ -15,7 +15,7 @@ export function createMarketplaceSessionIntegration({enabled=false,bindings=[]}=
    }catch{return Promise.reject(new Error('Lifecycle unavailable'));}
   });
   const settled=await Promise.allSettled(tasks);
-  return settled.every(item=>item.status==='fulfilled');
+  return settled.every(item=>item.status==='fulfilled'&&item.value!==false);
  };
  const enqueue=task=>{const result=tail.then(task,task);tail=result.then(()=>{},()=>{});return result;};
  const clear=()=>{

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 // Deliberate browser allowlist: never copy functions/, test fixtures, environment
 // files other than the generated browser config, or server moderation modules.
 export const BROWSER_ASSETS = Object.freeze([
-  'features/admin/admin-api-client.mjs', 'features/admin/users-panel.mjs',
+  'features/admin/admin-api-client.mjs', 'features/admin/users-panel.mjs', 'features/admin/workspace.mjs', 'features/admin/announcements.mjs', 'features/marketplace/in-app-announcements.mjs',
   'features/marketplace/http-transport.mjs', 'features/marketplace/public-directions.mjs',
   'features/chat/message-actions.mjs',
   'features/privacy/account-data-requests.mjs',

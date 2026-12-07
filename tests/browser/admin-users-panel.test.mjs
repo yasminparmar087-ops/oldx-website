@@ -105,3 +105,46 @@ for(const [locale,width,nextLabel] of [['en',375,'Next page'],['gu',320,'આગ�
   assert.equal(await page.evaluate(()=>calls.every(([url,method])=>url.startsWith('/api/admin/products?pageSize=20')&&method==='GET')),true);
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 });
+
+test('Admin V1.2 workspace previews in-app text at mobile and desktop widths with delivery disabled',async()=>{
+ const server=await startPreviewServer([]);
+ let browser;
+ try{
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
+  const page=await browser.newPage({viewport:{width:320,height:820}});
+  const origin='http://127.0.0.1:'+server.address().port;
+  const html=await readFile(new URL('../../admin.html',import.meta.url),'utf8');
+  const external=[];
+  await page.route('**/*',route=>{
+   const url=new URL(route.request().url());
+   if(url.origin!==origin){external.push(url.href);return route.abort();}
+   if(url.pathname==='/workspace-test')return route.fulfill({contentType:'text/html',
+    body:html.replace(/<script defer[^>]*><\/script>/g,'')});
+   return route.continue();
+  });
+  await page.goto(origin+'/workspace-test');
+  const quick=page.getByRole('navigation',{name:'Quick navigation'});
+  await quick.getByRole('button',{name:'Notifications'}).click();
+  const form=page.locator('#notificationComposer');
+  await form.getByLabel('Title').fill('ગુજરાતી <img src=x>');
+  await form.getByLabel('Message').fill('हिन्दी maintenance notice');
+  await form.getByRole('button',{name:'Preview notification'}).click();
+  const dialog=page.getByRole('dialog',{name:'Notification preview'});
+  assert.equal(await dialog.locator('img').count(),0);
+  assert.equal(await dialog.locator('#notificationPreviewTitle').textContent(),'ગુજરાતી <img src=x>');
+  assert.equal(await dialog.getByRole('button',{name:'Send notification'}).isDisabled(),true);
+  await dialog.getByRole('button',{name:'Edit'}).click();
+  await form.getByLabel('Send to').selectOption('single');
+  await form.getByLabel('Verified recipient ID').fill('unverified');
+  await form.getByRole('button',{name:'Preview notification'}).click();
+  await form.getByText('A verified recipient is required.').waitFor();
+  assert.equal(await dialog.isVisible(),false);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await page.setViewportSize({width:1280,height:850});
+  await page.locator('#adminSidebar').getByRole('button',{name:'Privacy requests'}).click();
+  await page.getByRole('heading',{name:'Privacy requests'}).waitFor();
+  await page.getByRole('button',{name:'Dark mode'}).first().click();
+  assert.equal(await page.locator('body').evaluate(node=>node.classList.contains('dark')),true);
+  assert.deepEqual(external,[]);
+ }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+});

@@ -554,6 +554,8 @@ export default Object.freeze({
   "market.inbox.self": "You",
   "market.inbox.peer": "Other participant",
   "market.inbox.deletedUser": "Deleted User",
+  "market.announcements.title": "Notifications",
+  "market.announcements.empty": "No notifications.",
   "market.inbox.reload": "Reload inbox",
   "market.product.reload": "Reload private draft",
   "market.product.moreHistory": "Next messages",

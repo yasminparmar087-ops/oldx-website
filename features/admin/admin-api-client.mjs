@@ -5,6 +5,8 @@ const ENDPOINTS = Object.freeze({
   "stores.list": { method: "GET", path: "/stores" },
   "providers.list": { method: "GET", path: "/providers" },
   "reports.list": { method: "GET", path: "/reports" },
+  "notifications.history": { method: "GET", path: "/notifications/history" },
+  "notifications.preview": { method: "POST", path: "/notifications/preview" },
   "audit.list": { method: "GET", path: "/audit" },
   "users.case.read": { method: "GET", path: "/users/case" },
   "users.case.products.list": { method: "GET", path: "/users/case/products" }
@@ -51,8 +53,10 @@ export function createAdminApiClient({ getIdToken, fetchImpl = globalThis.fetch,
     async request(operation, query = {}, options = {}) {
       if (typeof operation !== "string" || !Object.hasOwn(ENDPOINTS, operation)) throw new AdminApiError("UNSUPPORTED_OPERATION", 403);
       const endpoint = ENDPOINTS[operation];
-      if (endpoint.method !== "GET") throw new AdminApiError("UNSUPPORTED_METHOD");
-      const queryString = safeQuery(query);
+      const preview = endpoint.method === "POST";
+      const queryString = preview ? "" : safeQuery(query);
+      const body = preview ? JSON.stringify(query) : undefined;
+      if (preview && (!body || body.length > 2048)) throw new AdminApiError("INVALID_REQUEST_BODY");
       if (!options || typeof options !== "object" || Array.isArray(options) || Object.keys(options).some(key => key !== "signal")) throw new AdminApiError("INVALID_REQUEST_OPTIONS");
       const { signal } = options;
       if (signal !== undefined && (!signal || typeof signal.aborted !== "boolean" || typeof signal.addEventListener !== "function" || typeof signal.removeEventListener !== "function")) throw new AdminApiError("INVALID_REQUEST_OPTIONS");
@@ -73,7 +77,9 @@ export function createAdminApiClient({ getIdToken, fetchImpl = globalThis.fetch,
         let response;
         try {
           response = await fetchImpl(url, {
-            method: "GET", headers: { Authorization: "Bearer " + token, Accept: "application/json" },
+            method: endpoint.method, headers: { Authorization: "Bearer " + token, Accept: "application/json",
+              ...(preview ? { "Content-Type": "application/json" } : {}) },
+            ...(preview ? {body} : {}),
             cache: "no-store", credentials: "same-origin", redirect: "error", signal: controller.signal
           });
         } catch { throw new AdminApiError("NETWORK_ERROR"); }

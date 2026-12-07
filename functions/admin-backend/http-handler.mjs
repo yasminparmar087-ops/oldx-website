@@ -9,7 +9,8 @@ const LIST_OPERATION_FILTERS = Object.freeze({
   "stores.list": ["status"],
   "providers.list": [],
   "reports.list": ["status"],
-  "audit.list": ["targetType"]
+  "audit.list": ["targetType"],
+  "notifications.history": []
 });
 
 const SAFE_HEADERS = Object.freeze({

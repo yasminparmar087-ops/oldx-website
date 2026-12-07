@@ -556,6 +556,8 @@ export default Object.freeze({
   "market.inbox.self": "તમે",
   "market.inbox.peer": "અન્ય સહભાગી",
   "market.inbox.deletedUser": "કાઢી નાખેલ વપરાશકર્તા",
+  "market.announcements.title": "સૂચનાઓ",
+  "market.announcements.empty": "કોઈ સૂચના નથી.",
   "market.inbox.reload": "ઇનબોક્સ ફરી લોડ કરો",
   "market.product.reload": "ખાનગી ડ્રાફ્ટ ફરી લોડ કરો",
   "market.product.moreHistory": "આગળના સંદેશા",

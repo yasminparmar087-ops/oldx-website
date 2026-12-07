@@ -204,6 +204,9 @@
                 <button id="storeHeaderBtn" onclick="handleStoreHeaderClick()" class="bg-brand hover:bg-orange-400 text-primary px-3 py-2 rounded-xl font-black text-xs md:text-sm shadow transition cursor-pointer whitespace-nowrap">
                     <i class="fa-solid fa-store mr-1"></i> <span data-i18n="market.home.createStore">Create Store</span>
                 </button>
+                <button type="button" id="marketAnnouncementsBell" class="min-h-11 min-w-11" hidden aria-label="Notifications" data-i18n-aria-label="market.announcements.title">
+                    <i class="fa-regular fa-bell" aria-hidden="true"></i>
+                </button>
                 <div id="authContainer">
                     <button onclick="openAuthModal()" class="bg-primary hover:bg-slate-800 text-white px-3.5 py-2 rounded-xl font-bold text-xs md:text-sm shadow transition cursor-pointer">
                         <i class="fa-solid fa-user-check mr-1"></i> <span data-i18n="market.home.login">Login</span>
@@ -643,6 +646,16 @@
       <button type="button" id="trustedStoreNext" hidden data-i18n="market.product.next">Next page</button>
       <div id="storePublicWrap" class="max-w-5xl mx-auto p-4 md:p-6" style="display:none"></div>
     </section>
+
+    <dialog id="marketAnnouncements" aria-labelledby="marketAnnouncementsTitle" class="w-full max-w-md rounded-2xl p-4 dark:bg-gray-900 dark:text-white">
+        <form method="dialog" class="flex items-center justify-between gap-4">
+            <h2 id="marketAnnouncementsTitle" class="font-bold" data-i18n="market.announcements.title">Notifications</h2>
+            <button type="submit" class="min-h-11 px-3" data-i18n="market.product.chatBack">Back</button>
+        </form>
+        <p id="marketAnnouncementsStatus" role="status"></p>
+        <ul id="marketAnnouncementsItems" class="space-y-3 py-2"></ul>
+        <button type="button" id="marketAnnouncementsNext" class="min-h-11 px-3" hidden data-i18n="market.product.next">Next page</button>
+    </dialog>
 
     <!-- Mobile navigation reuses the existing account, post and Inbox flows. -->
     <nav id="oldxMobileNav" aria-label="Main navigation" data-i18n-aria-label="market.nav.label" class="bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800 shadow-lg text-gray-700 dark:text-gray-200">

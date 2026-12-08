@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
@@ -31,6 +32,12 @@ VIEWER_PERMISSIONS = {
     "storage.objects.get", "storage.objects.list",
 }
 IAM = "https://iam.googleapis.com/v1/"
+COMMON_OPERATOR_POLICY = "step05-private-synthetic-common-operator-v1"
+COMMON_OPERATOR_APPROVAL = "7522020062"
+FIXTURE_SHA256 = "22c3689729df208a89f4f7a2a845a8529578b3aba4f4ebda1bc3c9b95088e67c"
+SCAN_RECEIPT_SHA256 = "763b96d03ca85b3dd0a054318f2c58d04aaba93e86c9401461102c6c87934b95"
+RUNTIME_SUBJECTS = {"100779414920484819274", "107238619872767759560",
+                    "106984791114720194680", "107336955065718475994"}
 
 
 class Hold(Exception):
@@ -74,6 +81,78 @@ def email(account):
     return f"{account}@{PROJECT}.iam.gserviceaccount.com"
 
 
+def review_custody(admission, receipt_bytes, evidence, now_ms):
+    require(admission["accountableOperator"] == "Yasmin Parmar"
+            and digest(receipt_bytes) == admission["custodySha256"],
+            "OWNER_REVIEWED_CUSTODY_RECEIPT_REQUIRED")
+    if "custodyPolicy" not in admission:
+        require(admission.get("operatorAuthorityAndSeparationVerified") is True,
+                "OWNER_REVIEWED_CUSTODY_RECEIPT_REQUIRED")
+        return None
+
+    require(admission["custodyPolicy"] == COMMON_OPERATOR_POLICY
+            and admission.get("operatorAuthorityAndSeparationVerified") is not True
+            and admission["cloudMutationApprovalComment"] != COMMON_OPERATOR_APPROVAL,
+            "COMMON_OPERATOR_POLICY_SCOPE_INVALID")
+    receipt = json.loads(receipt_bytes)
+    require(receipt["policy"] == COMMON_OPERATOR_POLICY
+            and receipt["policyApprovalComment"] == COMMON_OPERATOR_APPROVAL
+            and receipt["project"] == PROJECT
+            and receipt["operator"] == admission["accountableOperator"]
+            and receipt["commonControlSelfApprovalRiskAccepted"] is True
+            and receipt["independentCustodyOrModerationVerified"] is False
+            and receipt["fixtureSha256"] == FIXTURE_SHA256
+            and receipt["scanReceiptSha256"] == SCAN_RECEIPT_SHA256
+            and receipt["paths"] == admission["paths"], "SYNTHETIC_CUSTODY_SCOPE_MISMATCH")
+
+    publisher = evidence["publisher_authority"]["IDENTITY"]
+    publisher_id = admission["publisherUniqueId"]
+    client = receipt["clientSubject"]
+    actors = [receipt[key] for key in ("sellerUid", "buyerUid", "moderatorUid")]
+    require(publisher["email"] == email(PUBLISHER) and publisher["uniqueId"] == publisher_id
+            and publisher.get("disabled", False) is False
+            and receipt["publisherUniqueId"] == publisher_id
+            and re.fullmatch(r"\d{21}", client)
+            and publisher_id not in RUNTIME_SUBJECTS
+            and client not in RUNTIME_SUBJECTS | {publisher_id}
+            and all(isinstance(uid, str) and 0 < len(uid) <= 128 and uid.strip() == uid for uid in actors)
+            and len(set(actors)) == 3 and not set(actors) & (RUNTIME_SUBJECTS | {client, publisher_id}),
+            "SYNTHETIC_TECHNICAL_IDENTITIES_NOT_DISTINCT")
+
+    starts, expires = receipt["startsAtMs"], receipt["expiresAtMs"]
+    grant = receipt["publisherGrantReadback"]
+    require(type(starts) is int and type(expires) is int and 0 < expires - starts <= 1_200_000
+            and receipt["limits"] == {"products": 1, "photos": 1, "signAttempts": 6,
+                                      "statusReads": 24, "requests": 20}
+            and (admission["mode"] == "rollback" or starts <= now_ms < expires),
+            "SYNTHETIC_REHEARSAL_WINDOW_OR_LIMITS_INVALID")
+    require(grant["publisherUniqueId"] == publisher_id
+            and grant["operator"] == receipt["operator"]
+            and isinstance(receipt["operatorGooglePrincipal"], str)
+            and re.fullmatch(r"user:[^@\s]+@[^@\s]+", receipt["operatorGooglePrincipal"])
+            and grant["caller"] == receipt["operatorGooglePrincipal"]
+            and grant["beforeEtag"] == evidence["publisher_authority"]["POLICY"]["etag"]
+            and isinstance(grant["afterEtag"], str) and bool(grant["afterEtag"])
+            and grant["afterEtag"] != grant["beforeEtag"]
+            and grant["permissions"] == ["iam.serviceAccounts.getAccessToken"]
+            and grant["startsAtMs"] == starts and grant["expiresAtMs"] == expires
+            and type(grant["observedAtMs"]) is int
+            and starts <= grant["observedAtMs"] <= now_ms and grant["observedAtMs"] < expires,
+            "SCOPED_PUBLISHER_AUTHORITY_NOT_VERIFIED")
+    references = receipt["evidenceSha256"]
+    files = receipt["evidenceFiles"]
+    require(set(references) == {"authenticatedIdentities", "publisherGrant", "authorization",
+                                "audit", "durableStop", "cleanup"}
+            and set(files) == set(references)
+            and all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value)
+                    and digest(private(Path(files[key]))) == value
+                    for key, value in references.items()),
+            "SYNTHETIC_CONTROL_EVIDENCE_REQUIRED")
+    return {"policy": COMMON_OPERATOR_POLICY, "receiptSha256": admission["custodySha256"],
+            "policyApprovalComment": COMMON_OPERATOR_APPROVAL, "expiresAtMs": expires,
+            "residualRisk": "COMMON_HUMAN_CONTROL_CAN_SELF_APPROVE"}
+
+
 def render(evidence, admission):
     publisher = evidence["publisher_records"]
     require(publisher == [{"email": email(PUBLISHER), "uniqueId": admission["publisherUniqueId"]}]
@@ -113,14 +192,12 @@ def main():
     approval = admission["cloudMutationApprovalComment"]
     require(re.fullmatch(r"[0-9]+", approval) and int(approval) > 7521477457
             and admission["mode"] == mode, "SEPARATE_EXACT_MUTATION_APPROVAL_REQUIRED")
-    custody_file = Path(admission["custodyReceipt"])
-    require(admission["accountableOperator"] == "Yasmin Parmar"
-            and admission["operatorAuthorityAndSeparationVerified"] is True
-            and digest(private(custody_file)) == admission["custodySha256"],
-            "OWNER_REVIEWED_CUSTODY_RECEIPT_REQUIRED")
     evidence_bytes = private(EVIDENCE)
     require(digest(evidence_bytes) == admission["evidenceSha256"], "RETAINED_EVIDENCE_HASH_MISMATCH")
-    policies = render(json.loads(evidence_bytes), admission)
+    evidence = json.loads(evidence_bytes)
+    custody = review_custody(admission, private(Path(admission["custodyReceipt"])), evidence,
+                             time.time_ns() // 1_000_000)
+    policies = render(evidence, admission)
     role = admission["role"]
     require(not (STATE / f"{mode}-attempt.json").exists(), "ATTEMPT_ALREADY_RECORDED")
     token = subprocess.run(["gcloud", "auth", "print-access-token", "--account", admission["iamActor"]],
@@ -181,11 +258,14 @@ def main():
             require(existing["name"] == role and existing.get("includedPermissions") == ["storage.objects.create"]
                     and not existing.get("deleted") and existing.get("stage") != "DISABLED", "REUSE_ROLE_MISMATCH")
         STATE.mkdir(mode=0o700, exist_ok=True)
-        save("apply-attempt.json", {"approval": approval, "role": role, "policies": policies})
+        save("apply-attempt.json", {"approval": approval, "role": role, "policies": policies,
+                                    "custody": custody})
         if admission["roleMode"] == "create":
             definition = {"title": "Bajuto Step05 Object Create",
                           "description": "Create the exact approved Step05 staging objects via conditional bucket bindings.",
                           "includedPermissions": ["storage.objects.create"], "stage": "GA"}
+            require(custody is None or time.time_ns() // 1_000_000 < custody["expiresAtMs"],
+                    "SYNTHETIC_REHEARSAL_WINDOW_EXPIRED")
             created = api(IAM + f"projects/{PROJECT}/roles", "POST",
                           {"roleId": role.rsplit("/", 1)[1], "role": definition})
             observed = api(role_url)
@@ -194,11 +274,14 @@ def main():
                     and observed.get("stage") == "GA" and not observed.get("deleted"), "CREATED_ROLE_READBACK_MISMATCH")
             save("created-role.json", observed)
         for key, pair in policies.items():
+            require(custody is None or time.time_ns() // 1_000_000 < custody["expiresAtMs"],
+                    "SYNTHETIC_REHEARSAL_WINDOW_EXPIRED")
             save(f"{key}-apply-intent.json", pair["after"])
             postwrite(key, pair["after"], api(bucket_url(key), "PUT", pair["after"]), "after")
     else:
         attempt = json.loads(private(STATE / "apply-attempt.json"))
-        require(attempt["role"] == role and attempt["policies"] == policies, "ROLLBACK_APPLY_SCOPE_MISMATCH")
+        require(attempt["role"] == role and attempt["policies"] == policies
+                and attempt.get("custody") == custody, "ROLLBACK_APPLY_SCOPE_MISMATCH")
         restore = {}
         for key in reversed(policies):
             pair = policies[key]

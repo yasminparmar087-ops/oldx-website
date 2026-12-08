@@ -2786,7 +2786,7 @@
         if (chatInputEl) {
             ['input', 'keyup', 'keydown'].forEach(eventType => {
                 chatInputEl.addEventListener(eventType, () => {
-                    if(!activeChatRoomId || !window.currentUser) return;
+                    if(document.body.dataset.oldxProduct==='true' || !activeChatRoomId || !window.currentUser) return;
                     
                     db.collection('chats').doc(activeChatRoomId).set({
                         [`typing_${window.currentUser.uid}`]: true
@@ -2794,7 +2794,7 @@
 
                     clearTimeout(window.typingTimer);
                     window.typingTimer = setTimeout(() => {
-                        if(activeChatRoomId && window.currentUser) {
+                        if(document.body.dataset.oldxProduct!=='true' && activeChatRoomId && window.currentUser) {
                             db.collection('chats').doc(activeChatRoomId).set({
                                 [`typing_${window.currentUser.uid}`]: false
                             }, { merge: true });
@@ -4191,7 +4191,9 @@
             currentFilterCat = catId;
             renderHomeCategories();
             if (restoreFocus) grid.querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
-            renderProducts(); 
+            if (grid?.dispatchEvent(new CustomEvent('oldx:product-category', {
+                detail: { category: catId }, cancelable: true
+            })) ?? true) renderProducts();
         }
 
         function legacyReadCopy(key) {
@@ -4316,6 +4318,7 @@
 
         // 🔥 FIXED RECENTLY VIEWED CACHE TO SYNC WITH FIREBASE DATABASE DELETION
         function renderRecentlyViewed() {
+            if (document.body.dataset.oldxProduct === 'true') return;
             const section = document.getElementById('recentlyViewedSection');
             const grid = document.getElementById('recentlyViewedGrid');
             if(!section || !grid) return;

@@ -3,9 +3,10 @@ export function confirmDeleteMessage(view,translate,remove){
 }
 
 // A button provides the same actions to keyboard and assistive technology.
-export function mountMessageActions({root,bubble,translate,hide,remove}){
+export function mountMessageActions({root,bubble,translate,hide,remove,disabled=false}){
  const view=root.defaultView,trigger=root.createElement('button'),actions=root.createElement('div');
  trigger.type='button';trigger.textContent='⋯';
+ trigger.disabled=disabled;
  trigger.setAttribute('aria-label',translate('market.chatOptions'));
  trigger.dataset.i18nAriaLabel='market.chatOptions';
  trigger.setAttribute('aria-expanded','false');
@@ -17,6 +18,7 @@ export function mountMessageActions({root,bubble,translate,hide,remove}){
   press=null;
  }
  function toggle(open){
+  if(trigger.disabled)return;
   actions.hidden=!open;trigger.setAttribute('aria-expanded',String(open));
   if(open)actions.firstElementChild.focus();else trigger.focus();
  }
@@ -33,7 +35,7 @@ export function mountMessageActions({root,bubble,translate,hide,remove}){
   if(event.key==='Escape'&&!actions.hidden){event.stopPropagation();toggle(false);}
  });
  bubble.addEventListener('pointerdown',event=>{
-  if(event.button!==0||event.target.closest('button')||!event.isPrimary)return;
+  if(trigger.disabled||event.button!==0||event.target.closest('button')||!event.isPrimary)return;
   stop();
   const {clientX:x,clientY:y,pointerId}=event;
   press={x,y,pointerId,timer:view.setTimeout(()=>{
@@ -47,7 +49,7 @@ export function mountMessageActions({root,bubble,translate,hide,remove}){
  for(const type of ['pointerup','pointercancel','pointerleave','lostpointercapture'])
   bubble.addEventListener(type,event=>{if(press?.pointerId===event.pointerId)stop();});
  bubble.addEventListener('contextmenu',event=>{
-  if(event.target.closest('button'))return;
+  if(trigger.disabled||event.target.closest('button'))return;
   event.preventDefault();stop();toggle(true);
  });
  bubble.append(trigger,actions);

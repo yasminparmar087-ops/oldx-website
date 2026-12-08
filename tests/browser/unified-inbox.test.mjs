@@ -47,3 +47,26 @@ test('retained Inbox viewer is read-only and clears late history when closed',as
   assert.equal(await page.locator('[data-thread-id]').count(),0);
  }finally{await page.close();}
 });
+
+test('trusted Inbox localizes empty and offline states without an extra page read',async()=>{
+ const context=await browser.newContext({viewport:{width:320,height:680}});
+ try{
+  const page=await context.newPage();
+  await page.goto(origin+'/tests/browser/fixtures/unified-inbox.html');
+  await page.evaluate(async()=>{
+   const {mountUnifiedInbox}=await import('/features/chat/unified-inbox-dom.mjs');
+   window.reads=0;
+   window.inbox=mountUnifiedInbox({enabled:true,loadPage:async()=>{
+    reads++;
+    return {status:200,body:{ok:true,snapshotId:'snapshot',items:[],nextCursor:null,totalUnread:0}};
+   }});
+   await inbox.setSession({uid:'user',sessionId:'session'});
+   document.dispatchEvent(new CustomEvent('oldx:locale-changed',{detail:{locale:'gu'}}));
+  });
+  const gu=(await import('../../features/i18n/catalogs/gu.mjs')).default;
+  await page.getByText(gu['market.inbox.empty'],{exact:true}).waitFor();
+  await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  await page.getByText(gu['market.product.offline'],{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.reads),1);
+ }finally{await context.close();}
+});

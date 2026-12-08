@@ -459,3 +459,24 @@ test('owner bootstrap restores only the existing private form with mobile locali
 test('existing owner binding exposes injected buyer flow and clears private details on page exit at 320px',async()=>{
  await page.setViewportSize({width:320,height:900});await page.evaluate(async()=>{const {configureProviderIntegration}=await import('/features/service-providers/service-preview.mjs');window.buyerCalls=[];window.__uiBinding=configureProviderIntegration({enabled:true,buyer:{makeRequestId:()=> 'browser-buyer-key',onPrivateDetail:value=>document.querySelector('#enquiryChosenDescription').textContent=value?.note??'',commands:{execute:(operation,body)=>{buyerCalls.push({operation,body});return {status:200,body:{ok:true,status:'created',enquiryId:'private-enquiry'}};}},reads:{enquiry:()=>({ok:true,kind:'enquiry',revision:0,value:{id:'private-enquiry',providerId:'sample-provider',service:'Plumber',status:'new',note:'PRIVATE browser sample',reply:''}})}}});__uiBinding.setSession({uid:'buyer',sessionId:'browser-buyer',revision:0,generation:1});__uiBinding.buyer.select({providerId:'sample-provider',services:['Plumber'],publicationGeneration:1});await __uiBinding.buyer.create({service:'Plumber',description:'PRIVATE browser sample',timing:'flexible'});await __uiBinding.buyer.load('private-enquiry',0);});assert.equal(await page.locator('#enquiryChosenDescription').textContent(),'PRIVATE browser sample');assert.equal((await page.locator('#results').textContent()).includes('PRIVATE'),false);assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),[]);await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));assert.equal(await page.locator('#enquiryChosenDescription').textContent(),'');assert.equal(await page.evaluate(()=>__uiBinding.buyer.snapshot().canRetry),false);
 });
+
+test('Provider share skips clipboard fallback after leaving the profile', async () => {
+  await page.goto(origin + '/service-preview.html#provider/p1');
+  await page.waitForFunction(() => document.querySelector('#profileLink').value.endsWith('#provider/p1'));
+  await page.evaluate(() => {
+    window.providerCopies = [];
+    Object.defineProperty(navigator, 'share', { configurable: true, value: () =>
+      new Promise((_, reject) => { window.rejectProviderShare = reject; }) });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true,
+      value: { writeText: async text => window.providerCopies.push(text) } });
+  });
+  await page.locator('#shareProfileLink').click();
+  await page.waitForFunction(() => typeof window.rejectProviderShare === 'function');
+  await page.locator('#providerTab').click();
+  await page.evaluate(async () => {
+    window.rejectProviderShare(new Error('Share unavailable'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  assert.deepEqual(await page.evaluate(() => window.providerCopies), []);
+  assert.equal(await page.locator('#profileLink').inputValue(), '');
+});

@@ -28,3 +28,35 @@ for(const kind of ['product','store'])for(const locale of ['gu','hi','en'])for(c
 });
 
 test('off-screen gallery defers bytes, coalesces visibility, preserves fresh revocation and Android fallback',async()=>{const context=await browser.newContext({viewport:{width:375,height:650}}),page=await context.newPage();try{await context.route('**/*',r=>new URL(r.request().url()).pathname==='/deferred'?r.fulfill({contentType:'text/html',body:'<!doctype html><div style="height:3000px"></div><div id="photos"></div>'}):r.continue());await page.goto(origin+'/deferred');await page.evaluate(async()=>{const {mountApprovedPhotoView}=await import('/features/media/approved-photo-view.mjs');window.meta=0;window.bytes=0;window.allowed=true;window.build=()=>mountApprovedPhotoView({enabled:true,container:document.getElementById('photos'),readManifest:async r=>{meta++;return allowed?{ok:true,parentId:r.parentId,parentRevision:1,photoRevision:1,photos:[{imageId:'image_12345678901234567890',derivativeId:'approved',version:1}]}:{ok:false};},readBytes:async()=>{bytes++;return {ok:true,bytes:Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6FQAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0)),headers:{'Content-Type':'image/png'}};}});window.gallery=build();gallery.setScope({kind:'product',parentId:'hidden',expectedParentRevision:1});});await page.waitForTimeout(100);assert.deepEqual(await page.evaluate(()=>[meta,bytes]),[0,0]);await page.evaluate(()=>{gallery.setScope(null);window.scrollTo(0,3000);});await page.waitForTimeout(50);assert.deepEqual(await page.evaluate(()=>[meta,bytes]),[0,0]);await page.evaluate(()=>gallery.setScope({kind:'product',parentId:'shown',expectedParentRevision:1}));await page.waitForFunction(()=>document.querySelector('#photos img')?.naturalWidth>0);assert.deepEqual(await page.evaluate(()=>[meta,bytes]),[2,1]);await page.evaluate(()=>{for(let i=0;i<5;i++)gallery.setScope({kind:'product',parentId:'shown',expectedParentRevision:1});});assert.deepEqual(await page.evaluate(()=>[meta,bytes]),[2,1]);await page.evaluate(()=>{allowed=false;gallery.refresh();});await page.waitForFunction(()=>!document.querySelector('#photos img'));assert.equal(await page.evaluate(()=>bytes),1);await page.evaluate(()=>{gallery.destroy();window.IntersectionObserver=undefined;allowed=true;gallery=build();gallery.setScope({kind:'store',parentId:'native-fallback',expectedParentRevision:1});});await page.waitForFunction(()=>document.querySelector('#photos img')?.naturalWidth>0);assert.equal(await page.evaluate(()=>bytes),2);}finally{await context.close();}});
+
+test('approved photo retry repeats only the current bounded publication read',async()=>{
+ const context=await browser.newContext({viewport:{width:320,height:680}});
+ try{
+  await context.route('**/*',route=>new URL(route.request().url()).pathname==='/retry-photo'
+   ?route.fulfill({contentType:'text/html',body:'<!doctype html><div id="photos"></div>'}):route.continue());
+  const page=await context.newPage();
+  await page.goto(origin+'/retry-photo');
+  await page.evaluate(async()=>{
+   const {mountApprovedPhotoView}=await import('/features/media/approved-photo-view.mjs');
+   window.calls=[];window.ready=false;
+   const bytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6FQAAAABJRU5ErkJggg=='),c=>c.charCodeAt(0));
+   window.gallery=mountApprovedPhotoView({enabled:true,container:document.getElementById('photos'),
+    readManifest:async scope=>{calls.push(scope);return ready?{ok:true,parentId:'target',parentRevision:2,photoRevision:1,
+     photos:[{imageId:'image_12345678901234567890',derivativeId:'approved',version:1}]}:{ok:false};},
+    readBytes:async()=>({ok:true,bytes,headers:{'Content-Type':'image/png'}})});
+   gallery.setScope({kind:'product',parentId:'target',expectedParentRevision:2});
+  });
+  const retry=page.locator('#photos button');
+  await retry.waitFor();
+  assert.equal(await page.locator('#photos img').count(),0);
+  await page.evaluate(()=>ready=true);
+  await retry.click();
+  await page.waitForFunction(()=>document.querySelector('#photos img')?.naturalWidth>0);
+  assert.equal(await retry.isVisible(),false);
+  const calls=await page.evaluate(()=>window.calls);
+  assert.deepEqual(calls,Array.from({length:3},()=>({kind:'product',parentId:'target',expectedParentRevision:2})));
+  await page.evaluate(()=>gallery.setScope(null));
+  assert.equal(await retry.isVisible(),false);
+  assert.equal(await page.locator('#photos img').count(),0);
+ }finally{await context.close();}
+});

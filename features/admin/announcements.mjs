@@ -51,7 +51,12 @@ export function mountAdminAnnouncements({root=document,enabled=false,auth,fetchI
    }
    const request=new AbortController();
    previewRequest=request;
-   try{await client.request('notifications.preview',input,{signal:request.signal});}
+   try{
+    const result=await client.request('notifications.preview',input,{signal:request.signal});
+    if(typeof result.requestId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(result.requestId)||
+       typeof result.confirmation!=='string'||result.confirmation.length>512||
+       !/^[-\w]+\.[-\w]+$/.test(result.confirmation))throw Error('Invalid recipient preview');
+   }
    catch{if(previewRequest===request)status.textContent='Recipient verification unavailable.';return;}
    if(previewRequest!==request)return;
   }

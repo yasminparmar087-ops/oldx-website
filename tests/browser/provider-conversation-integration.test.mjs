@@ -72,7 +72,12 @@ for(const locale of ['gu','hi','en'])test('Provider privacy controls use scoped 
    observe(user);await binding.setSession(session);
    window.logoutFixture=()=>{auth.currentUser=null;observe(null);return binding.setSession(session);};
   },locale);
-  const label=(await import('../../features/i18n/catalogs/'+locale+'.mjs')).default['market.provider.hideMessage'];
+  const translations=(await import('../../features/i18n/catalogs/'+locale+'.mjs')).default;
+  const label=translations['market.provider.hideMessage'];
+  const trigger=page.getByRole('button',{name:translations['market.chatOptions'],exact:true});
+  await page.locator('#messages li').first().dispatchEvent('pointerdown',{
+   button:0,pointerId:1,pointerType:'touch',isPrimary:true,clientX:10,clientY:10
+  });
   await page.getByRole('button',{name:label}).first().click();
   await page.waitForFunction(()=>binding.model.snapshot().canRetry);
   assert.equal(await page.locator('#messages').textContent(),'');
@@ -106,10 +111,12 @@ for(const locale of ['gu','hi','en'])test('Provider privacy controls use scoped 
   assert.equal(await page.locator('#draftForm').isVisible(),true);
   const remove=page.getByRole('button',{name:catalog['market.provider.deleteMessageForEveryone'],exact:true});
   if(locale==='gu'){
-   assert.equal(await remove.count(),1);
+   assert.equal(await remove.count(),0);
+   await trigger.last().press('Enter');
    page.once('dialog',dialog=>dialog.dismiss());
    await remove.click();
    assert.equal(await page.evaluate(()=>deleteCalls.length),0);
+   await trigger.last().press('Enter');
    page.once('dialog',dialog=>dialog.accept());
    await remove.click();
    await page.waitForFunction(()=>deleteCalls.length===1&&binding.model.snapshot().status==='ready');

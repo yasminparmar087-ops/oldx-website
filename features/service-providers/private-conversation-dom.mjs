@@ -1,4 +1,4 @@
-import {confirmDeleteMessage} from '../chat/message-actions.mjs';
+import {mountMessageActions} from '../chat/message-actions.mjs';
 import {createServiceConversationIntegration} from './conversation-integration.mjs';
 import {createProviderPrivateIntegration} from './private-integration.mjs';
 import {parseSampleConversationRoute} from './preview-conversation.mjs';
@@ -36,18 +36,11 @@ export function mountProviderConversation({root=document,enabled=false,audience=
    text.textContent=event.text??translate('inbox.state.'+event.status.replaceAll('-','_'));
    li.append(actor,text);
    if(textMessaging&&messaging.visibilityEnabled===true){
-    const addAction=(key,work)=>{
-     const button=root.createElement('button');button.type='button';button.className='secondary';
-     button.textContent=translate(key);button.disabled=blocked;
-     button.addEventListener('click',work);li.append(button);
-    };
-    addAction('market.provider.hideMessage',()=>afterMutation(()=>model.hideMessage(event.sequence)));
-    if(messaging.deleteForEveryoneEnabled===true&&event.actor===value.thread.role){
-     addAction('market.provider.deleteMessageForEveryone',()=>{
-      if(selected===value)return confirmDeleteMessage(view,translate,
-       ()=>afterMutation(()=>model.deleteMessageForEveryone(event.sequence)));
-     });
-    }
+    const inThread=work=>()=>{if(li.isConnected&&selected===value)return afterMutation(work);};
+    mountMessageActions({root,bubble:li,translate,disabled:blocked,
+     hide:inThread(()=>model.hideMessage(event.sequence)),
+     remove:messaging.deleteForEveryoneEnabled===true&&event.actor===value.thread.role
+      ?inThread(()=>model.deleteMessageForEveryone(event.sequence)):undefined});
    }
    messages.append(li);
   }

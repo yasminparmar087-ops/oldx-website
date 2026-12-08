@@ -407,16 +407,22 @@ function navigate(hash, restoreResult = false) {
 async function shareCurrentProfile(copyOnly) {
   if (!currentProfile || !$("profileLink").value) return;
   const revision = routeRevision;
-  const data = { title: t("previewShareTitle", { name: currentProfile.displayName }),
+  const profile = currentProfile;
+  const data = { title: t("previewShareTitle", { name: profile.displayName }),
     text: t("previewShareText"), url: $("profileLink").value };
+  const current = () => revision === routeRevision && currentProfile === profile &&
+    $("profileLink").value === data.url;
   $("copyProfileLink").disabled = $("shareProfileLink").disabled = true;
   $("profileShareStatus").textContent = t("previewSharePending");
   const result = await shareProviderLink(data, {
     share: !copyOnly && typeof navigator.share === "function" ? value => navigator.share(value) : undefined,
     writeText: navigator.clipboard && typeof navigator.clipboard.writeText === "function"
-      ? value => navigator.clipboard.writeText(value) : undefined
+      ? value => {
+        if (!current()) throw new Error("Provider profile changed");
+        return navigator.clipboard.writeText(value);
+      } : undefined
   });
-  if (revision !== routeRevision || !currentProfile) return;
+  if (!current()) return;
   feedbackKey = result.ok ? (result.method === "clipboard" ? "previewLinkCopied" : "previewShareOpened")
     : result.code === "SHARE_CANCELLED" ? "previewShareCancelled" : "previewShareUnavailable";
   $("profileShareStatus").textContent = t(feedbackKey);

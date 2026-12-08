@@ -148,3 +148,62 @@ test('Admin V1.2 workspace previews in-app text at mobile and desktop widths wit
   assert.deepEqual(external,[]);
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 });
+
+test('Admin single recipient preview requires an exact server confirmation shape',async()=>{
+ const server=await startPreviewServer([]);
+ let browser;
+ try{
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox']});
+  const page=await browser.newPage({viewport:{width:320,height:820}});
+  page.setDefaultTimeout(5000);
+  const origin='http://127.0.0.1:'+server.address().port;
+  const html=await readFile(new URL('../../admin.html',import.meta.url),'utf8');
+  await page.route('**/*',route=>{
+   const url=new URL(route.request().url());
+   if(url.origin!==origin)return route.abort();
+   if(url.pathname==='/verified-recipient-test')return route.fulfill({contentType:'text/html',
+    body:html.replace(/<script[^>]*>[\s\S]*?<\/script>/g,'')});
+   return route.continue();
+  });
+  await page.goto(origin+'/verified-recipient-test');
+  await page.evaluate(async()=>{
+   const {mountAdminWorkspace}=await import('/features/admin/workspace.mjs');
+   const user={uid:'owner',getIdToken:async()=>'fixture.owner.token'};
+   const auth={app:{options:{projectId:'oldx-staging'}},currentUser:user,onIdTokenChanged(fn){
+    queueMicrotask(()=>fn(user));return ()=>{};
+   }};
+   window.returnConfirmation=false;
+   window.previewRequests=0;
+   mountAdminWorkspace({auth,flags:{notifications:true},fetchImpl:async url=>{
+    const preview=url.includes('/preview');
+    if(preview)previewRequests++;
+    return new Response(JSON.stringify({ok:true,data:preview
+     ?(returnConfirmation?{requestId:'review-id',confirmation:'payload.signature'}:{})
+     :{items:[]}}),{status:200});
+   }});
+  });
+  await page.getByRole('navigation',{name:'Quick navigation'}).getByRole('button',{name:'Notifications'}).click();
+  const form=page.locator('#notificationComposer');
+  await form.getByLabel('Send to').selectOption('single');
+  await form.getByLabel('Verified recipient ID').fill('recipient');
+  await form.getByLabel('Title').fill('Notice');
+  await form.getByLabel('Message').fill('Staging fixture');
+  await form.getByRole('button',{name:'Preview notification'}).click();
+  await form.getByText('Recipient verification unavailable.').waitFor();
+  assert.equal(await page.evaluate(()=>previewRequests),1);
+  assert.equal(await page.locator('#notificationPreview').isVisible(),false);
+  await page.evaluate(()=>returnConfirmation=true);
+  await form.getByRole('button',{name:'Preview notification'}).click();
+  await page.locator('#notificationPreview[open]').waitFor();
+  assert.equal(await page.locator('#notificationPreview').getByRole('button',{name:'Send notification'}).isDisabled(),true);
+  await page.locator('#notificationPreview').getByRole('button',{name:'Edit'}).click();
+  await page.setViewportSize({width:1280,height:820});
+  const menu=page.locator('#adminSidebar nav');
+  const sections=['dashboard','users','products','stores','services','reports','notifications','privacy','audit','settings'];
+  assert.equal(await menu.locator('button').count(),sections.length);
+  for(const section of sections){
+   await menu.locator('[data-admin-go="'+section+'"]').click();
+   assert.deepEqual(await page.locator('[data-admin-active]').evaluateAll(nodes=>nodes.map(node=>node.dataset.adminView)),[section]);
+  }
+ }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
+});

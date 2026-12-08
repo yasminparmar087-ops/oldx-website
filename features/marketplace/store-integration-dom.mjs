@@ -41,10 +41,15 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
  const catalogueGrid=root.createElement('div');
  catalogueGrid.id='trustedCatalogueGrid';
  catalogueGrid.className='grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3';
- if(catalogueCategory)for(const id of ['',...STORE_CATEGORY_IDS]){
-  const option=root.createElement('option'),key=id?'store.category.'+id:'store.all';
-  option.value=id;option.dataset.i18n=key;option.textContent=translate(key);
-  catalogueCategory.append(option);
+ if(catalogueCategory){
+  const original=[...catalogueCategory.childNodes];
+  catalogueCategory.replaceChildren();
+  restore.push(()=>catalogueCategory.replaceChildren(...original));
+  for(const id of ['',...STORE_CATEGORY_IDS]){
+   const option=root.createElement('option'),key=id?'store.category.'+id:'store.all';
+   option.value=id;option.dataset.i18n=key;option.textContent=translate(key);
+   catalogueCategory.append(option);
+  }
  }
  function renderCatalogue(state){
   catalogueGrid.replaceChildren();
@@ -184,7 +189,26 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
    :'market.store.shareManual');
   if(!result.ok&&shareLink){shareLink.value=link.url;shareLink.hidden=false;shareLink.focus();shareLink.select();}
  },true);
- async function route(){const hash=view.location.hash;if(hash==='#store'||/^#store-[A-Za-z0-9_-]{1,100}$/.test(hash)){$('storePage').style.display='block';for(const id of ['homeView','sellWizardPage','productDetailView','fullChatPage'])if($(id))$(id).style.display='none';}if(hash==='#store'){revision++;model.changeScope();const ownerSession=model.snapshot().authenticated;$('storeFormWrap').style.display=ownerSession?'block':'none';$('storePublicWrap').style.display='none';if(ownerSession){view.renderStoreCategoryChoices?.();await model.loadOwner();}}else if(/^#store-[A-Za-z0-9_-]{1,100}$/.test(hash)){revision++;$('storeFormWrap').style.display='none';$('storePublicWrap').style.display='block';return model.open(hash.slice(7));}}
+ async function route(){
+  const hash=view.location.hash,ownerRoute=hash==='#store';
+  if(!ownerRoute&&!/^#store-[A-Za-z0-9_-]{1,100}$/.test(hash))return;
+  $('storePage').style.display='block';
+  for(const id of ['homeView','sellWizardPage','productDetailView','fullChatPage','profilePage','productSkeletonSlide','fullEditPage']){
+   if($(id))$(id).style.display='none';
+  }
+  revision++;
+  if(ownerRoute){
+   model.changeScope();
+   const ownerSession=model.snapshot().authenticated;
+   $('storeFormWrap').style.display=ownerSession?'block':'none';
+   $('storePublicWrap').style.display='none';
+   if(ownerSession){view.renderStoreCategoryChoices?.();await model.loadOwner();}
+  }else{
+   $('storeFormWrap').style.display='none';
+   $('storePublicWrap').style.display='block';
+   return model.open(hash.slice(7));
+  }
+ }
  for(const type of managedRoutes?[]:['hashchange','popstate'])listen(view,type,event=>{if(view.location.hash==='#store'||view.location.hash.startsWith('#store-')){event.stopImmediatePropagation();route();}else {$('storePage').style.display='none';model.changeScope();}},true);listen(view,'pagehide',()=>{exiting=true;revision++;model.clear();});
  const api=Object.freeze({model,discover:options=>model.discover(options),restoreRoute:route,open(id){options.beforeNavigate?.();if(!/^[A-Za-z0-9_-]{1,100}$/.test(id))return;view.history.pushState(view.history.state,'',view.location.pathname+view.location.search+'#store-'+id);return route();},async setSession(value){exiting=false;photoSession=value?.uid&&value?.sessionId?{uid:value.uid,sessionId:value.sessionId}:null;revision++;model.setSession(value);if(!model.snapshot().authenticated)$('storeFormWrap').style.display='none';if(!managedRoutes)return route();},destroy(){directionsLocaleVersion++;directions?.destroy();locationConsent?.destroy();directionsAnchor.remove();exiting=true;photoWorkflow?.setScope(null);publicPhotoView?.clear();ownedWorkflow?.destroy();ownedPhotoView?.destroy();revision++;listeners.forEach(fn=>fn());model.clear();restore.forEach(fn=>fn());$('trustedStoreControls').hidden=true;if($('trustedDirectoryNext'))$('trustedDirectoryNext').hidden=true;$('trustedStoreNext').hidden=true;$('trustedStoreStatus').hidden=true;mounts.delete(root);}});mounts.set(root,api);return api;
 }

@@ -529,6 +529,7 @@ test('opt-in Product host opens Sell through the existing wizard and saves throu
 test('trusted Product Chat offers long-press and keyboard message privacy with scoped unblock',async()=>{
  const {context,page,remote}=await fixture(320,'gu');
  try{
+  await page.addStyleTag({content:'#fullChatPage{flex-direction:column}#fullChatPage .hidden{display:none}'});
   await page.evaluate(async()=>{
    binding.destroy();
    const {mountProductIntegration}=await import('/features/marketplace/product-integration-dom.mjs');
@@ -551,11 +552,21 @@ test('trusted Product Chat offers long-press and keyboard message privacy with s
    await binding.setSession({uid:'buyer',sessionId:'privacy-session'});
    await binding.navigate('thread','privacy');
   });
+  assert.equal(await page.locator('#chatSellerName').textContent(),'market.product.conversation');
+  for(const id of ['chatSellerPhoto','chatOnlineDot','chatUserStatus']){
+   assert.equal(await page.locator('#'+id).isVisible(),false);
+  }
   const received=page.locator('#fullChatMessages [data-sender-role=seller]');
   await received.getByRole('button',{name:'market.chatOptions'}).press('Enter');
   assert.equal(await received.getByRole('button',{name:'market.provider.deleteMessageForEveryone'}).count(),0);
   await received.getByRole('button',{name:'market.provider.hideMessage'}).press('Escape');
-  const sent=page.getByText('Sent text',{exact:true}),box=await sent.boundingBox();
+  const sent=page.getByText('Sent text',{exact:true});
+  await sent.scrollIntoViewIfNeeded();
+  const box=await sent.boundingBox();
+  assert.equal(await sent.evaluate(node=>{
+   const rect=node.getBoundingClientRect();
+   return document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)===node;
+  }),true);
   await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
   await page.mouse.down();
   const remove=page.getByRole('button',{name:'market.provider.deleteMessageForEveryone'});
@@ -847,5 +858,48 @@ test('Privacy V1 profile cancels an owned request and downloads private bytes af
   assert.deepEqual(await page.evaluate(()=>privacyCalls),['list','cancel','list','fresh:export','download']);
   await page.evaluate(()=>privacy.setSession(null));
   assert.equal(await page.locator('#accountDataRequests li').count(),0);
+ }finally{await context.close();}
+});
+
+test('trusted category and recent cards reuse the Product port and Store navigation hides Profile',async()=>{
+ const {context,page}=await fixture(320,'gu');
+ try{
+  const html=slice('function filterCat(catId)', 'function legacyReadCopy(');
+  await page.addScriptTag({content:'let currentFilterCat="all",legacyRenders=0; function renderHomeCategories(){} function renderProducts(){legacyRenders++;}'+html});
+  await page.evaluate(async()=>{
+   document.body.insertAdjacentHTML('beforeend','<div id="homeCatGrid"><button type="button" onclick="filterCat(\'cars\')">Cars</button></div><section id="recentlyViewedSection"><div id="recentlyViewedGrid"></div></section><section id="profilePage">Private profile</section>');
+   binding.destroy();
+   const {mountProductIntegration}=await import('/features/marketplace/product-integration-dom.mjs');
+   const product={id:'selected',kind:'product',revision:1,title:'Recently viewed car',description:'Public',category:'cars',locationLabel:'Area',basePrice:100,isSold:false,storeId:null};
+   window.categoryCalls=[];
+   window.includeRecent=true;
+   window.binding=mountProductIntegration({enabled:true,readPhotoReferences:async()=>[],ports:{
+    list:async body=>{categoryCalls.push(body.category);return {ok:true,items:includeRecent?[product]:[],nextCursor:null};},
+    detail:async()=>({ok:true,profile:product})
+   }});
+   await binding.navigate('home');
+  });
+  await page.getByRole('button',{name:'Cars',exact:true}).click();
+  await page.waitForFunction(()=>categoryCalls.join(',')===',cars');
+  assert.equal(await page.evaluate(()=>legacyRenders),0);
+  await page.locator('#productGrid [data-product-id]').click();
+  await page.waitForFunction(()=>binding.model.snapshot().detail?.id==='selected');
+  await page.evaluate(()=>binding.navigate('home'));
+  await page.locator('#recentlyViewedGrid button').waitFor();
+  assert.match(await page.locator('#recentlyViewedGrid').textContent(),/Recently viewed car/);
+  await page.evaluate(()=>{includeRecent=false;return binding.navigate('search');});
+  assert.equal(await page.locator('#recentlyViewedSection').isVisible(),false);
+  await page.evaluate(async()=>{
+   const {mountStoreIntegration}=await import('/features/marketplace/store-integration-dom.mjs');
+   window.storeOptions={enabled:true,ports:{},readPhotoReferences:async()=>[]};
+   window.store=mountStoreIntegration(storeOptions);
+   document.getElementById('profilePage').style.display='block';
+   await store.open('public-store');
+   store=mountStoreIntegration(storeOptions);
+  });
+  assert.equal(await page.locator('#profilePage').isVisible(),false);
+  const options=await page.locator('#trustedCatalogueCategory option').evaluateAll(nodes=>nodes.map(node=>node.value));
+  assert.ok(options.length>1);
+  assert.equal(new Set(options).size,options.length);
  }finally{await context.close();}
 });

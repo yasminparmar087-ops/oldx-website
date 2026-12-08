@@ -40,13 +40,13 @@ function renderStoreCard({store,category,labels,url,filename,city=''}) {
 }
 
 // The caller supplies only a Store accepted by the opt-in public read.
-export function buildPublicStoreCard({store,category,caption,pageUrl,origin}={}) {
+export function buildPublicStoreCard({store,category,caption,pageUrl,origin,canonical=false}={}) {
   const invalid={ok:false,code:'INVALID_STORE_CARD'};
   if(store?.kind!=='store'||typeof store.id!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(store.id)||
     !Number.isSafeInteger(store.revision)||store.revision<1||!safeText(store.name,120)||
     !safeText(category,160)||!safeText(caption,160))return invalid;
   try {
-    const link=buildPublicStoreLink({pageUrl,origin,storeId:store.id});
+    const link=buildPublicStoreLink({pageUrl,origin,storeId:store.id,canonical});
     if(!link.ok)return invalid;
     return renderStoreCard({store,category,labels:{badge:'OLDX',caption},url:link.url,filename:`oldx-store-${store.id}.svg`});
   } catch {return invalid;}

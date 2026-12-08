@@ -12,6 +12,7 @@ const mounts=new WeakMap();
 export function mountStoreIntegration({root=document,enabled=false,ports,getCategory,getCategories,readPhotoReferences,photoWorkflow:injectedWorkflow,media,share,onProduct=()=>{},translate=key=>key,managedRoutes=false,...options}={}){
  mounts.get(root)?.destroy();if(!enabled)return Object.freeze({destroy(){}});const $=id=>root.getElementById(id),view=root.defaultView,listeners=[],restore=[];let revision=0,storeSaveRevision=null,photos=[],loadedCategories=null,photoSession=null,exiting=false;
  let directionsLocaleVersion=0;
+ const canonicalShare=options.canonicalStoreSharingEnabled===true;
  const directionsAnchor=root.createElement('a');
  directionsAnchor.className='oldx-public-card min-h-11';
  const readPublicLocation=options.readPublicLocation??(options.publicLocationEnabled===true&&typeof ports?.detail==='function'
@@ -134,7 +135,7 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
   if(cardButton.disabled)return;
   const state=model.snapshot(),scope=revision,href=view.location.href,store=state.store;
   const category=store?.category?translate('store.category.'+store.category):'';
-  const card=buildPublicStoreCard({store,category,caption:translate('market.store.cardCaption'),pageUrl:href,origin:view.location.origin});
+  const card=buildPublicStoreCard({store,category,caption:translate('market.store.cardCaption'),pageUrl:href,origin:view.location.origin,canonical:canonicalShare});
   const current=()=>{const latest=model.snapshot().store;return scope===revision&&href===view.location.href&&
    !!latest&&latest.id===store?.id&&latest.revision===store?.revision;};
   cardButton.disabled=true;
@@ -163,9 +164,9 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
   event.preventDefault();event.stopImmediatePropagation();
   const {store}=model.snapshot(),scope=revision;
   if(!store||shareButton.disabled)return;
-  const link=buildPublicStoreLink({pageUrl:view.location.href,origin:view.location.origin,storeId:store.id});
+  const link=buildPublicStoreLink({pageUrl:view.location.href,origin:view.location.origin,storeId:store.id,canonical:canonicalShare});
   if(!link.ok)return;
-  if(typeof share==='function')return share({storeId:store.id,title:store.name,relativeUrl:'#store-'+store.id});
+  if(typeof share==='function')return share({storeId:store.id,title:store.name,relativeUrl:canonicalShare?new URL(link.url).pathname:'#store-'+store.id});
   const current=()=>{
    const latest=model.snapshot().store;
    return !exiting&&scope===revision&&view.location.hash==='#store-'+store.id&&

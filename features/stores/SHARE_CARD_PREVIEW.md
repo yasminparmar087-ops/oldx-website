@@ -47,10 +47,10 @@ media viewer. Future exports need a vetted city field and a publication-scoped
 photo snapshot. The existing QR encoder is Provider-specific and uses a Node
 npm import. There is no Store-compatible browser QR path in the static build.
 
-Store links are still fragment-based. No Store-specific Open Graph metadata is
-served by the static shell. Reliable social previews need an approved crawlable
-Store route that renders only current public metadata, denies withdrawn Stores
-and applies the approved public image/cache policy. No live crawler behavior
-was verified.
+## Smart Store Sharing source
 
-Minimum routing contract for approval: a same-origin non-fragment Store path on Pages, served by the existing trusted backend through an approved boundary. The initial HTML must use the accepted public Store projection for canonical URL and Open Graph tags. Return a safe unavailable response after withdrawal and ensure cache expiry or invalidation. Keep the current deep link for app navigation.
+The [Store share Fetch handler](../../functions/staging-marketplace/store-share-handler.mjs) renders `GET /stores/<storeId>` without client JavaScript. It uses the existing rate-limited public Store detail and approved media ports. The Open Graph and Twitter metadata use the public Store name, category, location label and description. The 1200×630 JPEG combines the exact V3.8 Bajuto artwork with the currently released Store photo and public labels. The bundled Noto fonts are server assets for Gujarati and Devanagari text. The static browser bundle continues to exclude the server code and assets.
+
+Mount both the canonical path and `/stores/<storeId>/preview-<storeRevision>-<photoRevision>.jpg` on the approved same HTTPS origin. Inject the existing public runtime as `publicRuntime` and the existing Marketplace media binding as `media`. Keep `enabled` false until that host, routing, guest rate enforcement and media acceptance are approved. Set `canonicalStoreSharingEnabled: true` on the existing Store host options only after both public paths have passed hosted acceptance. The app's established fragment link remains the browse destination and the share fallback before opt-in.
+
+The image path uses public revisions and no media credential, private provider identifier, or signed URL. The server verifies the release before reading the approved derivative and again before sending the raster, with no-store responses and no source metadata copied into the image. An unpublished or withdrawn Store receives an empty unavailable response with no social metadata. An approved public Store without a released photo receives a text-only preview. Third-party platforms can retain previously fetched previews, so hosted acceptance must check crawler behavior and refresh expectations. Product and Production remain OFF.

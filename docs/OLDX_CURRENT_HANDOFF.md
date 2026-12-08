@@ -1,5 +1,9 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 8 Dec 2026 — Step07 Smart Store Sharing source
+
+The default-off Store share handler renders canonical `/stores/<storeId>` HTML from the existing trusted public Store projection. Its revision-bound social JPEG uses only the approved public Store derivative, public metadata, and the exact V3.8 Bajuto logo. Current publication and media approval are checked before delivery. Withdrawn Stores expose no metadata or photo, and a Store without a released image receives a text-only preview. The storefront switches to the crawlable URL only when its existing host explicitly enables the option. Hosted route, rate enforcement, accepted media bindings, and crawler behavior remain gated. [Activation and evidence contract](../features/stores/SHARE_CARD_PREVIEW.md#smart-store-sharing-source)
+
 ## 8 Dec 2026 — Steps06–12 consolidated source checkpoint
 
 Started at verified GitHub HEAD `d830306ebf67a5099d2fa97571658773155b2494`. The approved customer V3.8 reference matched SHA-256 `86aead48f173a4cc67ba50f1cb19d9dbc61e0654203570419a11aac029af92f2`. Admin V1.2 matched Git blob `6224ea768231859e9aefef9b02fd95e5d80ee806`. The owner-approved reference files and logo were preserved. The browser checks below use loopback fixtures and injected ports. They establish local behavior only.

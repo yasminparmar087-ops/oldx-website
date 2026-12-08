@@ -189,3 +189,35 @@ test('Store photo-read single-flight blocks duplicate Submit and stale account-s
   assert.equal(await page.locator('#saveStoreBtn').isDisabled(),true);
  }finally{await context.close();}
 });
+
+test('Store sharing opts into canonical social links without changing the storefront route',async()=>{
+ const context=await browser.newContext({viewport:{width:375,height:820}});
+ try{
+  const start=source.indexOf('<section id="storePage"'),end=source.indexOf('</section>',start)+10;
+  await context.route('**/*',route=>{
+   const url=new URL(route.request().url());
+   if(url.origin!==origin)return route.abort();
+   if(url.pathname==='/canonical-share-fixture')return route.fulfill({contentType:'text/html',
+    body:'<!doctype html><style>[hidden]{display:none!important}</style>'+source.slice(start,end)});
+   return route.continue();
+  });
+  const page=await context.newPage();
+  await page.goto(origin+'/canonical-share-fixture');
+  await page.evaluate(async()=>{
+   const {mountStoreIntegration}=await import('/features/marketplace/store-integration-dom.mjs');
+   window.sharedLinks=[];
+   const store={id:'public-store',kind:'store',name:'Bajuto Store',revision:1,description:'Public',
+    category:'bikes',locationLabel:'Ahmedabad'};
+   const binding=mountStoreIntegration({enabled:true,canonicalStoreSharingEnabled:true,
+    ports:{detail:async()=>({ok:true,profile:store}),list:async()=>({ok:true,items:[],nextCursor:null})},
+    share:input=>sharedLinks.push(input)});
+   await binding.open(store.id);
+   history.replaceState(null,'','?private=discard'+location.hash);
+  });
+  await page.locator('#storeShareTopBtn').click();
+  assert.deepEqual(await page.evaluate(()=>sharedLinks),[
+   {storeId:'public-store',title:'Bajuto Store',relativeUrl:'/stores/public-store'}
+  ]);
+  assert.equal(await page.evaluate(()=>location.hash),'#store-public-store');
+ }finally{await context.close();}
+});

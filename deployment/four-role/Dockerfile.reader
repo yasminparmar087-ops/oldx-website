@@ -16,6 +16,7 @@ COPY --chown=65532:65532 --chmod=0555 ["features/service-providers/provider-publ
 COPY --chown=65532:65532 --chmod=0555 ["features/service-providers/provider-public-profile.mjs", "/app/features/service-providers/provider-public-profile.mjs"]
 COPY --chown=65532:65532 --chmod=0555 ["features/service-providers/service-selections.mjs", "/app/features/service-providers/service-selections.mjs"]
 COPY --chown=65532:65532 --chmod=0555 ["features/shared/bounded-read.mjs", "/app/features/shared/bounded-read.mjs"]
+COPY --chown=65532:65532 --chmod=0555 ["features/stores/marketing-consent.mjs", "/app/features/stores/marketing-consent.mjs"]
 COPY --chown=65532:65532 --chmod=0555 ["features/stores/store-catalogue.mjs", "/app/features/stores/store-catalogue.mjs"]
 COPY --chown=65532:65532 --chmod=0555 ["functions/staging-marketplace/c2-lifecycle-stage-controller.mjs", "/app/functions/staging-marketplace/c2-lifecycle-stage-controller.mjs"]
 COPY --chown=65532:65532 --chmod=0555 ["functions/staging-marketplace/c2-website-mediation.mjs", "/app/functions/staging-marketplace/c2-website-mediation.mjs"]

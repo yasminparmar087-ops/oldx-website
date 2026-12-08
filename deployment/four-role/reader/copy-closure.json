@@ -15,6 +15,7 @@
     "features/service-providers/provider-public-profile.mjs",
     "features/service-providers/service-selections.mjs",
     "features/shared/bounded-read.mjs",
+    "features/stores/marketing-consent.mjs",
     "features/stores/store-catalogue.mjs",
     "functions/staging-marketplace/c2-lifecycle-stage-controller.mjs",
     "functions/staging-marketplace/c2-website-mediation.mjs",

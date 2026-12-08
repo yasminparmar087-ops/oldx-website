@@ -19,7 +19,11 @@ const call=(port,path,method='GET')=>new Promise((resolve,reject)=>{
 });
 test('four-role actual V8 graph + exact COPY/ignore/lock/image policy',async()=>{
  const report=await auditFourRoles({root});assert.equal(report.passed,true,JSON.stringify(report.matrix.map(x=>[x.role,x.errors])));
- for(const role of report.matrix){assert.equal(role.sourceImports,84);assert.equal(role.copyInputs,87+BUILD_CHECKS.length+1);}
+ for(const role of report.matrix){
+  assert.equal(role.sourceImports,85);
+  assert.equal(role.copyInputs,88+BUILD_CHECKS.length+1);
+  assert.ok(role.sourceFiles.some(({file})=>file==='features/stores/marketing-consent.mjs'));
+ }
 });
 test('aggregate every missing relative import, side effect and re-export',async()=>{
  const fixture=resolve(temp,'missing');const file=resolve(fixture,entrypoint('mediator'));await mkdir(dirname(file),{recursive:true});

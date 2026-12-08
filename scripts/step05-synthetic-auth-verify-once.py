@@ -2,7 +2,6 @@
 """Owner-only authentication and point-read verification for three existing users."""
 
 import base64
-import getpass
 import hashlib
 import json
 import os
@@ -16,6 +15,7 @@ from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 PROJECT = "oldx-staging"
+RUN_ID = "b7522402129"
 ROLES = ("seller", "buyer", "moderator")
 AUTH = "https://identitytoolkit.googleapis.com/v1/accounts:"
 DB = "projects/oldx-staging/databases/(default)/documents"
@@ -46,6 +46,25 @@ def private(path):
     require(path.is_file() and not path.is_symlink() and info.st_uid == 0 and info.st_mode & 0o077 == 0,
             "ROOT_PRIVATE_INPUT_REQUIRED")
     return path.read_bytes()
+
+
+def retained_secret(path, field, *, role=None, user=None):
+    require(path.resolve().is_relative_to(Path("/root")), "OWNER_HOST_SECRET_PATH_REQUIRED")
+    raw = private(path).decode().rstrip("\r\n")
+    if raw.lstrip().startswith("{"):
+        value = json.loads(raw)
+        if role is not None and role in value:
+            value = value[role]
+        if isinstance(value, dict):
+            if user is not None:
+                for key in ("localId", "email"):
+                    require(key not in value or value[key] == user[key], "RETAINED_CREDENTIAL_IDENTITY_MISMATCH")
+            value = value[field]
+    else:
+        value = raw
+    require(isinstance(value, str) and bool(value) and not any(c in value for c in "\r\n\x00"),
+            "RETAINED_SECRET_FORMAT_INVALID")
+    return value
 
 
 def write(name, value):
@@ -126,12 +145,12 @@ def scoped_roles(users, namespace, token):
 
 
 def main():
-    require(os.geteuid() == 0 and sys.stdin.isatty(), "OWNER_ROOT_TERMINAL_REQUIRED")
+    require(os.geteuid() == 0, "OWNER_ROOT_REQUIRED")
     os.umask(0o077)
     selection = json.loads(private(Path(sys.argv[1])))
     run_id = selection["runId"]
-    require(re.fullmatch(r"[A-Za-z0-9_-]{1,30}", run_id)
-            and set(selection["createReceipts"]) == set(ROLES), "EXACT_REHEARSAL_SELECTION_REQUIRED")
+    require(run_id == RUN_ID and set(selection["createReceipts"]) == set(ROLES)
+            and set(selection["credentialFiles"]) == set(ROLES), "EXACT_REHEARSAL_SELECTION_REQUIRED")
     users, hashes = {}, {}
     for role in ROLES:
         raw = private(Path(selection["createReceipts"][role]))
@@ -152,10 +171,9 @@ def main():
             and re.fullmatch(r"\d{21}", client_id)
             and client_id not in {user["localId"] for user in users.values()}, "CLIENT_OWNERSHIP_MISMATCH")
     require(not STATE.exists(), "BATCH_ALREADY_STARTED_PRESERVE_RECEIPTS")
-    key = getpass.getpass("Existing oldx-staging Firebase Web API key: ").strip()
-    require(bool(key), "STAGING_WEB_API_KEY_REQUIRED")
-    passwords = {role: getpass.getpass(f"Existing {role} password: ") for role in ROLES}
-    require(all(passwords.values()), "THREE_EXISTING_PASSWORDS_REQUIRED")
+    key = retained_secret(Path(selection["webApiKeyFile"]), "apiKey")
+    passwords = {role: retained_secret(Path(selection["credentialFiles"][role]), "password",
+                                       role=role, user=users[role]) for role in ROLES}
     token = subprocess.run(["gcloud", "auth", "print-access-token", "--account", selection["readerAccount"]],
                            check=True, capture_output=True, text=True, timeout=30).stdout.strip()
     require(token and not any(c.isspace() for c in token), "EXISTING_READER_CREDENTIAL_UNAVAILABLE")

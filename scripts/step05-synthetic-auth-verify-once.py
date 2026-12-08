@@ -11,6 +11,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
@@ -21,6 +22,14 @@ AUTH = "https://identitytoolkit.googleapis.com/v1/accounts:"
 DB = "projects/oldx-staging/databases/(default)/documents"
 COLLECTIONS = ("marketplaceActors_v1", "marketplaceMediaPermissions_v1")
 STATE = Path("/root/.local/state/bajuto-step05-synthetic-auth-verify-7522583995")
+CONTINUATION = STATE.with_name("bajuto-step05-synthetic-auth-moderator-7523177473")
+MODERATOR_NAME = "Bajuto Synthetic moderator"
+PROVIDER_ERRORS = {
+    "API_KEY_INVALID", "EMAIL_NOT_FOUND", "INVALID_EMAIL", "INVALID_ID_TOKEN",
+    "INVALID_LOGIN_CREDENTIALS", "INVALID_PASSWORD", "OPERATION_NOT_ALLOWED",
+    "PERMISSION_DENIED", "PROJECT_NOT_FOUND", "TOKEN_EXPIRED",
+    "TOO_MANY_ATTEMPTS_TRY_LATER", "USER_DISABLED", "USER_NOT_FOUND",
+}
 
 
 class Hold(Exception):
@@ -67,8 +76,8 @@ def retained_secret(path, field, *, role=None, user=None):
     return value
 
 
-def write(name, value):
-    path = STATE / name
+def write(name, value, directory=STATE):
+    path = directory / name
     with path.open("x") as stream:
         json.dump(value, stream, sort_keys=True)
         stream.flush()
@@ -86,35 +95,72 @@ def request(url, body, token=None):
         return json.load(response)
 
 
-def authenticate(user, password, key):
+def checked_request(stage, url, body, token=None):
+    try:
+        return request(url, body, token)
+    except HTTPError as exc:
+        with exc:
+            try:
+                error = json.loads(exc.read(8192))["error"]
+                code = error.get("message", "").split(" : ", 1)[0]
+            except (ValueError, KeyError, TypeError, AttributeError, OSError):
+                code = None
+        safe_code = code if isinstance(code, str) and code in PROVIDER_ERRORS else "UNCLASSIFIED_PROVIDER_ERROR"
+        raise Hold(f"{stage}_HTTP_{exc.code}_{safe_code}") from None
+    except (URLError, TimeoutError, OSError):
+        raise Hold(f"{stage}_TRANSPORT_UNCONFIRMED") from None
+    except ValueError:
+        raise Hold(f"{stage}_RESPONSE_INVALID") from None
+
+
+def authenticate(user, password, key, *, moderator_name=None):
     query = "?" + urlencode({"key": key})
-    data = request(AUTH + "signInWithPassword" + query,
-                   {"email": user["email"], "password": password, "returnSecureToken": True})
+    data = checked_request("SIGN_IN", AUTH + "signInWithPassword" + query,
+                           {"email": user["email"], "password": password, "returnSecureToken": True})
     uid = user["localId"]
-    require(data["localId"] == uid and data["email"] == user["email"], "SIGN_IN_IDENTITY_MISMATCH")
-    token = data["idToken"]
-    header, payload, signature = token.split(".")
+    require(isinstance(data, dict) and data.get("localId") == uid and data.get("email") == user["email"],
+            "SIGN_IN_IDENTITY_MISMATCH")
+    token = data.get("idToken")
+    parts = token.split(".") if isinstance(token, str) else []
+    require(len(parts) == 3, "TOKEN_FORMAT_INVALID")
+    header, payload, signature = parts
     require(bool(header and payload and signature), "TOKEN_FORMAT_INVALID")
-    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    require(claims["aud"] == PROJECT and claims["iss"] == f"https://securetoken.google.com/{PROJECT}"
-            and claims["sub"] == uid and claims["email"] == user["email"]
-            and claims["firebase"]["sign_in_provider"] == "password"
-            and not claims["firebase"].get("tenant") and claims["exp"] > time.time(),
+    try:
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except ValueError:
+        raise Hold("TOKEN_PAYLOAD_INVALID") from None
+    require(isinstance(claims, dict), "TOKEN_PAYLOAD_INVALID")
+    firebase = claims.get("firebase")
+    require(claims.get("aud") == PROJECT and claims.get("iss") == f"https://securetoken.google.com/{PROJECT}"
+            and claims.get("sub") == uid and claims.get("email") == user["email"]
+            and isinstance(firebase, dict) and firebase.get("sign_in_provider") == "password"
+            and not firebase.get("tenant") and type(claims.get("exp")) is int and claims["exp"] > time.time(),
             "TOKEN_PROJECT_OR_SUBJECT_MISMATCH")
     standard = {"iss", "aud", "auth_time", "user_id", "sub", "iat", "exp", "email", "email_verified",
                 "firebase", "jti", "nbf"}
+    if moderator_name is not None and "name" in claims:
+        require(claims["name"] == moderator_name, "MODERATOR_TOKEN_NAME_MISMATCH")
+        standard.add("name")
     require(not set(claims) - standard, "UNEXPECTED_AUTH_CLAIMS")
-    rows = request(AUTH + "lookup" + query, {"idToken": token}).get("users", [])
-    require(len(rows) == 1 and rows[0]["localId"] == uid and rows[0]["email"] == user["email"]
-            and rows[0].get("disabled", False) is False
-            and not json.loads(rows[0].get("customAttributes") or "{}"), "AUTH_LOOKUP_NOT_SCOPED")
+    lookup = checked_request("TOKEN_LOOKUP", AUTH + "lookup" + query, {"idToken": token})
+    rows = lookup.get("users") if isinstance(lookup, dict) else None
+    require(isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)
+            and rows[0].get("localId") == uid and rows[0].get("email") == user["email"]
+            and rows[0].get("disabled", False) is False, "AUTH_LOOKUP_IDENTITY_OR_ENABLED_MISMATCH")
+    if moderator_name is not None:
+        require(rows[0].get("displayName") == moderator_name, "MODERATOR_LOOKUP_NAME_MISMATCH")
+    try:
+        custom = json.loads(rows[0].get("customAttributes") or "{}")
+    except (ValueError, TypeError):
+        raise Hold("AUTH_LOOKUP_CUSTOM_CLAIMS_INVALID") from None
+    require(custom == {}, "AUTH_LOOKUP_CUSTOM_CLAIMS_PRESENT")
 
 
 def scoped_roles(users, namespace, token):
     names = {(role, col): f"{DB}/{col}/{namespace}{user['localId']}"
              for role, user in users.items() for col in COLLECTIONS}
-    rows = request("https://firestore.googleapis.com/v1/" + DB + ":batchGet",
-                   {"documents": list(names.values())}, token)
+    rows = checked_request("SCOPED_ROLE_READ", "https://firestore.googleapis.com/v1/" + DB + ":batchGet",
+                           {"documents": list(names.values())}, token)
     require(isinstance(rows, list), "ROLE_BATCH_FORMAT_INVALID")
     documents = {}
     for row in rows:
@@ -144,9 +190,26 @@ def scoped_roles(users, namespace, token):
     return outcomes
 
 
+def retained_partial(users, attempt):
+    attempt_bytes = private(STATE / "attempt.json")
+    require(json.loads(attempt_bytes) == attempt, "ORIGINAL_ATTEMPT_SELECTION_MISMATCH")
+    require(json.loads(private(STATE / "moderator-auth-intent.json")) == {"role": "moderator"}
+            and not (STATE / "moderator-auth.json").exists()
+            and not (STATE / "authenticated-identities.json").exists(), "MODERATOR_CONTINUATION_NOT_PENDING")
+    hashes = {"attempt": sha(attempt_bytes)}
+    for role in ("seller", "buyer"):
+        raw = private(STATE / f"{role}-auth.json")
+        require(json.loads(raw) == {"uid": users[role]["localId"], "enabled": True, "provider": "password"},
+                f"RETAINED_{role.upper()}_AUTH_RECEIPT_MISMATCH")
+        hashes[role] = sha(raw)
+    return hashes
+
+
 def main():
     require(os.geteuid() == 0, "OWNER_ROOT_REQUIRED")
     os.umask(0o077)
+    continuation = sys.argv[2:] == ["--moderator-continuation"]
+    require(len(sys.argv) == 2 or continuation, "USAGE_SELECTION_OPTIONAL_MODERATOR_CONTINUATION")
     selection = json.loads(private(Path(sys.argv[1])))
     run_id = selection["runId"]
     require(run_id == RUN_ID and set(selection["createReceipts"]) == set(ROLES)
@@ -170,24 +233,45 @@ def main():
             and client["evidence"]["email"] == f"oldx-step05-v2-client@{PROJECT}.iam.gserviceaccount.com"
             and re.fullmatch(r"\d{21}", client_id)
             and client_id not in {user["localId"] for user in users.values()}, "CLIENT_OWNERSHIP_MISMATCH")
-    require(not STATE.exists(), "BATCH_ALREADY_STARTED_PRESERVE_RECEIPTS")
+    attempt = {"project": PROJECT, "runId": run_id, "creationHashes": hashes,
+               "clientOwnershipSha256": sha(client_bytes)}
+    directory = CONTINUATION if continuation else STATE
+    require(not directory.exists(), "BATCH_ALREADY_STARTED_PRESERVE_RECEIPTS")
+    previous = retained_partial(users, attempt) if continuation else {}
+    if continuation:
+        require(users["moderator"].get("displayName", MODERATOR_NAME) == MODERATOR_NAME,
+                "RETAINED_MODERATOR_METADATA_MISMATCH")
+    pending = ("moderator",) if continuation else ROLES
     key = retained_secret(Path(selection["webApiKeyFile"]), "apiKey")
     passwords = {role: retained_secret(Path(selection["credentialFiles"][role]), "password",
-                                       role=role, user=users[role]) for role in ROLES}
+                                       role=role, user=users[role]) for role in pending}
     token = subprocess.run(["gcloud", "auth", "print-access-token", "--account", selection["readerAccount"]],
                            check=True, capture_output=True, text=True, timeout=30).stdout.strip()
     require(token and not any(c.isspace() for c in token), "EXISTING_READER_CREDENTIAL_UNAVAILABLE")
-    STATE.mkdir(mode=0o700)
-    write("attempt.json", {"project": PROJECT, "runId": run_id, "creationHashes": hashes,
-                          "clientOwnershipSha256": sha(client_bytes)})
-    for role, user in users.items():
-        write(f"{role}-auth-intent.json", {"role": role})
+    directory.mkdir(mode=0o700)
+    write("attempt.json", {**attempt, "retainedAuthSha256": previous} if continuation else attempt, directory)
+    for role in pending:
+        user = users[role]
+        write(f"{role}-auth-intent.json", {"role": role}, directory)
         try:
-            authenticate(user, passwords.pop(role), key)
+            authenticate(user, passwords.pop(role), key, moderator_name=MODERATOR_NAME if continuation else None)
+        except Hold as exc:
+            write(f"{role}-auth-hold.json", {"stage": "authentication", "reason": str(exc)}, directory)
+            raise Hold(f"{role.upper()}_{exc}") from None
         except Exception:
+            write(f"{role}-auth-hold.json", {"stage": "authentication", "reason": "RESPONSE_UNCONFIRMED"}, directory)
             raise Hold(f"{role.upper()}_AUTH_UNCONFIRMED") from None
-        write(f"{role}-auth.json", {"uid": user["localId"], "enabled": True, "provider": "password"})
-    outcome = scoped_roles(users, "rehearsal_" + sha(run_id.encode())[:32] + "_", token)
+        write(f"{role}-auth.json", {"uid": user["localId"], "enabled": True, "provider": "password"}, directory)
+    if continuation:
+        write("scoped-role-intent.json", {"exactDocuments": 6}, directory)
+    try:
+        outcome = scoped_roles(users, "rehearsal_" + sha(run_id.encode())[:32] + "_", token)
+    except Hold as exc:
+        write("scoped-role-hold.json", {"stage": "scoped-role-read", "reason": str(exc)}, directory)
+        raise
+    except Exception:
+        write("scoped-role-hold.json", {"stage": "scoped-role-read", "reason": "RESPONSE_UNCONFIRMED"}, directory)
+        raise Hold("SCOPED_ROLE_RESPONSE_UNCONFIRMED") from None
     roles_match = all(row["result"] != "SCOPED_ROLE_HOLD" for row in outcome.values())
     result = write("authenticated-identities.json", {
         "project": PROJECT, "runId": run_id, "clientSubject": client_id,
@@ -195,7 +279,8 @@ def main():
         "checkedAt": datetime.now(timezone.utc).isoformat(),
         "roles": outcome, "scopedRolesVerified": roles_match,
         "creationHashes": hashes, "clientOwnershipSha256": sha(client_bytes),
-    })
+        **({"retainedAuthSha256": previous} if continuation else {}),
+    }, directory)
     print("THREE_EXACT_STAGING_AUTH_IDENTITIES_VERIFIED")
     print("SCOPED_ROLE_RECORDS_VERIFIED" if roles_match else "SCOPED_ROLE_RECORDS_HOLD")
     print("PRIVATE_AUTHENTICATED_IDENTITIES_SHA256=" + result)

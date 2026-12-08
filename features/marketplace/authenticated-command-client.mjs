@@ -1,7 +1,7 @@
 const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(v);
 const failure=code=>({ok:false,code});
 const exact=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Reflect.ownKeys(v).sort().join(',')===[...keys].sort().join(',');
-const errors=new Set(['AUTH_REQUIRED','DENIED','REVISION_CONFLICT','IDEMPOTENCY_CONFLICT','PHOTOS_REQUIRED','RATE_LIMITED','INVALID_REQUEST','ENFORCEMENT_UNAVAILABLE','UNAVAILABLE','OUTCOME_UNKNOWN','CANCELLED','DEADLINE_EXCEEDED','CONFLICT','RECEIPT_UNKNOWN']);
+const errors=new Set(['AUTH_REQUIRED','DENIED','REVISION_CONFLICT','IDEMPOTENCY_CONFLICT','PHOTOS_REQUIRED','MARKETING_CONTACT_UNAVAILABLE','MARKETING_PHOTO_UNAVAILABLE','RATE_LIMITED','INVALID_REQUEST','ENFORCEMENT_UNAVAILABLE','UNAVAILABLE','OUTCOME_UNKNOWN','CANCELLED','DEADLINE_EXCEEDED','CONFLICT','RECEIPT_UNKNOWN']);
 // Inject into existing Product/Store ports. No fetch, SDK, storage, route
 // installation or implicit enablement. Identity remains enforced by the server.
 export function createAuthenticatedMarketplaceCommands({enabled=false,kind='product',getToken,sendCommand}={}){

@@ -1,3 +1,4 @@
+import {marketingConsent,marketingContact,retainedMarketing} from '../features/stores/marketing-consent.mjs';
 import {createStagingPublicQuerySdk} from './staging-public-query-sdk.mjs';
 import {requireStagingMarketplaceBinding} from './staging-marketplace-context.mjs';
 import {createHash,randomUUID} from 'node:crypto';
@@ -35,10 +36,29 @@ export function createReviewedPublicDestinationResolver(entries){
  return (_transaction,{kind,id,ownerUid,destinationId})=>
   approved.get(JSON.stringify([kind,id,ownerUid,destinationId]))??null;
 }
+// Immutable reviewed facts supplied by the trusted host after verifying that
+// the named Store owner controls or is authorized to publish the business line.
+export function createReviewedMarketingContactResolver(entries){
+ if(!Array.isArray(entries))throw Error('Business contact evidence unavailable');
+ const approved=new Set();
+ for(const entry of entries){
+  const row=copyRecord(entry,['storeId','ownerUid','type','number']);
+  if(!row||!safeId(row.storeId)||!safeId(row.ownerUid)||!marketingContact({type:row.type,number:row.number}))
+   throw Error('Invalid business contact evidence');
+  approved.add(JSON.stringify([row.storeId,row.ownerUid,row.type,row.number]));
+ }
+ return (_transaction,{storeId,ownerUid,type,number})=>approved.has(JSON.stringify([storeId,ownerUid,type,number]));
+}
 const text=(v,max,multiline=false)=>typeof v==='string'&&v.length<=max&&v.trim().length>0&&!(multiline?/[<>\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u:/[<>\u0000-\u001f\u007f]/u).test(v);
 function inspectProfile(kind,input){
  const keys=kind==='product'?['title','description','category','locationLabel','basePrice','isSold','storeId','photos']:['name','description','category','locationLabel','photos',...(Object.hasOwn(input??{},'categories')?['categories']:[])];
- const p=copyRecord(input,Object.hasOwn(input??{},'locationConsent')?[...keys,'locationConsent']:keys);
+ if(Object.hasOwn(input??{},'locationConsent'))keys.push('locationConsent');
+ if(kind==='store'&&Object.hasOwn(input??{},'marketing'))keys.push('marketing');
+ const p=copyRecord(input,keys);
+ if(p&&Object.hasOwn(p,'marketing')){
+  p.marketing=marketingConsent(p.marketing);
+  if(!p.marketing)return null;
+ }
  if(p&&Object.hasOwn(p,'locationConsent')&&p.locationConsent!==null){
   const selection=locationSelection(kind,p.locationConsent);
   if(!selection)return null;
@@ -51,21 +71,37 @@ function inspectProfile(kind,input){
 // Admin SELECT and document reads may order map fields differently. Compare
 // the complete validated public field/value set, preserving array ordering.
 const publicIdentity=p=>JSON.stringify(Object.keys(p??{}).sort().map(key=>[key,p[key]]));
-function publicProfile(kind,id,profile,revision){const {photos,locationConsent,...fields}=profile;return {id,kind,revision,...fields};}
+function publicProfile(kind,id,profile,revision){const {photos,locationConsent,marketing,...fields}=profile;return {id,kind,revision,...fields};}
 // Shared transaction/query core; separate constructors enforce demo or staging scope.
 // No legacy collection access, browser import, app initialization or Production mode.
-function marketplaceCore({sdk,authenticate,mandatoryPhotos=false,photoPolicy,atomicPhotos,draftPhotos,resolvePublicDestination,guardTransaction,allocateId=randomUUID,readCursor,issueCursor,timeoutMs=5000,now=Date.now}={}, {db,collections:c}){
+function marketplaceCore({sdk,authenticate,mandatoryPhotos=false,photoPolicy,atomicPhotos,draftPhotos,resolvePublicDestination,resolveMarketingContact,readMarketingManifest,guardTransaction,allocateId=randomUUID,readCursor,issueCursor,timeoutMs=5000,now=Date.now}={}, {db,collections:c}){
  if(draftPhotos&&Object.keys(c).some(k=>draftPhotos.marketplaceCollections?.[k]!==c[k]))throw Error('Draft media parent mapping mismatch');
  if(atomicPhotos&&Object.keys(c).some(k=>atomicPhotos.marketplaceCollections?.[k]!==c[k]))throw new Error('Atomic media parent mapping mismatch');
  const ref=(role,key)=>{if(!safeId(key))throw new Error('Invalid record identity');return sdk.doc(db,c[role],key);},recordKey=(kind,id)=>kind+'_'+id;
  const check=context=>isolatedTransactionCheck(context.signal,context.deadlineAt,now);
  async function read(raw,reference){const snap=await raw.get(reference);if(!snap.exists())return null;const {committedAt,...data}=snap.data();return data;}
  async function currentPublic(raw,row,sharedRead=reference=>read(raw,reference)){
-  if(!row||Object.hasOwn(row,'locationConsent')||!['product','store'].includes(row.kind)||!safeId(row.id)||!integer(row.revision)||!inspectProfile(row.kind,{...Object.fromEntries(Object.entries(row).filter(([k])=>!['id','kind','revision'].includes(k))),photos:[]}))throw new Error('Invalid public projection');
+  if(!row||(Object.hasOwn(row,'locationConsent')||Object.hasOwn(row,'marketing'))||!['product','store'].includes(row.kind)||!safeId(row.id)||!integer(row.revision)||!inspectProfile(row.kind,{...Object.fromEntries(Object.entries(row).filter(([k])=>!['id','kind','revision'].includes(k))),photos:[]}))throw new Error('Invalid public projection');
   const stored=await read(raw,ref('privateRecords',recordKey(row.kind,row.id)));if(!stored||stored.id!==row.id||stored.kind!==row.kind||stored.published!==true||stored.archived===true||stored.publicationRevision!==row.revision||publicIdentity(stored.publicProfile)!==publicIdentity(row)||!safeId(stored.ownerUid))throw new Error('Withdrawn public record');
   const actor=await sharedRead(ref('actors',stored.ownerUid));if(actor?.uid!==stored.ownerUid||actor.suspended!==false||privacyRestricted(actor)||actor.canWrite!==true)throw new Error('Inactive seller');
   if(row.kind==='product'&&row.storeId!==null){const shop=await sharedRead(ref('privateRecords',recordKey('store',row.storeId)));if(!shop||shop.ownerUid!==stored.ownerUid||shop.published!==true)throw new Error('Withdrawn or foreign Store');}
   return stored;
+ }
+ async function marketingProduct(raw,storeId,ownerUid,photo){
+  const view=await read(raw,ref('publicViews',recordKey('product',photo.productId)));
+  const product=await read(raw,ref('privateRecords',recordKey('product',photo.productId)));
+  return view?.kind==='product'&&view.id===photo.productId&&view.storeId===storeId&&view.revision===photo.productRevision&&
+   product?.kind==='product'&&product.id===photo.productId&&product.ownerUid===ownerUid&&product.published===true&&
+   product.archived!==true&&product.publicationRevision===view.revision&&publicIdentity(product.publicProfile)===publicIdentity(view);
+ }
+ const checkContact=async(raw,storeId,ownerUid,contact)=>typeof resolveMarketingContact==='function'&&
+  await resolveMarketingContact(raw,{storeId,ownerUid,...contact})===true;
+ async function checkPhoto(photo,context){
+  if(typeof readMarketingManifest!=='function')return false;
+  const manifest=await readMarketingManifest({kind:'product',parentId:photo.productId,expectedParentRevision:photo.productRevision},{signal:context.signal});
+  return manifest?.ok===true&&manifest.parentId===photo.productId&&manifest.parentRevision===photo.productRevision&&
+   manifest.photoRevision===photo.photoRevision&&Array.isArray(manifest.photos)&&manifest.photos.length<=6&&
+   manifest.photos.some(row=>row.imageId===photo.imageId&&row.version===photo.version);
  }
  async function locationPoint(raw,{kind,id,ownerUid,selection}){
   const consent=locationSelection(kind,selection);
@@ -118,7 +154,25 @@ function marketplaceCore({sdk,authenticate,mandatoryPhotos=false,photoPolicy,ato
      const revision=input.expectedRevision+1,published=input.publication==='publish'||input.publication==='draft'&&previous?.published===true,view=input.publication==='draft'?previous?.publicProfile??null:published?publicProfile(kind,id,profile,revision):null,nextGeneration=generation.value+(input.publication==='draft'?0:1);
      const selection=Object.hasOwn(profile,'locationConsent')?profile.locationConsent:
       input.publication==='draft'?previous?.profile?.locationConsent:undefined;
-     const savedProfile=selection===undefined?profile:{...profile,locationConsent:selection};
+     const savedProfile=selection===undefined?{...profile}:{...profile,locationConsent:selection};
+     const prior=marketingConsent(previous?.profile?.marketing);
+     const marketing=profile.marketing??prior;
+     const explicit=Object.hasOwn(profile,'marketing'),activePrevious=marketingConsent(previous?.publishedMarketing);
+     if(kind==='store'&&marketing)savedProfile.marketing=input.publication==='withdraw'
+      ?{ownerName:null,contact:null,photos:[]}:marketing;
+     if(kind==='store'&&marketing&&explicit&&input.publication!=='withdraw'){
+      // Existing stale choices may be removed or edited without being trapped by
+      // their revoked proof. Only new choices demand admission at draft save.
+      if(marketing.contact&&(input.publication==='publish'||JSON.stringify(prior?.contact)!==JSON.stringify(marketing.contact))&&
+       !await checkContact(raw,id,context.actorUid,marketing.contact))return expected=fail('MARKETING_CONTACT_UNAVAILABLE');
+      for(const photo of marketing.photos){
+       if(input.publication==='draft'&&prior?.photos.some(row=>JSON.stringify(row)===JSON.stringify(photo)))continue;
+       if(!await marketingProduct(raw,id,context.actorUid,photo)||!await checkPhoto(photo,context))
+        return expected=fail('MARKETING_PHOTO_UNAVAILABLE');
+      }
+     }
+     const publishedMarketing=kind==='store'&&published&&marketing
+      ?input.publication==='publish'&&explicit?marketing:retainedMarketing(activePrevious,marketing):null;
      let publishedLocation=null;
      if(input.publication==='publish'&&selection){
       const point=await locationPoint(raw,{kind,id,ownerUid:context.actorUid,selection});
@@ -129,13 +183,13 @@ function marketplaceCore({sdk,authenticate,mandatoryPhotos=false,photoPolicy,ato
       publishedLocation=previous.publishedLocation;
      }
      const stored={id,kind,ownerUid:context.actorUid,revision,profile:savedProfile,published,
-      publicationRevision:view?.revision??0,publicProfile:view,...(publishedLocation?{publishedLocation}:{})};
+      publicationRevision:view?.revision??0,publicProfile:view,...(publishedMarketing?{publishedMarketing}:{}),...(publishedLocation?{publishedLocation}:{})};
      check(context);
      let media=null;if(atomicPhotos&&input.publication!=='draft'){media=await atomicPhotos.prepare(raw,{kind,previous,next:stored,actorUid:context.actorUid,requestKey:key,fingerprint,action:input.publication});check(context);if(media?.ok!==true)return expected=fail(media?.code??'UNAVAILABLE');}
      let draft=null;if(draftPhotos&&input.publication==='draft'){draft=await draftPhotos.prepare(raw,{kind,previous,next:stored,actorUid:context.actorUid,requestKey:key,fingerprint,signal:context.signal});check(context);if(draft?.ok!==true)return expected=fail(draft?.code??'UNAVAILABLE');}
      draft?.commit();media?.commit();raw.set(target,{...stored,committedAt:sdk.serverTimestamp()});if(kind==='store'&&!owner)raw.set(ref('owners',ownerKey),{ownerUid:context.actorUid,id});
      if(input.publication!=='draft'){if(view)raw.set(ref('publicViews',recordKey(kind,id)),view);else raw.delete(ref('publicViews',recordKey(kind,id)));raw.set(ref('generations','current'),{value:nextGeneration});}
-     raw.set(ref('receipts',key),{actorUid:context.actorUid,fingerprint,id,revision,generation:nextGeneration});raw.set(ref('audits',key),{requestKey:key,actorUid:context.actorUid,id,kind,fromRevision:input.expectedRevision,toRevision:revision,publication:input.publication,...(Object.hasOwn(profile,'locationConsent')?{locationConsentChanged:publicIdentity(previous?.profile?.locationConsent)!==publicIdentity(selection)}:{})});check(context);return expected={ok:true,status:'saved',id,revision,generation:nextGeneration};
+     raw.set(ref('receipts',key),{actorUid:context.actorUid,fingerprint,id,revision,generation:nextGeneration});raw.set(ref('audits',key),{requestKey:key,actorUid:context.actorUid,id,kind,fromRevision:input.expectedRevision,toRevision:revision,publication:input.publication,...(explicit?{marketingChanged:JSON.stringify(prior)!==JSON.stringify(marketing)}:{}),...(Object.hasOwn(profile,'locationConsent')?{locationConsentChanged:publicIdentity(previous?.profile?.locationConsent)!==publicIdentity(selection)}:{})});check(context);return expected={ok:true,status:'saved',id,revision,generation:nextGeneration};
     },{maxAttempts:3});if(JSON.stringify(expected)!==JSON.stringify(result))throw new Error('Invalid marketplace acknowledgement');return result;
    }});
   },
@@ -170,6 +224,24 @@ function marketplaceCore({sdk,authenticate,mandatoryPhotos=false,photoPolicy,ato
     if(!point||point.precision!==published.precision||point.latitudeE6!==published.latitudeE6||
        point.longitudeE6!==published.longitudeE6)return fail('UNAVAILABLE');
     return {ok:true,location:{kind,id,revision,...point}};
+   },{maxAttempts:3}),{signal});
+  },
+  async marketingCard(request,{signal}={}){
+   const input=copyRecord(request,['id','revision']);
+   if(!input||!safeId(input.id)||!integer(input.revision)||input.revision<1)return fail('INVALID_REQUEST');
+   return bounded(context=>sdk.runTransaction(db,async raw=>{
+    const row=await read(raw,ref('publicViews',recordKey('store',input.id)));
+    if(row?.kind!=='store'||row.id!==input.id||row.revision!==input.revision)return fail('UNAVAILABLE');
+    const store=await currentPublic(raw,row);
+    const active=marketingConsent(store.publishedMarketing);
+    const current=marketingConsent(store.profile?.marketing);
+    if(!active||!current)return {ok:true,marketing:retainedMarketing(null,null)};
+    const marketing=retainedMarketing(active,current);
+    if(marketing.contact&&!await checkContact(raw,input.id,store.ownerUid,marketing.contact))marketing.contact=null;
+    const photos=[];
+    for(const photo of marketing.photos)if(await marketingProduct(raw,input.id,store.ownerUid,photo))photos.push(photo);
+    check(context);
+    return {ok:true,marketing:{...marketing,photos}};
    },{maxAttempts:3}),{signal});
   },
   async list(request,{signal}={}){
@@ -232,5 +304,5 @@ export function createStagingMarketplacePublicRepository(options={}){
    }
   });
  }
- return Object.freeze({list:core.list,detail:core.detail});
+ return Object.freeze({list:core.list,detail:core.detail,marketingCard:core.marketingCard});
 }

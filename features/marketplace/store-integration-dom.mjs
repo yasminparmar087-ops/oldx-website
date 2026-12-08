@@ -1,3 +1,4 @@
+import {mountStoreMarketingEditor} from './store-marketing-editor.mjs';
 import {loadTranslator} from '../i18n/i18n.mjs';
 import {bindPublicDirections,mountLocationConsent} from './public-directions.mjs';
 import {buildPublicStoreCard,exportStoreCard,storeCardDownloadBrowser} from '../stores/preview-card.mjs';
@@ -27,10 +28,10 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
   ?mountApprovedPhotoView({root,enabled:true,readManifest:media.readManifest,readBytes:media.readBytes,translate}):null;
  const photoWorkflow=injectedWorkflow??ownedWorkflow,publicPhotoView=options.publicPhotoView??ownedPhotoView;
  const listen=(node,type,fn,capture=false)=>{node?.addEventListener(type,fn,capture);listeners.push(()=>node?.removeEventListener(type,fn,capture));};
- if(directions||locationConsent)listen(root,'oldx:locale-changed',async event=>{
+ if(directions||locationConsent||options.storeMarketingCardEnabled===true)listen(root,'oldx:locale-changed',async event=>{
   const version=++directionsLocaleVersion;
   const catalog=await loadTranslator(event.detail?.locale);
-  if(version===directionsLocaleVersion){directions?.setTranslator(catalog.t);locationConsent?.setTranslator(catalog.t);}
+  if(version===directionsLocaleVersion){directions?.setTranslator(catalog.t);locationConsent?.setTranslator(catalog.t);if(editor){translate=catalog.t;editor.render();}}
  });
  const oldStyle=root.body.dataset.oldxStore;root.body.dataset.oldxStore='true';restore.push(()=>{if(oldStyle===undefined)delete root.body.dataset.oldxStore;else root.body.dataset.oldxStore=oldStyle;});
  const addProduct=$('trustedStoreAddProduct'),marketing=$('trustedStoreMarketing'),cardButton=$('trustedStoreCardDownload');
@@ -88,7 +89,9 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
   if(shareLink){shareLink.value='';shareLink.hidden=true;}
  }
  const canAddProduct=state=>view.location.hash==='#store'&&state.authenticated&&state.owner&&['ready','saved'].includes(state.status)&&typeof options.onAddProduct==='function';
- const model=createStoreIntegration({...options,enabled,ports,onOwnerSaved:profile=>{photos=[...profile.photos];},onOwnerDraft:value=>{locationConsent?.restore(value?.profile.locationConsent??null);options.restoreLocationConsent?.(value?.profile.locationConsent??null);photos=value?[...value.profile.photos]:[];loadedCategories=value?(value.profile.categories??[value.profile.category]):null;for(const input of root.querySelectorAll('input[name="storeCategory"]'))input.checked=!!loadedCategories?.includes(input.value);$('storeShopName').value=value?.profile.name??'';$('trustedStoreDescription').value=value?.profile.description??'';$('trustedStoreLocality').value=value?.profile.locationLabel??'';},onChange:state=>{
+ const editor=options.storeMarketingCardEnabled===true&&$('storeMarketingEditor')
+  ?mountStoreMarketingEditor({root,ports,media,translate:key=>translate(key),getOwner:()=>model.snapshot().owner}):null;
+ const model=createStoreIntegration({...options,enabled,ports,onOwnerSaved:(profile,publication)=>{photos=[...profile.photos];if(publication==='withdraw')editor?.restore(null);},onOwnerDraft:value=>{editor?.restore(value?.profile.marketing);locationConsent?.restore(value?.profile.locationConsent??null);options.restoreLocationConsent?.(value?.profile.locationConsent??null);photos=value?[...value.profile.photos]:[];loadedCategories=value?(value.profile.categories??[value.profile.category]):null;for(const input of root.querySelectorAll('input[name="storeCategory"]'))input.checked=!!loadedCategories?.includes(input.value);$('storeShopName').value=value?.profile.name??'';$('trustedStoreDescription').value=value?.profile.description??'';$('trustedStoreLocality').value=value?.profile.locationLabel??'';},onChange:state=>{
   if(!exiting)photoWorkflow?.setScope(photoSession&&state.owner?{...photoSession,parentId:state.owner.id,revision:state.owner.revision}:null);
   if(addProduct)addProduct.hidden=!canAddProduct(state);
   if(!state.store)clearShare();
@@ -96,7 +99,7 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
    marketing.hidden=!state.store;
    if(!state.store){cardButton.disabled=false;$('trustedStoreCardStatus').textContent='';}
   }
-  const status=$('trustedStoreStatus');status.hidden=false;status.style.display='block';status.textContent=translate('market.product.'+state.status);const saveBusy=storeSaveRevision===revision;const disableSave=!state.authenticated||state.status==='loading'||state.canRetry||saveBusy;$('saveStoreBtn').disabled=disableSave;for(const id of ['trustedStorePublish','trustedStoreWithdraw','trustedStoreLoad'])$(id).disabled=disableSave;
+  const status=$('trustedStoreStatus');status.hidden=false;status.style.display='block';status.textContent=translate(state.status.startsWith('marketing')?'market.store.'+state.status:'market.product.'+state.status);const saveBusy=storeSaveRevision===revision;const disableSave=!state.authenticated||state.status==='loading'||state.canRetry||saveBusy;$('saveStoreBtn').disabled=disableSave;for(const id of ['trustedStorePublish','trustedStoreWithdraw','trustedStoreLoad'])$(id).disabled=disableSave;
   if(reload)reload.hidden=!/^#store-[A-Za-z0-9_-]{1,100}$/.test(view.location.hash)||!['unavailable','error'].includes(state.status);
   $('trustedStoreRetry').disabled=!state.canRetry;$('trustedStoreNext').hidden=!state.store;$('trustedStoreNext').disabled=!state.nextCursor;
   renderCatalogue(state);
@@ -116,9 +119,14 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
   const writeIds=['saveStoreBtn','trustedStorePublish','trustedStoreWithdraw','trustedStoreLoad'];
   for(const id of writeIds)if($(id))$(id).disabled=true;
   try{
+   const marketing=publication==='withdraw'?undefined:editor?.read();
+   if(marketing===null){
+    $('trustedStoreStatus').textContent=translate('market.store.marketing.invalid');
+    return;
+   }
    const choice=(locationConsent?.read??options.readLocationConsent)?.();
    const location=choice===undefined?{}:{locationConsent:structuredClone(choice)};
-   const controls=Array.from(root.querySelectorAll('input[name="storeCategory"]')),checked=controls.filter(n=>n.checked).map(n=>n.value),categories=getCategories?getCategories():controls.length?(loadedCategories?.length&&checked.includes(loadedCategories[0])?[loadedCategories[0],...checked.filter(v=>v!==loadedCategories[0])]:checked):loadedCategories??[getCategory()];const selection=photoWorkflow?.model.snapshot();if(ownedWorkflow&&selection?.changed&&selection.items.some(item=>item.status!=='uploaded'))throw Error('Pending photo');const photoChanged=selection?.changed,selected=ownedWorkflow||photoChanged?photoWorkflow.references():await readPhotoReferences?.(),profile={name:$('storeShopName').value,description:$('trustedStoreDescription').value,locationLabel:$('trustedStoreLocality').value,category:categories[0],categories,...location,photos:photoChanged?selected:selected?.length?selected:[...photos]};if(version!==revision||exiting)return;if(publication==='publish'&&!profile.photos.length)throw new Error();await model.save(profile,publication);
+   const controls=Array.from(root.querySelectorAll('input[name="storeCategory"]')),checked=controls.filter(n=>n.checked).map(n=>n.value),categories=getCategories?getCategories():controls.length?(loadedCategories?.length&&checked.includes(loadedCategories[0])?[loadedCategories[0],...checked.filter(v=>v!==loadedCategories[0])]:checked):loadedCategories??[getCategory()];const selection=photoWorkflow?.model.snapshot();if(ownedWorkflow&&selection?.changed&&selection.items.some(item=>item.status!=='uploaded'))throw Error('Pending photo');const photoChanged=selection?.changed,selected=ownedWorkflow||photoChanged?photoWorkflow.references():await readPhotoReferences?.(),profile={name:$('storeShopName').value,description:$('trustedStoreDescription').value,locationLabel:$('trustedStoreLocality').value,category:categories[0],categories,...location,...(marketing?{marketing}:{}),photos:photoChanged?selected:selected?.length?selected:[...photos]};if(version!==revision||exiting)return;if(publication==='publish'&&!profile.photos.length)throw new Error();await model.save(profile,publication);
   }catch{
    if(version===revision&&!exiting)$('storeSaveNotice').textContent=translate('market.product.photosUnavailable');
   }finally{
@@ -142,8 +150,9 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
   if(canonicalShare&&options.storeMarketingCardEnabled===true){
    const path=publicStoreSharePath(store?.id);
    if(path&&Number.isSafeInteger(store.revision)&&store.revision>0){
+    const locale=['gu','hi'].includes(root.documentElement.lang)?'-'+root.documentElement.lang:'';
     try{
-     const response=await view.fetch(path+'/card-'+store.revision+'.png',{cache:'no-store',redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'});
+     const response=await view.fetch(path+'/card-'+store.revision+locale+'.png',{cache:'no-store',redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'});
      if(response.ok&&response.headers.get('Content-Type')==='image/png'&&current()){
       const blob=await response.blob();
       if(current()&&blob.size>0){
@@ -236,5 +245,5 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
   }
  }
  for(const type of managedRoutes?[]:['hashchange','popstate'])listen(view,type,event=>{if(view.location.hash==='#store'||view.location.hash.startsWith('#store-')){event.stopImmediatePropagation();route();}else {$('storePage').style.display='none';model.changeScope();}},true);listen(view,'pagehide',()=>{exiting=true;revision++;model.clear();});
- const api=Object.freeze({model,discover:options=>model.discover(options),restoreRoute:route,open(id){options.beforeNavigate?.();if(!/^[A-Za-z0-9_-]{1,100}$/.test(id))return;view.history.pushState(view.history.state,'',view.location.pathname+view.location.search+'#store-'+id);return route();},async setSession(value){exiting=false;photoSession=value?.uid&&value?.sessionId?{uid:value.uid,sessionId:value.sessionId}:null;revision++;model.setSession(value);if(!model.snapshot().authenticated)$('storeFormWrap').style.display='none';if(!managedRoutes)return route();},destroy(){directionsLocaleVersion++;directions?.destroy();locationConsent?.destroy();directionsAnchor.remove();exiting=true;photoWorkflow?.setScope(null);publicPhotoView?.clear();ownedWorkflow?.destroy();ownedPhotoView?.destroy();revision++;listeners.forEach(fn=>fn());model.clear();restore.forEach(fn=>fn());$('trustedStoreControls').hidden=true;if($('trustedDirectoryNext'))$('trustedDirectoryNext').hidden=true;$('trustedStoreNext').hidden=true;$('trustedStoreStatus').hidden=true;mounts.delete(root);}});mounts.set(root,api);return api;
+ const api=Object.freeze({model,discover:options=>model.discover(options),restoreRoute:route,open(id){options.beforeNavigate?.();if(!/^[A-Za-z0-9_-]{1,100}$/.test(id))return;view.history.pushState(view.history.state,'',view.location.pathname+view.location.search+'#store-'+id);return route();},async setSession(value){exiting=false;photoSession=value?.uid&&value?.sessionId?{uid:value.uid,sessionId:value.sessionId}:null;revision++;model.setSession(value);if(!model.snapshot().authenticated)$('storeFormWrap').style.display='none';if(!managedRoutes)return route();},destroy(){directionsLocaleVersion++;directions?.destroy();locationConsent?.destroy();editor?.destroy();directionsAnchor.remove();exiting=true;photoWorkflow?.setScope(null);publicPhotoView?.clear();ownedWorkflow?.destroy();ownedPhotoView?.destroy();revision++;listeners.forEach(fn=>fn());model.clear();restore.forEach(fn=>fn());$('trustedStoreControls').hidden=true;if($('trustedDirectoryNext'))$('trustedDirectoryNext').hidden=true;$('trustedStoreNext').hidden=true;$('trustedStoreStatus').hidden=true;mounts.delete(root);}});mounts.set(root,api);return api;
 }

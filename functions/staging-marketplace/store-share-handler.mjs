@@ -1,12 +1,16 @@
+import {marketingConsent} from '../../features/stores/marketing-consent.mjs';
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import sharp from 'sharp';
 import QRCode from 'qrcode';
 import english from '../../features/i18n/catalogs/en.mjs';
+import gujarati from '../../features/i18n/catalogs/gu.mjs';
+import hindi from '../../features/i18n/catalogs/hi.mjs';
 import {projectMarketplacePublicResponse} from '../../features/marketplace/public-read-client.mjs';
 import {wrapCardText} from '../../features/stores/preview-card.mjs';
 import {publicStoreSharePath} from '../../features/stores/preview-share.mjs';
 
+const catalogs={en:english,gu:gujarati,hi:hindi};
 const size={width:1200,height:630};
 const logoUrl=new URL('../../features/stores/bajuto-logo.png',import.meta.url);
 const fonts=['Noto Sans','Noto Sans Gujarati','Noto Sans Devanagari'].map(family=>({
@@ -38,9 +42,9 @@ function cardLines(value,width,maxLines){
 function approvedOrigin(value){
  try{const origin=new URL(value);return origin.protocol==='https:'&&origin.origin===value?value:null;}catch{return null;}
 }
-function labels(store){
+function labels(store,catalog=english){
  const categoryKey='store.category.'+store.category;
- return {name:clean(store.name,80),category:Object.hasOwn(english,categoryKey)?english[categoryKey]:clean(store.category,40),
+ return {name:clean(store.name,80),category:Object.hasOwn(catalog,categoryKey)?catalog[categoryKey]:clean(store.category,40),
   location:clean(store.locationLabel,85),description:clean(store.description,130)};
 }
 function html(store,canonical,photo,origin){
@@ -55,19 +59,29 @@ function html(store,canonical,photo,origin){
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><link rel="canonical" href="${escape(canonical)}"><meta name="description" content="${escape(summary)}">${og('type','website')}${og('site_name','Bajuto')}${og('title',title)}${og('description',summary)}${og('url',canonical)}${imageTags}${twitter('card',photo?'summary_large_image':'summary')}${twitter('title',title)}${twitter('description',summary)}<style>body{margin:0;background:#f5f8fb;color:#102a43;font:1rem system-ui,sans-serif}main{box-sizing:border-box;max-width:42rem;margin:2rem auto;padding:1.25rem;overflow-wrap:anywhere}img{display:block;width:100%;height:auto;border-radius:12px}a{display:inline-flex;align-items:center;min-height:44px;padding:0 1rem;border-radius:8px;background:#102a43;color:white}a:focus-visible{outline:3px solid #f97316;outline-offset:3px}</style></head><body><main>${photo?`<img src="${escape(photo)}" width="1200" height="630" alt="${escape(name+' Store photo')}">`:''}<h1>${escape(name)}</h1><p>${escape([category,location].filter(Boolean).join(' · '))}</p><p>${escape(description)}</p><a href="${escape(browse)}">Browse on Bajuto</a></main></body></html>`;
 }
 
-async function storeImage(store,bytes,type,cardUrl){
+async function decodePhoto(bytes,type,width,height){
  const source=sharp(bytes,{limitInputPixels:16_000_000,failOn:'error'});
  const metadata=await source.metadata();
  if(metadata.format!==mime[type]||(metadata.pages??1)!==1)throw Error('Invalid photo');
- const photo=await source.rotate().resize(576,630,{fit:'cover',position:'attention'}).toBuffer();
+ return source.rotate().resize(width,height,{fit:'cover',position:'attention'}).toBuffer();
+}
+async function storeImage(store,bytes,type,cardUrl,marketing,products,locale){
+ const catalog=catalogs[locale]??english;
+ const photo=await decodePhoto(bytes,type,576,630);
+ const gallery=await Promise.all((products??[]).map(async({bytes,type},index)=>({
+  input:await decodePhoto(bytes,type,176,118),left:16+188*index,top:496
+ })));
  const logo=await sharp(await readFile(logoUrl)).resize(220,165,{fit:'contain',background:'#ffffff'}).png().toBuffer();
- const {name,category,location}=labels(store);
+ const {name,category,location}=labels(store,catalog);
  const rows=[
   ...cardLines(name,20,3).map((value,i)=>({value,top:210+i*55,points:40,color:'#102a43'})),
   {value:clean(category,32),top:389,points:25,color:'#0f766e'},
   ...cardLines(location,32,2).map((value,i)=>({value,top:443+i*36,points:23,color:'#334e68',width:cardUrl?354:520})),
+  ...(marketing?.ownerName?[{value:marketing.ownerName,top:94,points:22,color:'#334e68',left:865,width:300}]:[]),
+  ...(marketing?.contact?[{value:(marketing.contact.type==='whatsapp'?'WhatsApp':catalog['market.store.marketing.mobile'])+' '+marketing.contact.number,
+   top:134,points:18,color:'#0f766e',left:865,width:300}]:[]),
   ...(cardUrl?[
-   {value:'Scan to open this Store',top:521,points:22,color:'#102a43'},
+   {value:catalog['market.store.marketing.scan'],top:521,points:22,color:'#102a43'},
    {value:cardUrl,top:561,points:17,color:'#334e68',width:354}
   ]:[{value:'Browse on Bajuto',top:552,points:25,color:'#102a43'}])
  ];
@@ -75,18 +89,18 @@ async function storeImage(store,bytes,type,cardUrl){
  fontRegistration??=Promise.all(fonts.map(({family,fontfile})=>
   sharp({text:{text:'A',font:family+' 12',fontfile}}).png().toBuffer()));
  await fontRegistration;
- const text=await Promise.all(rows.filter(row=>row.value).map(async({value,top,points,color,width=520})=>{
+ const text=await Promise.all(rows.filter(row=>row.value).map(async({value,top,points,color,width=520,left=632})=>{
   const [latin,gujarati,hindi]=fonts,selected=/\p{Script=Gujarati}/u.test(value)?gujarati:/\p{Script=Devanagari}/u.test(value)?hindi:latin;
   const input=await sharp({text:{text:`<span foreground="${color}">${escape(value)}</span>`,
    font:`${selected.family},Noto Sans,Noto Sans Gujarati,Noto Sans Devanagari ${points}`,fontfile:selected.fontfile,rgba:true}})
    .resize({width,height:48,fit:'inside',withoutEnlargement:true}).png().toBuffer();
-  return {input,left:632,top};
+  return {input,left,top};
  }));
  // Re-encode the raster composite without copying source EXIF, ICC or other metadata.
  const qr=cardUrl?await QRCode.toBuffer(cardUrl,{errorCorrectionLevel:'M',width:152,margin:4}):null;
  const image=sharp({create:{...size,channels:3,background:'#ffffff'}})
   .composite([{input:photo,left:0,top:0},{input:logo,left:615,top:23},
-   {input:{create:{width:624,height:9,channels:3,background:'#f97316'}},left:576,top:0},...text,
+   {input:{create:{width:624,height:9,channels:3,background:'#f97316'}},left:576,top:0},...text,...gallery,
    ...(qr?[{input:qr,left:1028,top:478}]:[])]);
  return (qr?image.png():image.jpeg({quality:85,mozjpeg:true})).toBuffer();
 }
@@ -107,24 +121,37 @@ export function createStoreShareFetchHandler({enabled=false,marketingCardEnabled
   const store=projectMarketplacePublicResponse('detail',input,result.body)?.profile;
   return store?{store,status:200}:{status:503};
  }
- async function manifest(scope,context){
-  const result=await media.publicManifest(scope,context),photo=result?.photos?.[0];
+ async function manifest(scope,context,selection){
+  const result=await media.publicManifest(scope,context);
+  const photo=Array.isArray(result?.photos)?selection
+   ?result.photos.find(value=>value?.imageId===selection.imageId&&value.version===selection.version):result.photos[0]:null;
   if(result?.ok!==true||result.parentId!==scope.parentId||result.parentRevision!==scope.expectedParentRevision||
-     !positive(result.photoRevision)||!Array.isArray(result.photos)||result.photos.length!==1||
+     !positive(result.photoRevision)||!Array.isArray(result.photos)||(selection?result.photos.length>6||result.photoRevision!==selection.photoRevision:result.photos.length!==1)||
      !mediaId(photo?.imageId)||typeof photo.derivativeId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(photo.derivativeId)||
      !positive(photo.version))return null;
   return {photoRevision:result.photoRevision,imageId:photo.imageId,derivativeId:photo.derivativeId,version:photo.version};
  }
+ async function marketingCard(store,context){
+  if(typeof publicRuntime.readMarketingCard!=='function')return marketingConsent({ownerName:null,contact:null,photos:[]});
+  const result=await publicRuntime.readMarketingCard({id:store.id,revision:store.revision},context);
+  return result?.ok===true?marketingConsent(result.marketing):null;
+ }
+ async function photoBytes(scope,photo,context){
+  const result=await media.publicBytes.read({...scope,expectedPhotoRevision:photo.photoRevision,imageId:photo.imageId},context);
+  const type=result?.headers?.['Content-Type'];
+  return result?.ok===true&&Object.hasOwn(mime,type)&&result.bytes instanceof Uint8Array&&
+   result.bytes.length>0&&result.bytes.length<=3*1024*1024?{bytes:result.bytes,type}:null;
+ }
  return Object.freeze({async fetch(request){
   if(!ready)return unavailable();
   if(!(request instanceof Request))return unavailable(400);
-  const url=new URL(request.url),match=/^\/stores\/([A-Za-z0-9_-]{1,100})(?:\/(?:preview-([1-9]\d{0,15})-([1-9]\d{0,15})\.jpg|card-([1-9]\d{0,15})\.png))?$/.exec(url.pathname);
+  const url=new URL(request.url),match=/^\/stores\/([A-Za-z0-9_-]{1,100})(?:\/(?:preview-([1-9]\d{0,15})-([1-9]\d{0,15})\.jpg|card-([1-9]\d{0,15})(?:-(gu|hi))?\.png))?$/.exec(url.pathname);
   const card=Boolean(match?.[4]);
   // Social apps may append click tracking to the landing URL. Never forward it
   // or include it in canonical metadata, image requests or the storefront link.
   if(!match||url.origin!==origin||((match[2]||card)&&url.search)||(card&&marketingCardEnabled!==true))return unavailable(404);
   if(!['GET','HEAD'].includes(request.method))return new Response(null,{status:405,headers:{...headers,Allow:'GET, HEAD'}});
-  const [,id,socialRevision,requestedPhoto,cardRevision]=match,head=request.method==='HEAD';
+  const [,id,socialRevision,requestedPhoto,cardRevision,locale]=match,head=request.method==='HEAD';
   const requestedStore=cardRevision||socialRevision;
   const signal=AbortSignal.any([request.signal,AbortSignal.timeout(5000)]),context={signal};
   const checkpoint=()=>signal.throwIfAborted();
@@ -148,19 +175,29 @@ export function createStoreShareFetchHandler({enabled=false,marketingCardEnabled
     return new Response(head?null:html(store,canonical,image,origin),{headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
    }
    if(!photo||(!card&&Number(requestedPhoto)!==photo.photoRevision))return unavailable(404);
-   const result=await withinDeadline(()=>media.publicBytes.read({...scope,expectedPhotoRevision:photo.photoRevision,imageId:photo.imageId},context));
-   checkpoint();
-   const type=result?.headers?.['Content-Type'];
-   if(result?.ok!==true||!Object.hasOwn(mime,type)||!(result.bytes instanceof Uint8Array)||
-      result.bytes.length<1||result.bytes.length>3*1024*1024)return unavailable(404);
-   const image=head?null:await withinDeadline(()=>storeImage(store,result.bytes,type,card?canonical:null));
-   checkpoint();
-   // Check again after generating the composite so a revocation during rendering
-   // cannot leave an old social image deliverable at this path.
+   const primary=await withinDeadline(()=>photoBytes(scope,photo,context));
+   if(!primary)return unavailable(404);
+   const marketing=card?await withinDeadline(()=>marketingCard(store,context)):null;
+   if(card&&!marketing)return unavailable(404);
+   const gallery=(await withinDeadline(()=>Promise.all((marketing?.photos??[]).map(async item=>{
+    const scope={kind:'product',parentId:item.productId,expectedParentRevision:item.productRevision};
+    const approved=await manifest(scope,context,item);
+    if(!approved)return null;
+    const data=await photoBytes(scope,approved,context);
+    return data?{...data,scope,approved,item}:null;
+   })))).filter(Boolean);
+   const image=head?null:await withinDeadline(()=>storeImage(store,primary.bytes,primary.type,card?canonical:null,marketing,gallery,locale));
+   // Recheck media and the current owner consent after raster work.
    const fresh=await withinDeadline(()=>manifest(scope,context));
+   if(JSON.stringify(fresh)!==JSON.stringify(photo))return unavailable(404);
+   if(card){
+    const matches=await withinDeadline(()=>Promise.all(gallery.map(async({scope,item,approved})=>
+     JSON.stringify(await manifest(scope,context,item))===JSON.stringify(approved))));
+    if(!matches.every(Boolean))return unavailable(404);
+    const current=await withinDeadline(()=>marketingCard(store,context));
+    if(JSON.stringify(current)!==JSON.stringify(marketing))return unavailable(404);
+   }
    checkpoint();
-   if(!fresh||fresh.photoRevision!==photo.photoRevision||fresh.imageId!==photo.imageId||
-      fresh.derivativeId!==photo.derivativeId||fresh.version!==photo.version)return unavailable(404);
    const download=card?{'Content-Disposition':'attachment; filename="bajuto-store-'+id+'.png"','X-Robots-Tag':'noindex'}:{};
    return new Response(image,{headers:{...headers,...download,'Content-Type':card?'image/png':'image/jpeg'}});
   }catch{return unavailable();}

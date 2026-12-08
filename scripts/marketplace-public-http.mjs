@@ -1,3 +1,4 @@
+import {marketingConsent} from '../features/stores/marketing-consent.mjs';
 import {validateMarketplaceProfile} from './firebase-marketplace-repository.mjs';
 import {parseBoundedJson} from './bounded-json.mjs';
 import {copyRecord,safeId} from './isolated-firestore-context.mjs';
@@ -9,7 +10,21 @@ const fail=(status,code)=>reply(status,{ok:false,error:{code}});
 // Library only: caller injects trusted guest rate enforcement and an existing
 // bounded public repository. Never forwards request headers/identity to repository.
 export function createMarketplacePublicHttp({enabled=false,repository,consumeRateLimit,timeoutMs=5000,now=Date.now}={}){
- return Object.freeze({async handle(operation,request,{signal}={}){
+ const unavailable=()=>({ok:false,code:'UNAVAILABLE'});
+ return Object.freeze({async readMarketingCard(input,{signal}={}){
+  const scope=copyRecord(input,['id','revision']);
+  if(enabled!==true||!scope||!safeId(scope.id)||!Number.isSafeInteger(scope.revision)||scope.revision<1||
+    typeof repository?.marketingCard!=='function'||typeof consumeRateLimit!=='function')return unavailable();
+  const result=await runVerifiedOperation({authenticate:()=>({uid:'public-read'}),signal,timeoutMs,now,run:async context=>{
+   const rate=copyRecord(await consumeRateLimit({operation:'marketplace.public.detail'},
+    {signal:context.signal,deadlineAt:context.deadlineAt}),['allowed']);
+   context.checkpoint();
+   if(rate?.allowed!==true)return unavailable();
+   return repository.marketingCard(scope,{signal:context.signal});
+  }});
+  const marketing=result?.ok===true?marketingConsent(result.marketing):null;
+  return marketing?{ok:true,marketing}:unavailable();
+ },async handle(operation,request,{signal}={}){
   if(enabled!==true)return fail(503,'UNAVAILABLE');
   if(!['list','detail'].includes(operation))return fail(404,'NOT_FOUND');
   const r=copyRecord(request,['method','headers','body']);if(!r)return fail(400,'INVALID_REQUEST');if(r.method!=='POST')return fail(405,'METHOD_NOT_ALLOWED');
@@ -30,7 +45,7 @@ export function createMarketplacePublicHttp({enabled=false,repository,consumeRat
    const dto=projectMarketplacePublicResponse(operation,input,result);
    return dto?reply(200,dto):fail(503,'UNAVAILABLE');
   }
-  if(result?.ok===true){const rows=operation==='detail'?[result.profile]:result.items;if(!Array.isArray(rows)||rows.some(row=>{if(!row||typeof row!=='object')return true;const {id,kind,revision,...fields}=row;return kind!==input.kind||Object.hasOwn(row,'locationConsent')||!validateMarketplaceProfile(kind,{...fields,photos:[]});}))return fail(503,'UNAVAILABLE');const dto=projectMarketplacePublicResponse(operation,input,result);return dto?reply(200,dto):fail(503,'UNAVAILABLE');}
+  if(result?.ok===true){const rows=operation==='detail'?[result.profile]:result.items;if(!Array.isArray(rows)||rows.some(row=>{if(!row||typeof row!=='object')return true;const {id,kind,revision,...fields}=row;return kind!==input.kind||(Object.hasOwn(row,'locationConsent')||Object.hasOwn(row,'marketing'))||!validateMarketplaceProfile(kind,{...fields,photos:[]});}))return fail(503,'UNAVAILABLE');const dto=projectMarketplacePublicResponse(operation,input,result);return dto?reply(200,dto):fail(503,'UNAVAILABLE');}
   const codes={INVALID_REQUEST:400,CURSOR_INVALID:409,RATE_LIMITED:429,CANCELLED:408,DEADLINE_EXCEEDED:504,ENFORCEMENT_UNAVAILABLE:503,UNAVAILABLE:503};return fail(codes[result?.code]??503,Object.hasOwn(codes,result?.code)?result.code:'UNAVAILABLE');
  }});
 }

@@ -234,3 +234,57 @@ test('Store sharing opts into canonical social links without changing the storef
   assert.equal(await page.evaluate(()=>location.hash),'#store-public-store');
  }finally{await context.close();}
 });
+
+test('marketing editor defaults off, bounds photo choices, and clears private state',async()=>{
+ const context=await browser.newContext({viewport:{width:375,height:850}});
+ try{
+  await context.route(origin+'/marketing-fixture',route=>route.fulfill({contentType:'text/html',
+   body:'<!doctype html><html><body>'+source.match(/<fieldset id="storeMarketingEditor"[\s\S]*?<\/fieldset>/)[0]+'</body></html>'}));
+  const page=await context.newPage();
+  await page.goto(origin+'/marketing-fixture');
+  await page.evaluate(async()=>{
+   const {mountStoreMarketingEditor}=await import('/features/marketplace/store-marketing-editor.mjs');
+   const {loadTranslator}=await import('/features/i18n/i18n.mjs');
+   const {applyCatalog}=await import('/features/i18n/dom.mjs');
+   let translator=await loadTranslator('gu');
+   applyCatalog(document,translator);
+   window.marketingEditor=mountStoreMarketingEditor({root:document,translate:key=>translator.t(key),getOwner:()=>({id:'sample-store'}),
+    ports:{list:async input=>input.storeId==='sample-store'
+     ?{ok:true,items:[{id:'published-product',revision:2,title:'પ્રકાશિત Product',storeId:'sample-store'}],nextCursor:null}
+     :{ok:false}},
+    media:{readManifest:async()=>({ok:true,parentId:'published-product',parentRevision:2,photoRevision:3,
+     photos:[0,1,2,3].map(index=>({imageId:'fixture_photo_id_000'+index,version:1}))})}});
+   window.changeMarketingLocale=async locale=>{translator=await loadTranslator(locale);applyCatalog(document,translator);marketingEditor.render();};
+  });
+  assert.equal(await page.locator('#storeMarketingName').isDisabled(),true);
+  assert.equal(await page.locator('#storeMarketingNumber').isDisabled(),true);
+  assert.deepEqual(await page.evaluate(()=>marketingEditor.read()),{ownerName:null,contact:null,photos:[]});
+  await page.locator('#storeMarketingNameOn').check();
+  await page.locator('#storeMarketingName').fill('મીરા પટેલ');
+  await page.locator('#storeMarketingContactOn').check();
+  await page.locator('#storeMarketingType').selectOption('whatsapp');
+  await page.locator('#storeMarketingNumber').fill('+12025550142');
+  await page.locator('#storeMarketingBrowse').click();
+  const choices=page.locator('#storeMarketingChoices button');
+  await choices.nth(0).click();
+  await choices.nth(1).click();
+  await choices.nth(2).click();
+  assert.equal(await choices.nth(3).isDisabled(),true);
+  const saved=await page.evaluate(()=>marketingEditor.read());
+  assert.equal(saved.ownerName,'મીરા પટેલ');
+  assert.deepEqual(saved.contact,{type:'whatsapp',number:'+12025550142'});
+  assert.equal(saved.photos.length,3);
+  await page.evaluate(value=>marketingEditor.restore(value),saved);
+  await page.evaluate(()=>changeMarketingLocale('hi'));
+  assert.match(await page.locator('#storeMarketingSelected button').first().textContent(),/फ़ोटो हटाएँ/);
+  await page.locator('#storeMarketingSelected button').first().click();
+  await page.locator('#storeMarketingContactOn').uncheck();
+  assert.equal(await page.evaluate(()=>marketingEditor.read().contact),null);
+  assert.equal(await page.evaluate(()=>marketingEditor.read().photos.length),2);
+  await page.evaluate(()=>marketingEditor.restore(null));
+  assert.equal(await page.locator('#storeMarketingName').inputValue(),'');
+  assert.equal(await page.locator('#storeMarketingNumber').inputValue(),'');
+  assert.equal(await choices.count(),0);
+  assert.equal(await page.locator('#storeMarketingSelected button').count(),0);
+ }finally{await context.close();}
+});

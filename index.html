@@ -604,6 +604,24 @@
           <div id="trustedStoreControls" hidden class="border rounded-xl p-3 space-y-3">
             <label for="trustedStoreDescription" data-i18n="market.store.description">Store description</label><textarea id="trustedStoreDescription" maxlength="5000" class="w-full border rounded-xl p-3"></textarea>
             <label for="trustedStoreLocality" data-i18n="market.store.locality">Public city / locality</label><input id="trustedStoreLocality" maxlength="160" class="w-full border rounded-xl p-3">
+            <fieldset id="storeMarketingEditor" hidden class="space-y-2 border rounded-xl p-3">
+              <legend data-i18n="market.store.marketing.title">Store marketing card</legend>
+              <p data-i18n="market.store.marketing.hint">These choices appear on public downloads after you publish. Save to remove any choice immediately.</p>
+              <label class="block"><input type="checkbox" id="storeMarketingNameOn"> <span data-i18n="market.store.marketing.name">Show my public display name</span></label>
+              <input id="storeMarketingName" maxlength="64" data-i18n-aria-label="market.store.marketing.name" aria-label="Public display name" class="w-full border rounded-xl p-2">
+              <label class="block"><input type="checkbox" id="storeMarketingContactOn"> <span data-i18n="market.store.marketing.contact">Show an authorized business number</span></label>
+              <select id="storeMarketingType" aria-label="Business contact type" data-i18n-aria-label="market.store.marketing.contactType" class="border rounded-xl p-2">
+                <option value="mobile" data-i18n="market.store.marketing.mobile">Mobile</option>
+                <option value="whatsapp">WhatsApp</option>
+              </select>
+              <input id="storeMarketingNumber" type="tel" maxlength="16" placeholder="+91…" aria-label="Business number with country code" data-i18n-aria-label="market.store.marketing.phone" class="max-w-full border rounded-xl p-2">
+              <p data-i18n="market.store.marketing.photoHint">Choose up to three approved photos from your published Products.</p>
+              <div id="storeMarketingSelected" class="flex flex-wrap gap-2"></div>
+              <button type="button" id="storeMarketingBrowse" class="oldx-public-card min-h-11" data-i18n="market.store.marketing.browse">Choose Product photos</button>
+              <button type="button" id="storeMarketingNext" hidden class="oldx-public-card min-h-11" data-i18n="market.store.marketing.more">Load more</button>
+              <div id="storeMarketingChoices" class="grid grid-cols-2 gap-2"></div>
+              <p id="storeMarketingStatus" role="status"></p>
+            </fieldset>
             <button type="button" id="trustedStoreAddProduct" hidden data-i18n="market.store.addProduct">Add Product</button>
             <button type="button" id="trustedStoreLoad" data-i18n="market.product.reload">Reload private draft</button>
             <button type="button" id="trustedStorePublish" data-i18n="market.store.publish">Publish Store</button>

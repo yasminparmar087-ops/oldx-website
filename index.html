@@ -2056,47 +2056,66 @@
             }
         }
 
+        function voiceRecognitionLocale() {
+            const locale = document.documentElement.lang;
+            return locale === 'gu' || locale === 'hi' ? locale + '-IN' : 'en-IN';
+        }
+
+        function showVoiceAlert(state, title, description, type) {
+            showCustomAlert(title, description, type);
+            for (const [id, field] of [['customAlertTitle', 'title'], ['customAlertDesc', 'description']]) {
+                const node = document.getElementById(id);
+                node.dataset.i18n = 'market.voice.' + state + '.' + field;
+                node.dispatchEvent(new Event('oldx:translate-ui', { bubbles: true }));
+                delete node.dataset.i18n;
+            }
+        }
+
         function startVoiceSearch() {
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!SpeechRecognition) {
-                showCustomAlert("Not Supported", "Voice search is not supported in your browser.", "error");
+                showVoiceAlert('unsupported', 'Voice unavailable', 'This browser does not support voice input.', 'error');
                 return;
             }
 
             const recognition = new SpeechRecognition();
-            recognition.lang = 'en-IN';
+            recognition.lang = voiceRecognitionLocale();
             recognition.interimResults = false;
             recognition.maxAlternatives = 1;
 
-            showCustomAlert("Listening...", "Please speak your search query (e.g. 'Laptop' or 'Car')...");
+            showVoiceAlert('search', 'Listening…', 'Speak your search query.');
 
             recognition.onresult = function(event) {
-                const speechResult = event.results[0][0].transcript;
-                document.getElementById('searchInput').value = speechResult;
-                renderProducts();
+                const input = document.getElementById('searchInput');
+                input.value = event.results[0][0].transcript;
+                input.dispatchEvent(new Event('input', { bubbles: true }));
                 closeCustomAlert();
             };
 
-            recognition.onerror = function(event) {
-                showCustomAlert("Voice Error", "Could not capture voice. Please try again.", "error");
+            recognition.onerror = function() {
+                showVoiceAlert('error', 'Voice input failed', 'Could not capture voice. Please try again.', 'error');
             };
 
-            recognition.start();
+            try {
+                recognition.start();
+            } catch {
+                recognition.onerror();
+            }
         }
 
         function startChatVoiceInput() {
             const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!SpeechRecognition) {
-                showCustomAlert("Not Supported", "Voice input is not supported in your browser.", "error");
+                showVoiceAlert('unsupported', 'Voice unavailable', 'This browser does not support voice input.', 'error');
                 return;
             }
 
             const recognition = new SpeechRecognition();
-            recognition.lang = 'en-IN';
+            recognition.lang = voiceRecognitionLocale();
             recognition.interimResults = false;
             recognition.maxAlternatives = 1;
 
-            showCustomAlert("Listening...", "Speak your chat message now...");
+            showVoiceAlert('chat', 'Listening…', 'Speak your chat message.');
 
             recognition.onresult = function(event) {
                 const speechResult = event.results[0][0].transcript;
@@ -2107,11 +2126,15 @@
                 closeCustomAlert();
             };
 
-            recognition.onerror = function(event) {
-                showCustomAlert("Voice Error", "Could not capture voice. Please try again.", "error");
+            recognition.onerror = function() {
+                showVoiceAlert('error', 'Voice input failed', 'Could not capture voice. Please try again.', 'error');
             };
 
-            recognition.start();
+            try {
+                recognition.start();
+            } catch {
+                recognition.onerror();
+            }
         }
 
         function toggleAiChatbot() {

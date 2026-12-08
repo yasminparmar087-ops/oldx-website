@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
 import english from "./catalogs/en.mjs";
 import gujarati from "./catalogs/gu.mjs";
 import hindi from "./catalogs/hi.mjs";
@@ -19,6 +20,54 @@ import {
 const catalogs = { en: english, gu: gujarati, hi: hindi };
 const placeholders = (value) =>
   [...value.matchAll(/\{(\w+)\}/g)].map((match) => match[1]).sort();
+
+test("voice input follows the marketplace locale and uses the normal search input path", async () => {
+  const html = await readFile(new URL("../../index.html", import.meta.url), "utf8");
+  const handlers = html.slice(html.indexOf("function voiceRecognitionLocale()"),
+    html.indexOf("function toggleAiChatbot()"));
+  let recognition;
+  let translator;
+  const inputs = { searchInput: { value: "" }, fullChatInput: { value: "Draft" } };
+  const alerts = Object.fromEntries(["customAlertTitle", "customAlertDesc"].map((id) => [id, {
+    dataset: {},
+    dispatchEvent(event) {
+      assert.equal(event.type, "oldx:translate-ui");
+      assert.equal(event.bubbles, true);
+      this.textContent = translator.t(this.dataset.i18n);
+    },
+  }]));
+  const events = [];
+  inputs.searchInput.dispatchEvent = (event) => events.push([event.type, event.bubbles, inputs.searchInput.value]);
+  const context = {
+    Event,
+    document: { documentElement: { lang: "en" }, getElementById: (id) => inputs[id] ?? alerts[id] },
+    window: { SpeechRecognition: class { start() { recognition = this; } } },
+    showCustomAlert() {},
+    closeCustomAlert() {},
+    renderProducts() { assert.fail("voice search bypassed the normal input path"); },
+  };
+  runInNewContext(handlers, context);
+  for (const [locale, words] of [["gu", "મોબાઇલ"], ["hi", "मोबाइल"], ["en", "phone"]]) {
+    context.document.documentElement.lang = locale;
+    translator = createTranslator(locale, catalogs[locale]);
+    context.startVoiceSearch();
+    assert.equal(recognition.lang, locale + "-IN");
+    assert.equal(alerts.customAlertDesc.textContent, catalogs[locale]["market.voice.search.description"]);
+    recognition.onresult({ results: [[{ transcript: words }]] });
+    assert.deepEqual(events.pop(), ["input", true, words]);
+    context.startChatVoiceInput();
+    assert.equal(recognition.lang, locale + "-IN");
+    assert.equal(alerts.customAlertDesc.textContent, catalogs[locale]["market.voice.chat.description"]);
+    recognition.onresult({ results: [[{ transcript: words }]] });
+    assert.ok(inputs.fullChatInput.value.endsWith(" " + words));
+    recognition.onerror();
+    assert.equal(alerts.customAlertTitle.textContent, catalogs[locale]["market.voice.error.title"]);
+  }
+  context.window.SpeechRecognition = undefined;
+  context.startVoiceSearch();
+  assert.equal(alerts.customAlertTitle.textContent, english["market.voice.unsupported.title"]);
+  assert.deepEqual(alerts.customAlertTitle.dataset, {});
+});
 
 for (const { code } of SUPPORTED_LOCALES) {
   test(`${code} catalog has full key, plural and interpolation parity with English`, () => {

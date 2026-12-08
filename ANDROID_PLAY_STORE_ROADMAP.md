@@ -23,7 +23,7 @@ Prefer a locally bundled web build over a thin remote-URL-only WebView. The app 
 
 ## Multilingual readiness
 
-OLDX is planned as an Indian local-marketplace app with first-launch language selection and a Profile / Settings language switch. The initial release is limited to Gujarati, English, and Hindi. First-launch selection, the Profile / Settings language switch, private preference handling, translation QA, script rendering, accessibility, and performance gates are documented in `MULTILINGUAL_INDIAN_LANGUAGE_SUPPORT_PLAN.md`. Additional languages are a future enhancement, not part of the initial release. Treat this as a planned feature, not an implemented capability; complete translation and locale tests before Play Store release.
+The initial release uses Gujarati, English, and Hindi. The web host has a local language selector and translated marketplace surfaces. Before packaging, verify the approved first-launch and Profile language behavior, privacy-safe preference handling, script rendering, and native-speaker review of customer-facing labels and error states. Use the [language acceptance checklist](MULTILINGUAL_INDIAN_LANGUAGE_SUPPORT_PLAN.md#quality-gates-before-release) alongside the [approved V3.8 reference](docs/BAJUTO_FINAL_MASTER_DESIGN.html).
 
 ## Cost controls
 
@@ -43,4 +43,6 @@ OLDX is planned as an Indian local-marketplace app with first-launch language se
 
 ## Current status
 
-This is a roadmap only. The repository currently has no Capacitor dependency or Android project. The Admin API remains an inactive framework-neutral foundation; real Firebase token verification, server-side role resolution, approved staging runtime, timestamp coverage, and staging endpoint tests remain outstanding. Products/Stores legacy timestamp coverage and Users stable pagination ordering are not proven. The current decision remains repository-only review and tests; Production is untouched.
+The repository has no Capacitor dependency or Android project. Use the [Steps06–12 staging integration packet](docs/OLDX_CURRENT_HANDOFF.md#7-dec-2026--steps0612-staging-integration-packet) to close trusted web transport and synthetic Product, Store, Provider, Inbox, media, and privacy acceptance before introducing a wrapper. Admin V1.2 stays in the separate web entry and requires its configured server-verified authority.
+
+On real Android devices, verify 320px-equivalent layouts, large text, TalkBack, keyboard focus and composer visibility, Back and gestures, permission denial, photo picker, offline recovery, and logout in all three languages. Exercise voice search with the selected language where supported and verify the typed fallback. Check installed Maps and HTTPS fallback using only the approved public Product and Store destination. Complete these prerequisites before release packaging and retain the separate staging and production decisions in the handoff. Product and Production remain OFF.

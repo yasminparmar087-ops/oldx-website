@@ -1,7 +1,7 @@
 import {loadTranslator} from '../i18n/i18n.mjs';
 import {bindPublicDirections,mountLocationConsent} from './public-directions.mjs';
 import {buildPublicStoreCard,exportStoreCard,storeCardDownloadBrowser} from '../stores/preview-card.mjs';
-import {buildPublicStoreLink} from '../stores/preview-share.mjs';
+import {buildPublicStoreLink,publicStoreSharePath} from '../stores/preview-share.mjs';
 import {shareProviderLink} from '../service-providers/provider-mobile-share.mjs';
 import {mountMandatoryPhotos} from '../media/mandatory-photos-dom.mjs';
 import {mountApprovedPhotoView} from '../media/approved-photo-view.mjs';
@@ -134,12 +134,37 @@ export function mountStoreIntegration({root=document,enabled=false,ports,getCate
  listen(cardButton,'click',async()=>{
   if(cardButton.disabled)return;
   const state=model.snapshot(),scope=revision,href=view.location.href,store=state.store;
-  const category=store?.category?translate('store.category.'+store.category):'';
-  const card=buildPublicStoreCard({store,category,caption:translate('market.store.cardCaption'),pageUrl:href,origin:view.location.origin,canonical:canonicalShare});
+
   const current=()=>{const latest=model.snapshot().store;return scope===revision&&href===view.location.href&&
    !!latest&&latest.id===store?.id&&latest.revision===store?.revision;};
   cardButton.disabled=true;
-  const result=await exportStoreCard(card,storeCardDownloadBrowser(root),current);
+  let result={ok:false};
+  if(canonicalShare&&options.storeMarketingCardEnabled===true){
+   const path=publicStoreSharePath(store?.id);
+   if(path&&Number.isSafeInteger(store.revision)&&store.revision>0){
+    try{
+     const response=await view.fetch(path+'/card-'+store.revision+'.png',{cache:'no-store',redirect:'error',credentials:'omit',referrerPolicy:'no-referrer'});
+     if(response.ok&&response.headers.get('Content-Type')==='image/png'&&current()){
+      const blob=await response.blob();
+      if(current()&&blob.size>0){
+       const url=view.URL.createObjectURL(blob);
+       try{
+        const anchor=root.createElement('a');
+        anchor.href=url;
+        anchor.download='bajuto-store-'+store.id+'.png';
+        root.body.append(anchor);
+        try{anchor.click();}finally{anchor.remove();}
+        result={ok:true};
+       }finally{view.setTimeout(()=>view.URL.revokeObjectURL(url),1000);}
+      }
+     }
+    }catch{/* The existing localized status reports an unavailable card. */}
+   }
+  }else{
+   const category=store?.category?translate('store.category.'+store.category):'';
+   const card=buildPublicStoreCard({store,category,caption:translate('market.store.cardCaption'),pageUrl:href,origin:view.location.origin,canonical:canonicalShare});
+   result=await exportStoreCard(card,storeCardDownloadBrowser(root),current);
+  }
   if(current()){
    cardButton.disabled=false;
    $('trustedStoreCardStatus').textContent=translate(result.ok?'market.store.cardRequested':'market.store.cardUnavailable');

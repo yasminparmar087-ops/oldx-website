@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import sharp from 'sharp';
+import QRCode from 'qrcode';
 import {createStoreShareFetchHandler} from '../../functions/staging-marketplace/store-share-handler.mjs';
 import {createIsolatedMarketplaceRepository,MARKETPLACE_TEST_SCHEMA as schema} from '../../scripts/firebase-marketplace-repository.mjs';
 import {createMarketplacePublicHttp} from '../../scripts/marketplace-public-http.mjs';
@@ -14,7 +15,7 @@ const origin='https://staging-shop.example',path='/stores/example-store',imageId
 const profile={name:'બજાર & दुकान Bikes',description:'Tools & repairs',category:'bikes',locationLabel:'અમદાવાદ · पुणे',
  photos:['data:image/jpeg;base64,YQ==']};
 const request=(route=path,options)=>new Request(origin+route,options);
-async function fixture(){
+async function fixture({marketingCardEnabled=false}={}){
  const firestore=fakeFirestoreSdk();
  firestore.seed(schema.actors,'private-owner',{uid:'private-owner',canWrite:true,canPublish:true,suspended:false});
  firestore.seed(schema.generations,'current',{value:0});
@@ -40,13 +41,13 @@ async function fixture(){
   if(state.revokeOnRead)state.approved=false;
   return {derivativeId:input.derivativeId,version:input.version,contentType:'image/jpeg',bytes:photo};
  }});
- const handler=createStoreShareFetchHandler({enabled:true,canonicalOrigin:origin,media:{publicManifest,publicBytes},
+ const handler=createStoreShareFetchHandler({enabled:true,marketingCardEnabled,canonicalOrigin:origin,media:{publicManifest,publicBytes},
   publicRuntime:{handle:(route,input,context)=>{
    assert.equal(route,'/api/staging/marketplace/detail');
    assert.deepEqual(input.headers,{'content-type':'application/json'});
    return http.handle('detail',input,context);
   }}});
- return {handler,state,imagePath:path+'/preview-'+published.revision+'-2.jpg',
+ return {handler,state,imagePath:path+'/preview-'+published.revision+'-2.jpg',cardPath:path+'/card-'+published.revision+'.png',
   withdraw:()=>repository.save('store',{requestId:'withdraw-store',id:'example-store',expectedRevision:published.revision,
    publication:'withdraw',profile})};
 }
@@ -145,4 +146,50 @@ test('client cancellation stops preview work even if the public port has not ret
  assert.equal(context.signal.aborted,true);
  assert.equal(response.status,503);
  assert.equal(await response.text(),'');
+});
+
+
+test('marketing PNG carries the approved photo, exact brand artwork and canonical QR',async()=>{
+ const {handler,cardPath,state}=await fixture({marketingCardEnabled:true});
+ const response=await handler.fetch(request(cardPath));
+ assert.equal(response.status,200);
+ assert.equal(response.headers.get('content-type'),'image/png');
+ assert.equal(response.headers.get('content-disposition'),'attachment; filename="bajuto-store-example-store.png"');
+ assert.match(response.headers.get('cache-control'),/no-store/);
+ const png=Buffer.from(await response.arrayBuffer());
+ const metadata=await sharp(png).metadata();
+ assert.deepEqual([metadata.width,metadata.height,metadata.format],[1200,630,'png']);
+ assert.equal(metadata.exif,undefined);
+ assert.equal(state.reads,1);
+ const raw=async pipeline=>pipeline.removeAlpha().raw().toBuffer();
+ assert.deepEqual(await raw(sharp(png).extract({left:1028,top:478,width:152,height:152})),
+  await raw(sharp(await QRCode.toBuffer(origin+path,{errorCorrectionLevel:'M',width:152,margin:4}))));
+ const logo=await readFile(new URL('../../features/stores/bajuto-logo.png',import.meta.url));
+ assert.deepEqual(await raw(sharp(png).extract({left:615,top:23,width:220,height:165})),
+  await raw(sharp(logo).resize(220,165,{fit:'contain',background:'#ffffff'}).flatten({background:'#ffffff'})));
+ const pixel=[...await raw(sharp(png).extract({left:200,top:300,width:1,height:1}))];
+ assert.ok(pixel.every((channel,index)=>Math.abs(channel-[43,126,67][index])<=2));
+});
+
+test('marketing PNG fails closed on disabled, stale, unapproved, revoked and withdrawn Store states',async()=>{
+ const disabled=await fixture();
+ assert.equal((await disabled.handler.fetch(request(disabled.cardPath))).status,404);
+ assert.equal(disabled.state.reads,0);
+ const {handler,cardPath,state,withdraw}=await fixture({marketingCardEnabled:true});
+ assert.equal((await handler.fetch(request(path+'/card-99.png'))).status,404);
+ assert.equal((await handler.fetch(request(cardPath+'?photo=private'))).status,404);
+ state.approved=false;
+ assert.equal((await handler.fetch(request(cardPath))).status,404);
+ assert.equal(state.reads,0);
+ state.approved=true;
+ state.revokeOnRead=true;
+ assert.equal((await handler.fetch(request(cardPath))).status,404);
+ assert.equal(state.reads,1);
+ assert.equal((await withdraw()).ok,true);
+ state.approved=true;
+ const response=await handler.fetch(request(cardPath));
+ assert.equal(response.status,503); // The public port intentionally unifies absent and unavailable records.
+ assert.equal(response.headers.get('x-robots-tag'),'noindex');
+ assert.equal(await response.text(),'');
+ assert.equal(state.reads,1);
 });

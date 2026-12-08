@@ -801,3 +801,79 @@ test('managed Profile navigation renders Auth identity without a staging databas
   await page.evaluate(()=>stagingHost.destroy());
  }finally{await context.close();}
 });
+
+test('Bajuto Auth uses staging Firebase only and localizes account flows',async()=>{
+ const {context,page,errors}=await fullHomepage({staging:true});
+ try{
+  await page.addInitScript(()=>{window.BAJUTO_AUTH_OPTIONS={emailRegistration:true,googleSignIn:true};});
+  await page.goto(origin+'/homepage-fixture');
+  const calls=await page.evaluate(async()=>{
+   const history=[];
+   const user={uid:'auth-fixture',email:'fixture@example.test',emailVerified:false,
+    sendEmailVerification:async()=>{history.push('verification');throw Error('private provider response');},
+    reload:async()=>{history.push('reload');user.emailVerified=true;},
+    getIdToken:async force=>{history.push('refresh:'+force);return 'fixture-only';}
+   };
+   firebase.auth.Auth.Persistence.SESSION='session';
+   firebase.auth.GoogleAuthProvider=class {};
+   Object.assign(auth,{
+    setPersistence:async value=>history.push(value),
+    createUserWithEmailAndPassword:async()=>{history.push('create:'+auth.languageCode);setFixtureAccount(user);return {user};},
+    sendPasswordResetEmail:async()=>{history.push('reset:'+auth.languageCode);throw {code:'auth/user-not-found',message:'private response'};},
+    signInWithPopup:async provider=>{history.push(provider instanceof firebase.auth.GoogleAuthProvider?'google':'invalid');setFixtureAccount(user);return {user};},
+    signInWithEmailAndPassword:async()=>{history.push('login');setFixtureAccount(user);return {user};},
+    signOut:async()=>{history.push('logout');setFixtureAccount(null);}
+   });
+   window.authFixture={history,user};
+   openAuthModal();
+   return {signup:!document.getElementById('tabSignupBtn').hidden,google:document.getElementById('googleAuthBtn').style.display};
+  });
+  assert.deepEqual(calls,{signup:true,google:''});
+  for(const locale of ['gu','hi','en','gu']){
+   await page.locator('#marketplaceLocale').selectOption(locale);
+   await page.waitForFunction(lang=>document.documentElement.lang===lang,locale);
+   const catalog=(await import('../../features/i18n/catalogs/'+locale+'.mjs')).default;
+   assert.equal(await page.locator('#authHeading').textContent(),catalog['market.auth.welcome']);
+   assert.equal(await page.locator('#googleAuthBtn span').textContent(),catalog['market.auth.google']);
+  }
+  const gu=(await import('../../features/i18n/catalogs/gu.mjs')).default;
+  const hi=(await import('../../features/i18n/catalogs/hi.mjs')).default;
+  await page.evaluate(async()=>{
+   const preventDefault=()=>{};
+   switchAuthTab('signup');
+   document.getElementById('signupEmail').value='fixture@example.test';
+   document.getElementById('signupPassword').value='fixture password';
+   document.getElementById('signupConfirmPassword').value='different password';
+   await handleEmailSignup({preventDefault});
+  });
+  assert.equal(await page.locator('#customAlertDesc').textContent(),gu['market.auth.mismatch']);
+  assert.deepEqual(await page.evaluate(()=>authFixture.history),[]);
+  await page.evaluate(async()=>{
+   document.getElementById('signupConfirmPassword').value='fixture password';
+   await Promise.all([handleEmailSignup({preventDefault(){}}),handleEmailSignup({preventDefault(){}})]);
+  });
+  assert.equal(await page.locator('#customAlertDesc').textContent(),gu['market.auth.createdNoMail']);
+  assert.equal(await page.locator('#signupPassword').inputValue(),'');
+  await page.evaluate(async()=>{updateProfileDetails(window.currentUser);await requestAccountVerification(true);});
+  assert.equal(await page.locator('#profileUserBadge').textContent(),gu['market.auth.verified']);
+  assert.equal(await page.locator('#verificationSection').isHidden(),true);
+  await page.evaluate(async()=>{executeLogout();await Promise.resolve();openAuthModal();});
+  await page.locator('#marketplaceLocale').selectOption('hi');
+  await page.waitForFunction(()=>document.documentElement.lang==='hi');
+  await page.locator('#loginEmail').fill('fixture@example.test');
+  await page.evaluate(()=>handleForgotPassword());
+  assert.equal(await page.locator('#customAlertDesc').textContent(),hi['market.auth.resetSent']);
+  await page.evaluate(async()=>{await loginWithGoogle();executeLogout();await Promise.resolve();openAuthModal();});
+  await page.locator('#loginEmail').fill('fixture@example.test');
+  await page.locator('#loginPassword').fill('fixture password');
+  await page.locator('#rememberMeCheckbox').check();
+  await page.evaluate(()=>handleEmailLogin({preventDefault(){}}));
+  assert.deepEqual(await page.evaluate(()=>authFixture.history),[
+   'session','create:gu','verification','reload','refresh:true','logout','reset:hi','google','logout','local','login'
+  ]);
+  await page.evaluate(async()=>{executeLogout();await Promise.resolve();});
+  assert.deepEqual(await page.evaluate(()=>[window.fixtureFirestoreCalls||0,window.currentUser,auth.currentUser]),[0,null,null]);
+  assert.equal(await page.locator('#authContainer [onclick="openAuthModal()"]').count(),1);
+  assert.deepEqual(errors,[]);
+ }finally{await context.close();}
+});

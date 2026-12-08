@@ -1,5 +1,60 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 8 Dec 2026 — Step05 Storage isolation and final admission
+
+The owner-private bundle contains both bucket ETags, unconditional bucket policies reported as version 1, the project policy at version 3 with a condition referencing both buckets, and the retained Publisher authority records. A version-3-capable read can return version 1 for an unconditional policy. The existing runner asks for version 3 at execution time and requires version 3 after writing the conditional bindings. Retain the original ETags. The bundle supplies no complete effective ancestry/group/deny/PAB disposition and no positive Publisher readback for an approved window. [IAM policy versions](https://docs.cloud.google.com/iam/docs/allow-policies#specifying-policy-version)
+
+**One owner action.** In the existing root-private run packet, have the authorized reviewer attach the retained effective-access disposition or name the exact unsupported tuple. Reconcile the two legacy-builder bucket-list decisions and exact/adjacent-object get, create, update and delete decisions against inherited allows, group membership, deny rules, PAB and applicable conditions. Against the already-rendered IAM delta, check Publisher create-only on both reserved paths, the four runtime activation GETs and Backend's fixture GET. The old rejected object requests and conditional/PAB-unknown list results stay unresolved. Preserve the authenticated identity, scoped authorization, scan, audit, durable-stop and cleanup references. Schedule one exact UTC window once the projected isolation is reviewable. Inside that separately approved window, use the existing Publisher packet for its single scoped grant, exact policy readback and one positive caller permission check. Keep the grant deferred until then. [Publisher packet](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7521828102) · [Current admission contract](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7522120329)
+
+Once those inputs exist, run this local-only check from the owner-root checkout. Set `ADMISSION` to the existing private apply JSON and `ISOLATION_REVIEW` to the reviewed private projected-isolation disposition. Put that disposition's SHA-256 in the admission field `storageIsolationSha256` so that approval of the final digest covers it. Reserve the exact mutation approval comment ID before hashing the admission, then have the owner explicitly approve the operation and resulting digest in that comment. A reserved comment ID alone confers no approval. The check prints an approval candidate only. An authorized reviewer decides whether the disposition substantively closes each required tuple.
+
+```bash
+python3 - "${ADMISSION:?}" "${ISOLATION_REVIEW:?}" <<'PY'
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+try:
+    if os.geteuid() != 0:
+        raise SystemExit("HOLD OWNER_ROOT_REQUIRED")
+    runner = Path("scripts/step05-storage-iam-owner.py").read_bytes()
+    sha = lambda raw: hashlib.sha256(raw).hexdigest()
+    if sha(runner) != "217074e51cad36ffaa9bfb32b6560e6e053aef0c5dfb421b60483e94e8b37821":
+        raise SystemExit("HOLD RUNNER_PIN_MISMATCH")
+    r = {"__name__": "offline_admission"}
+    exec(compile(runner, "step05-storage-iam-owner.py", "exec"), r)
+    raw = r["private"](Path(sys.argv[1]))
+    admission = json.loads(raw)
+    approval = admission["cloudMutationApprovalComment"]
+    r["require"](admission["mode"] == "apply"
+                 and re.fullmatch(r"[0-9]+", approval) and int(approval) > 7521477457
+                 and admission["custodyPolicy"] == r["COMMON_OPERATOR_POLICY"],
+                 "EXACT_APPLY_SCOPE_REQUIRED")
+    isolation = r["private"](Path(sys.argv[2]))
+    r["require"](bool(isolation.strip()) and sha(isolation) == admission["storageIsolationSha256"],
+                 "REVIEWED_ISOLATION_FILE_HASH_REQUIRED")
+    evidence_raw = r["private"](r["EVIDENCE"])
+    r["require"](sha(evidence_raw) == admission["evidenceSha256"],
+                 "RETAINED_EVIDENCE_HASH_MISMATCH")
+    evidence = json.loads(evidence_raw)
+    r["review_custody"](admission, r["private"](Path(admission["custodyReceipt"])),
+                        evidence, time.time_ns() // 1_000_000)
+    r["render"](evidence, admission)
+except SystemExit:
+    raise
+except Exception as error:
+    label = str(error) if type(error).__name__ == "Hold" else "PRIVATE_ADMISSION_INPUT_MISSING_OR_INVALID"
+    raise SystemExit("HOLD " + label) from None
+print("ADMISSION_APPROVAL_CANDIDATE_SHA256=" + sha(raw))
+PY
+```
+
+After exact approval, reuse the existing hash-pinned two-bucket runner. Its fresh ETag checks and per-bucket readbacks remain mandatory. Bind the effective post-change isolation disposition to the observed policies before creating either object. If any required result is unknown, the deadline expires, or a write outcome is ambiguous, stop before object creation and use the separately approved rollback and reconciliation path. No scanner, Auth, role, build-authority or IAM diagnostic replay. Product and Production OFF.
+
 ## 8 Dec 2026 — Step05–15 release checkpoint and four-role COPY repair
 
 Use this checkpoint with the latest [owner instruction](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7526478882). The retained Vision exact-byte acceptance, synthetic authentication, two scoped role writes/readbacks, derived authorization, offline identity/bucket reconciliation, and both build submitter permissions supersede the older corresponding HOLD rows below. Preserve their receipts and do not replay them. Build submitter authority is point-in-time and the build launcher retains its scheduled execution-time preflight. [Scanner receipt](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7520538090) · [Scoped authorization](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7523678839) · [Offline inputs](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7523831989) · [Build authority](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7523919893)

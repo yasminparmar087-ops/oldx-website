@@ -11,11 +11,12 @@ import sys
 APPROVAL='--owner-approved-step05-v2-base-build-once'
 STATE=Path('/root/.local/state')
 ASSETS=Path(__file__).resolve().parents[1]/'deployment/four-role'
-PACKET='09ccede9e722a75f6468a33f34dfeaad999599cf2002d95921107c2f53a8997c'
+PACKET='adb09b5ed97f5b30eab0fc7693c532cb44abcadcbd3f4b1060ae275c1c0f56da'
 STAGE='3ef00fdd9bc32b279e8877e6d786f2c57bf50c026577ec74da56af0a8e2c04c6'
 SMOKE='f41a7544fba32b5e77e834b81875f4a35405b56e80be7a6f7345d978ce8f2eac'
 SCAFFOLD_PIN='b057a3494eb49ffbc070aa9057ed0ad4a9ee4adbd992b564420e3ad4752b5b42'
-CHECKPOINT='07de57b3fcb59e0b10b205910ed2ed7a33cff266'
+CHECKPOINT='9d10e2e93f21c5758d8452a9bded1a6c24b5891d'
+SOURCE_BRANCH='step05-v2-base-path-recovery'
 GIT_URL='https://github.com/yasminparmar087-ops/oldx-website'
 GIT_API='/repos/yasminparmar087-ops/oldx-website'
 REGION_PATH='/v1/projects/oldx-staging/locations/asia-south1'
@@ -130,13 +131,27 @@ def recipe(packet,approved):
     preamble='#!/bin/bash\nset -euo pipefail\ncd /workspace\n'
     stage_script=preamble+f'node deployment/four-role/v2-custom-base-stage-inputs.mjs {staging} {PACKET} {STAGE}\n'
     argv=[arg if arg!='<exact approved tag>' else output for arg in b['buildArgv']]
+    dockerfile=f'{staging}/Dockerfile'
+    require(argv[-1]==staging and argv[argv.index('-f')+1]==dockerfile, 'BUILD_CONTEXT_PIN')
+    staged={
+        'Dockerfile': 'Dockerfile.v2-custom-base',
+        'v2-custom-base-assemble.mjs': 'v2-custom-base-assemble.mjs',
+        'v2-custom-base-closure.json': 'v2-custom-base-closure.json',
+    }
+    context_checks=f'test -d {staging}/inputs\ntest -s {staging}/materials.json\n'
+    for name, source_name in staged.items():
+        file=f'{staging}/{name}'
+        pin=packet['inputs']['deployment/four-role/'+source_name]
+        context_checks+=f"test -f {file}\ntest -r {file}\n"
+        context_checks+=f"printf '%s  %s\\n' {pin} {file} | sha256sum -c -\n"
     build_script=preamble+(
+        context_checks+
         f"printf '%s  %s\\n' {SMOKE} deployment/four-role/v2-custom-base-smoke.mjs | sha256sum -c -\n"
         "export DOCKER_BUILDKIT=1\n"
         f'materials_sha=$(sha256sum {staging}/materials.json | cut -d" " -f1)\n'
         '[[ "$materials_sha" =~ ^[a-f0-9]{64}$ ]]\n'
         f'{shlex.join(argv[:-1])} --label "org.oldx.step05.materials.sha256=$materials_sha" '
-        f'--label org.oldx.step05.source.revision={source} {staging}\n'
+        f'--label org.oldx.step05.source.revision={source} {argv[-1]}\n'
         f"image_id=$(docker image inspect --format '{{{{.Id}}}}' {shlex.quote(output)})\n"
         '[[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]\n'
         f'docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges '
@@ -154,7 +169,7 @@ def recipe(packet,approved):
 
 
 def preflight(a3v,transport,scoped,request):
-    status,value=transport.json('GET','api.github.com',GIT_API+'/branches/security-hardening-review',auth=False)
+    status,value=transport.json('GET','api.github.com',GIT_API+'/branches/'+SOURCE_BRANCH,auth=False)
     require(status==200 and value.get('commit',{}).get('sha')==request['source']['gitSource']['revision'],
             'GIT_BRANCH_CHANGED')
     status,value=transport.json('GET','artifactregistry.googleapis.com',REPO)

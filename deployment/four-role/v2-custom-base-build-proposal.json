@@ -4,11 +4,11 @@
   "ownerBuildApproved": false,
   "productEnabled": false,
   "productionEnabled": false,
-  "parentCheckpoint": "07de57b3fcb59e0b10b205910ed2ed7a33cff266",
-  "gitBranch": "security-hardening-review",
+  "parentCheckpoint": "9d10e2e93f21c5758d8452a9bded1a6c24b5891d",
+  "gitBranch": "step05-v2-base-path-recovery",
   "requiredGitSource": "exact reviewed commit supplied with later approval",
   "inputs": {
-    "deployment/four-role/Dockerfile.v2-custom-base": "9780bbc3c583c5b53763f6cd722ebedf8f2f0621b048c4f7434d8548ac41801c",
+    "deployment/four-role/Dockerfile.v2-custom-base": "206c3d99b5f03a4b6d3b5538f0bb013cd2dd197957fe1807139903800475080d",
     "deployment/four-role/v2-custom-base-assemble.mjs": "4d7d61c76de0ce63362ec8c5f664e08bff7e8092d1d1da12ca08341d5d90f697",
     "deployment/four-role/v2-custom-base-closure.json": "c5e929d69b58353604a2fac33862ebedeb1fd90c570ff7a1516f12e7cb033e5b",
     "deployment/four-role/v2-custom-base-inputs.json": "2cb64994368e2f8193aaa1292aadbb8c2b204b430b8f90f3280ae75c3ce4ca38",
@@ -45,15 +45,16 @@
       "--no-cache",
       "--pull",
       "-f",
-      "Dockerfile",
+      "/v2-base/context/Dockerfile",
       "-t",
       "<exact approved tag>",
-      "."
+      "/v2-base/context"
     ]
   },
   "holdBeforeSubmit": [
     "signed Node v24.24.0 and Debian glibc/OpenSSL/zstd pins with execution-time freshness readback",
-    "verified exact source, approval and request hashes, existing owner and builder permissions, unused marker and immutable tag absence",
+    "actual lightweight Docker path regression on the pinned worker CLI and daemon",
+    "verified exact source, approval and request hashes, existing owner and builder permissions, immutable tag absence, and a separately reviewed recovery journal preserving the consumed base journal",
     "exact Policy Troubleshooter tuple binding and CAN_ACCESS for all seven checks",
     "separate owner build and cost authorization for the exact request"
   ],

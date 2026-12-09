@@ -8,7 +8,7 @@ FROM scratch AS compile
 COPY --from=unpack /builder/ /
 ENV PATH=/usr/bin:/bin LC_ALL=C.UTF-8 TZ=UTC SOURCE_DATE_EPOCH=1796804246 CC=/usr/bin/gcc CXX=/usr/bin/g++
 WORKDIR /source
-RUN --network=none ["/bin/sh", "-ec", "./configure --prefix=/nodejs --without-npm --shared-openssl --shared-zstd --openssl-use-def-ca-store && make -j4 && install -D -m 0755 out/Release/node /result/node && readelf -d /result/node > /result/elf.txt && grep -q '\[libssl.so.3\]' /result/elf.txt && grep -q '\[libcrypto.so.3\]' /result/elf.txt && grep -q '\[libzstd.so.1\]' /result/elf.txt && ! grep -Eq 'RPATH|RUNPATH' /result/elf.txt"]
+RUN --network=none ["/bin/sh", "-ec", "./configure --prefix=/nodejs --without-npm --shared-openssl --shared-zstd --openssl-use-def-ca-store && make -j4 && install -D -m 0755 out/Release/node /result/node && readelf -d /result/node > /result/elf.txt && grep -Fq '[libssl.so.3]' /result/elf.txt && grep -Fq '[libcrypto.so.3]' /result/elf.txt && grep -Fq '[libzstd.so.1]' /result/elf.txt && ! grep -Eq 'RPATH|RUNPATH' /result/elf.txt"]
 
 FROM scratch
 COPY --from=unpack /runtime/ /

@@ -8,8 +8,8 @@
   "productionEnabled": false,
   "pins": {
     "scripts/step05-v2-scaffold-once.py": "b057a3494eb49ffbc070aa9057ed0ad4a9ee4adbd992b564420e3ad4752b5b42",
-    "scripts/step05-v2-base-build-once.py": "e7d75ed1cac46a0c7c53bda4b054968d29ee18d41267086f9f4320546748c3fa",
-    "scripts/step05-v2-verify-built-base.py": "5aec4ce0e2b476568f880fd8f535b6fae062e96b3254db03c383c26af8ad77d9",
+    "scripts/step05-v2-base-build-once.py": "d6b6abe2865ca958163c63915008dcfa473ced2757b7111035e74236ccedd807",
+    "scripts/step05-v2-verify-built-base.py": "d78bf2946e1ecebf10a46da7e2cf566d10eb074820ef7be4619c752e1298bf51",
     "deployment/four-role/v2-custom-base-stage-inputs.mjs": "3ef00fdd9bc32b279e8877e6d786f2c57bf50c026577ec74da56af0a8e2c04c6",
     "deployment/four-role/v2-custom-base-smoke.mjs": "f41a7544fba32b5e77e834b81875f4a35405b56e80be7a6f7345d978ce8f2eac",
     "scripts/step05-v2-scaffold-authority.py": "2eedc4a368284974ef056951687bbd8955bf6030be6077a3ad455908b9d8a375",
@@ -40,7 +40,7 @@
     "cleanupApproved": false
   },
   "baseBuild": {
-    "currentState": "HOLD_THREE_AUTHORITY_TUPLES_AND_REFRESHED_EXACT_BUILD_APPROVAL",
+    "currentState": "HOLD_ACTUAL_DOCKER_PATH_REGRESSION_AND_EXACT_RECOVERY_APPROVAL",
     "minimumOfficialReleaseDate": "2026-12-09",
     "currentRejectedNodeSource": "node-v24.23.0.tar.xz",
     "maxSubmissions": 1,

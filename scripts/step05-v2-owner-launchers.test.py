@@ -144,7 +144,7 @@ class OwnerLaunchers(unittest.TestCase):
             if path==B['DEBIAN_SECURITY']:
                 self.assertNotIn('Authorization',headers)
                 return 200,security
-            if path.endswith('/branches/security-hardening-review'):
+            if path.endswith('/branches/' + B['SOURCE_BRANCH']):
                 return 200,{'commit':{'sha':'a'*40}}
             if path==B['REPO']:
                 return 200,{'name':B['REPO'][4:],'dockerConfig':{'immutableTags':True}}

@@ -13,7 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/'deployment/four-role'
 REUSE=ROOT/'scripts/step05-a3v-managed-provenance.py'
 REUSE_PIN='8e039920ace1ad9a2adf3fb19e438f4531e2e7bc3adac1df4ee95de1bb012f6c'
-BUILD_LAUNCHER_PIN='e7d75ed1cac46a0c7c53bda4b054968d29ee18d41267086f9f4320546748c3fa'
+BUILD_LAUNCHER_PIN='d6b6abe2865ca958163c63915008dcfa473ced2757b7111035e74236ccedd807'
 SYFT_SHA='de3982edbbc250c4a40764c7b1f30bbf54b681f9b99391ee6b85bfdfa5d4dffe'
 GRYPE_SHA='322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b'
 

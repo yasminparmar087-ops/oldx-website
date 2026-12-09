@@ -1,5 +1,32 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## Step05 separately reviewed PAB alternative for the pinned base build
+
+**Execution HOLD pending exact mechanism review and fresh execution approval. Product and Production OFF.** The owner authorized preparation of the bounded alternative after a conditional AI technical review. The alternative lives on `step05-v2-pab-alternative` so the original build source `9d10e2e93f21c5758d8452a9bded1a6c24b5891d` stays pinned on `security-hardening-review`. The original launcher, packet, independent verifier, one-shot marker and private approval evidence are preserved. [Technical review](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7560519546) · [Owner preparation approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7560546197) · [Exact build packet](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7560210682)
+
+The continuation reconstructs the exact already-rendered request, including the 100 GB worker disk, approved immutable tag, existing builder and VERIFIED provenance. It retains the launcher's source, repository, API, caller, builder, tag-absence, input freshness and approval-window checks. It needs five fresh `CAN_ACCESS` decisions. Only the two service-agent tuples can be deferred, each with a valid exact tuple, Allow `GRANTED`, Deny `NOT_DENIED`, and both PAB and overall `UNKNOWN_INFO`. The private journal preserves those statuses verbatim. A changed decision or unexplained result stops this alternative. [Authority results](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7560346842) · [Google evaluation rules](https://docs.cloud.google.com/iam/docs/principal-access-boundary-policies#principal_access_boundary_policy_evaluation)
+
+After the owner reviews the mechanism hash, use a fresh owner comment in Issue #17 with the following exact six lines as plain text. Replace the timestamps with the actual UTC window, open at submission and at most 20 minutes. The launcher verifies the comment author, issue, exact hashes, UTC interval and cost decision before recording the separate root-private alternative approval. The prior policy amendment alone cannot satisfy this gate.
+
+```text
+APPROVE STEP05 PAB ALTERNATIVE
+mechanismSha256=a93b9ed4fedc780c16c6c0d2f3c7fa6e3b94ef73e0a87baa3aaca33acbde90c8
+requestSha256=3745fee880d542666675fde8e5baab026c50952daafbdb1bce97f0a576875940
+approvedAt=YYYY-MM-DDTHH:MM:SSZ
+expiresAt=YYYY-MM-DDTHH:MM:SSZ
+acknowledgedCost=true
+```
+
+Run once from an owner-root checkout of the dedicated continuation branch, inside that approved window. Enter the new execution approval comment ID, the same UTC timestamps and the explicit cost confirmation. The SHA-256 guard verifies the exact reviewed program before Python starts.
+
+```bash
+printf '%s  %s\n' 'a93b9ed4fedc780c16c6c0d2f3c7fa6e3b94ef73e0a87baa3aaca33acbde90c8' scripts/step05-v2-base-pab-alternative.py |
+  sha256sum --check --strict - &&
+  python3 scripts/step05-v2-base-pab-alternative.py --reviewed-sha256=a93b9ed4fedc780c16c6c0d2f3c7fa6e3b94ef73e0a87baa3aaca33acbde90c8
+```
+
+Preserve the journal and reconcile ambiguity read-only. The continuation can issue one Build POST with no retry and performs no IAM writes. An accepted build is still pending independent exact digest, Google-signed provenance, linkage and TLS, package-to-SBOM reconciliation, a current security scan, and evidence attributing the two actual operations to the exact service agent and build. Insufficient attribution or a failed verifier keeps the candidate ineligible for downstream use. No build, IAM change, deployment or four-role work ran in preparation. Three focused offline tests passed, covering exact request and one-shot behavior on ambiguous acknowledgment, fail-closed authority rules, and the fresh owner comment binding.
+
 ## 9 Dec 2026 — Step05 Policy Troubleshooter correction and refreshed base approval
 
 **Build HOLD. Product and Production OFF.** The owner verified immutable tags and matching cleanup configuration. The four Artifact Registry builder queries returned HTTP 200 and `CAN_ACCESS` with exact principal, resource and permission, an empty `conditionContext`, and the matching `permissionFqdn`. The old whole-object equality check rejected those replies. The corrected launcher accepts those two extra fields only when their values match, rejects all other tuple differences, and still requires `CAN_ACCESS`. Two focused offline tests passed, including mismatched tuples and unknown or denied access states. The four positive probes are retained as evidence. [Owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7553196974) · [Google response schema](https://docs.cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot)

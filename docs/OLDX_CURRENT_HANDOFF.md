@@ -1,5 +1,109 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 9 Dec 2026 — Step05 Policy Troubleshooter correction and refreshed base approval
+
+**Build HOLD. Product and Production OFF.** The owner verified immutable tags and matching cleanup configuration. The four Artifact Registry builder queries returned HTTP 200 and `CAN_ACCESS` with exact principal, resource and permission, an empty `conditionContext`, and the matching `permissionFqdn`. The old whole-object equality check rejected those replies. The corrected launcher accepts those two extra fields only when their values match, rejects all other tuple differences, and still requires `CAN_ACCESS`. Two focused offline tests passed, including mismatched tuples and unknown or denied access states. The four positive probes are retained as evidence. [Owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7553196974) · [Google response schema](https://docs.cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot)
+
+| Remaining exact permission | Retained evidence and inspection scope |
+| --- | --- |
+| Builder `logging.logEntries.create` | The current diagnostic returned HTTP 403 with the numeric project resource. A3Y verified `CAN_ACCESS` using the documented project-ID form for the same builder and project. The refreshed launcher and inspection use that form. |
+| Cloud Build service agent `iam.serviceAccounts.getAccessToken` | The current exact builder-account result was HTTP 200 `UNKNOWN_INFO`. A3V previously recorded `CAN_ACCESS` from the authorized owner CLI. Inspect the allow, deny and PAB explanation states on the same exact service account. |
+| Cloud Build service agent `containeranalysis.occurrences.create` | The current diagnostic returned HTTP 403 with the numeric project resource. A3V retained a positive owner CLI result. Use the documented project-ID resource and capture the status and structured reason. |
+
+The historical positive results provide a reference for the same identities and scope. Current HTTP 403 or `UNKNOWN_INFO` leaves the respective permission on HOLD. [A3V owner evidence](BAJUTO_TASK36_A3V_ACCESS_ACTUAL_PASS_2026-12-04.md) · [A3Y project-ID result](BAJUTO_TASK37_A3Y_LOGGING_VERIFIED_BUILD_CONTINUATION_2026-12-05.md) · [Google full resource names](https://docs.cloud.google.com/iam/docs/full-resource-names)
+
+### One owner-root inspection for the three outstanding tuples
+
+Run from the refreshed checkout. This uses the existing owner credential and quota project for three read-only evaluations with a 12-second deadline per request. Return the three JSON lines from the same run. A non-success result retains HOLD and identifies the exact error or policy visibility issue for an already-authorized reviewer. The four successful Registry probes, immutable setting, and Node and Debian checks are outside this inspection.
+
+```bash
+python3 - <<'PY'
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import signal
+
+launcher = Path("scripts/step05-v2-base-build-once.py")
+pin = "e7d75ed1cac46a0c7c53bda4b054968d29ee18d41267086f9f4320546748c3fa"
+if os.geteuid() != 0 or hashlib.sha256(launcher.read_bytes()).hexdigest() != pin:
+    raise SystemExit("HOLD OWNER_ROOT_AND_PINNED_LAUNCHER_REQUIRED")
+try:
+    base = runpy.run_path(str(launcher))
+    _, a3v, _, helper, _ = base["load"]()
+    token = helper["access_token"]()
+    context = helper["Transport"](token).context
+except Exception as error:
+    raise SystemExit("HOLD OWNER_AUTH_OR_BINDINGS_" + type(error).__name__) from None
+
+project = "//cloudresourcemanager.googleapis.com/projects/" + a3v["PROJECT"]
+builder = a3v["BUILDER"]
+agent = a3v["SERVICE_AGENT"]
+account = "//iam.googleapis.com/projects/" + a3v["PROJECT"] + "/serviceAccounts/" + builder
+targets = (
+    (builder, project, "logging.logEntries.create"),
+    (agent, account, "iam.serviceAccounts.getAccessToken"),
+    (agent, project, "containeranalysis.occurrences.create"),
+)
+endpoint = ("/v3beta/iam:troubleshoot?fields=accessTuple,overallAccessState,"
+            "allowPolicyExplanation(allowAccessState),denyPolicyExplanation(denyAccessState),"
+            "pabPolicyExplanation(principalAccessBoundaryAccessState)")
+headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json",
+           "Accept": "application/json", "x-goog-user-project": a3v["PROJECT"]}
+states = {"allowPolicyExplanation": "allowAccessState", "denyPolicyExplanation": "denyAccessState",
+          "pabPolicyExplanation": "principalAccessBoundaryAccessState"}
+def label(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[A-Z][A-Z_0-9]{0,79}", value) else None
+
+all_pass = True
+for principal, resource, permission in targets:
+    expected = {"principal": principal, "fullResourceName": resource, "permission": permission}
+    row = {"expectedTuple": expected, "http": None}
+    conn = http.client.HTTPSConnection("policytroubleshooter.googleapis.com", context=context, timeout=12)
+    previous = signal.signal(signal.SIGALRM, helper["deadline_alarm"])
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 12)
+        conn.request("POST", endpoint, helper["encode"]({"accessTuple": expected}), headers)
+        with conn.getresponse() as reply:
+            row["http"] = reply.status
+            raw = reply.read(262145)
+        if len(raw) > 262144:
+            raise ValueError("RESPONSE_TOO_LARGE")
+        payload = helper["decode"](raw) if raw else {}
+        if row["http"] == 200:
+            returned = payload.get("accessTuple")
+            matched = base["policy_tuple_matches"](expected, returned)
+            result = label(payload.get("overallAccessState"))
+            row.update(returnedTuple=returned, tupleValid=matched, overallAccessState=result)
+            for section, field in states.items():
+                row[field] = label((payload.get(section) or {}).get(field))
+            row["passed"] = matched and result == "CAN_ACCESS"
+        else:
+            error = payload.get("error", {})
+            row["errorStatus"] = label(error.get("status"))
+            row["providerReasons"] = [label(item.get("reason")) for item in (error.get("details") or [])
+                                      if isinstance(item, dict) and
+                                      item.get("@type") == "type.googleapis.com/google.rpc.ErrorInfo"]
+            row["passed"] = False
+    except Exception as error:
+        row.update(passed=False, errorType=type(error).__name__)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+        conn.close()
+    all_pass = all_pass and row["passed"]
+    print(json.dumps(row, sort_keys=True), flush=True)
+raise SystemExit(0 if all_pass else 1)
+PY
+```
+
+### Refreshed exact approval
+
+Issue #17 records the refreshed source, request digest, attempt and immutable tag. The checked-in packet retains one paid base-only build, the 100 GB Cloud Build worker disk, existing verified input pins, and the same closure-bound one-shot marker. Keep the original private approval and request bytes as evidence. Bind the refreshed private approval separately with the new packet fields and a current owner-approved UTC window. The launcher retains its execution-time preflight and independent child verification gates. Build submission, IAM changes and four-role work remain outside this source correction. [Machine-readable proposal](../deployment/four-role/v2-custom-base-build-proposal.json)
+
 ## 9 Dec 2026 — Step05 Node/Debian custom-base build approval packet
 
 **Base submission requires separate exact owner approval. Product and Production OFF.** The source refresh follows the security fast-launch direction at `ce4a4d7a3e30900c1675f2b98ba93457f681bcee` and uses the prepared Debian custom base. The packet is for one base image only. [Owner policy](BAJUTO_OWNER_APPROVED_SECURITY_FAST_LAUNCH_2026-12-09.md) · [Machine-readable build proposal](../deployment/four-role/v2-custom-base-build-proposal.json)

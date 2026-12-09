@@ -4,7 +4,7 @@
   "ownerBuildApproved": false,
   "productEnabled": false,
   "productionEnabled": false,
-  "parentCheckpoint": "ce4a4d7a3e30900c1675f2b98ba93457f681bcee",
+  "parentCheckpoint": "07de57b3fcb59e0b10b205910ed2ed7a33cff266",
   "gitBranch": "security-hardening-review",
   "requiredGitSource": "exact reviewed commit supplied with later approval",
   "inputs": {
@@ -54,6 +54,7 @@
   "holdBeforeSubmit": [
     "signed Node v24.24.0 and Debian glibc/OpenSSL/zstd pins with execution-time freshness readback",
     "verified exact source, approval and request hashes, existing owner and builder permissions, unused marker and immutable tag absence",
+    "exact Policy Troubleshooter tuple binding and CAN_ACCESS for all seven checks",
     "separate owner build and cost authorization for the exact request"
   ],
   "holdBeforeFourRoles": [

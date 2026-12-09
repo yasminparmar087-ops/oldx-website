@@ -203,6 +203,65 @@ class OwnerLaunchers(unittest.TestCase):
         self.assertEqual(sum(path==B['BUILD_PATH'] for _,path in calls),1)
         self.assertEqual(count,1)
 
+    def test_policy_tuple_accepts_only_matching_documented_extras(self):
+        expected = {'principal': 'builder@example.test', 'fullResourceName': '//example.test/project',
+                    'permission': 'artifactregistry.repositories.uploadArtifacts'}
+        matches = B['policy_tuple_matches']
+        fqdn = 'artifactregistry.googleapis.com/repositories.uploadArtifacts'
+        self.assertTrue(matches(expected, expected))
+        self.assertTrue(matches(expected, {**expected, 'conditionContext': {}, 'permissionFqdn': fqdn}))
+        for key, value in {
+            'principal': 'different@example.test', 'fullResourceName': '//example.test/other',
+            'permission': 'artifactregistry.repositories.downloadArtifacts', 'permissionFqdn': fqdn + 'X',
+            'conditionContext': {'request': {}}, 'unrecognized': {},
+        }.items():
+            with self.subTest(key=key):
+                self.assertFalse(matches(expected, {**expected, key: value}))
+        for key in expected:
+            with self.subTest(missing=key):
+                self.assertFalse(matches(expected, {k: v for k, v in expected.items() if k != key}))
+        self.assertFalse(matches(expected, {**expected, 'conditionContext': None}))
+        self.assertFalse(matches(expected, {**expected, 'permissionFqdn': None}))
+
+    def test_policy_preflight_uses_exact_project_name_and_rejects_unknown(self):
+        _, a3v, _, _, _ = B['load']()
+        source = 'a' * 40
+        request = {'source': {'gitSource': {'revision': source}}, 'images': ['example.test/base:tag']}
+
+        class Wire:
+            def json(self, method, host, path, body=None, **kwargs):
+                if path == B['REPO']:
+                    return 200, {'name': B['REPO'][4:], 'dockerConfig': {'immutableTags': True}}
+                if path.startswith('/v1/projects/38472235077/services/'):
+                    return 200, {'state': 'ENABLED'}
+                if path.endswith(':testIamPermissions'):
+                    return 200, {'permissions': list(body['permissions'])}
+                if '/tags/' in path:
+                    return 404, {}
+                return 200, {'private': False, 'sha': source, 'commit': {'sha': source}}
+
+        for access in ('CAN_ACCESS', 'UNKNOWN_INFO', 'UNKNOWN_CONDITIONAL', 'CANNOT_ACCESS'):
+            seen = []
+
+            def scoped(method, host, path, body, timeout):
+                expected = body['accessTuple']
+                seen.append(expected['fullResourceName'])
+                service, permission = expected['permission'].split('.', 1)
+                state = access if expected['permission'] == 'logging.logEntries.create' else 'CAN_ACCESS'
+                return 200, {'accessTuple': {**expected, 'conditionContext': {},
+                                             'permissionFqdn': f'{service}.googleapis.com/{permission}'},
+                             'overallAccessState': state}
+
+            with self.subTest(access=access):
+                if access == 'CAN_ACCESS':
+                    B['preflight'](a3v, Wire(), scoped, request)
+                    self.assertEqual(len(seen), 7)
+                    self.assertEqual(seen[6], '//cloudresourcemanager.googleapis.com/projects/oldx-staging')
+                else:
+                    with self.assertRaisesRegex(a3v['Stop'], 'BUILDER_ACCESS_UNVERIFIED'):
+                        B['preflight'](a3v, Wire(), scoped, request)
+                self.assertEqual(seen[4], '//cloudresourcemanager.googleapis.com/projects/oldx-staging')
+
     def test_offline_scan_gate_rejects_stale_database_and_high_findings(self):
         reference='registry.example/base@sha256:'+'a'*64
         config='b'*64

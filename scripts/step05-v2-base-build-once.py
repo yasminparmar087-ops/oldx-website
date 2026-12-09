@@ -11,11 +11,11 @@ import sys
 APPROVAL='--owner-approved-step05-v2-base-build-once'
 STATE=Path('/root/.local/state')
 ASSETS=Path(__file__).resolve().parents[1]/'deployment/four-role'
-PACKET='55b69201acc0aacc5d15a2678dc70a0b7b71bafe9785efb8ca5856d1daeacf40'
+PACKET='09ccede9e722a75f6468a33f34dfeaad999599cf2002d95921107c2f53a8997c'
 STAGE='3ef00fdd9bc32b279e8877e6d786f2c57bf50c026577ec74da56af0a8e2c04c6'
 SMOKE='f41a7544fba32b5e77e834b81875f4a35405b56e80be7a6f7345d978ce8f2eac'
 SCAFFOLD_PIN='b057a3494eb49ffbc070aa9057ed0ad4a9ee4adbd992b564420e3ad4752b5b42'
-CHECKPOINT='ce4a4d7a3e30900c1675f2b98ba93457f681bcee'
+CHECKPOINT='07de57b3fcb59e0b10b205910ed2ed7a33cff266'
 GIT_URL='https://github.com/yasminparmar087-ops/oldx-website'
 GIT_API='/repos/yasminparmar087-ops/oldx-website'
 REGION_PATH='/v1/projects/oldx-staging/locations/asia-south1'
@@ -106,6 +106,19 @@ def debian_security(common,api):
     require(status==200 and common['sha'](document)==lock['inReleaseSha256'],'DEBIAN_SECURITY_INDEX_CHANGED')
 
 
+def policy_tuple_matches(expected, observed):
+    if not isinstance(observed, dict):
+        return False
+    if set(observed) - (set(expected) | {'permissionFqdn', 'conditionContext'}):
+        return False
+    if any(observed.get(key) != value for key, value in expected.items()):
+        return False
+    # v3beta can echo an empty context and the output-only IAM v2 permission.
+    service, permission = expected['permission'].split('.', 1)
+    fqdn = f'{service}.googleapis.com/{permission}'
+    return observed.get('conditionContext', {}) == {} and observed.get('permissionFqdn', fqdn) == fqdn
+
+
 def recipe(packet,approved):
     b=packet['build']
     source=approved['sourceRevision']
@@ -154,8 +167,14 @@ def preflight(a3v,transport,scoped,request):
         def json(self,method,host,path,body=None,**kwargs):
             if host!='policytroubleshooter.googleapis.com':
                 return transport.json(method,host,path,body,**kwargs)
-            status,result=scoped(method,host,'/v3beta/iam:troubleshoot?fields=accessTuple,overallAccessState',body,12)
-            require(status==200 and result.get('accessTuple')==body['accessTuple'],'POLICY_TUPLE_SCOPE')
+            expected = body['accessTuple']
+            if expected['fullResourceName'] == a3v['PROJECT_RESOURCE']:
+                # Use the documented project-ID spelling verified in A3Y.
+                expected = {**expected, 'fullResourceName':
+                            '//cloudresourcemanager.googleapis.com/projects/' + a3v['PROJECT']}
+            status,result=scoped(method,host,'/v3beta/iam:troubleshoot?fields=accessTuple,overallAccessState',
+                                 {'accessTuple': expected},12)
+            require(status==200 and policy_tuple_matches(expected,result.get('accessTuple')),'POLICY_TUPLE_SCOPE')
             return status,result
 
     # Reuse the verified API, actAs, builder, service-agent and fresh tag checks.

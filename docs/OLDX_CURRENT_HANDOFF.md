@@ -1,5 +1,36 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## Step05 final execution mechanism for the corrected base request
+
+**Execution HOLD pending exact mechanism review and fresh owner execution approval. Product and Production OFF.** This mechanism lives on `step05-v2-base-path-execution` so the approved source branch `step05-v2-base-path-recovery` stays at `fdd8297a3cbbc3cebb6cc6a0b5c77a83df6ac5ea`. It renders the exact request in packet 7561920756, including attempt `5d1351ec6aafa6e5`, one new immutable tag, the existing builder, a 100 GB worker disk and VERIFIED provenance. The owner has a conditional technical review for preparation. [Corrected packet](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7561920756) · [Technical review](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7561968816)
+
+Before live admission, the mechanism reads the previous private marker and verifies its exact request, intent and acknowledgment for Build `6d0d10f6-8dfe-4634-80d7-ffa89ab00c86` and acknowledgment SHA-256 `ac86d89022d4fcde3a9e64849fffd93d51fa65053c129ea6b56034863f867482`. The new approval and journal bind the retained owner evidence of terminal FAILURE, prior tag HTTP 404 and no Build-reported digest. The original directory and approval files remain in place. The new exclusive journal is `oldx-step05-v2-base-recovery-<retained-closure-sha256>-5d1351ec6aafa6e5`, and the new approval file is `oldx-step05-v2-base-recovery-5d1351ec6aafa6e5-approval.json`. [Prior terminal receipt](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7561352981) · [Prior failure and tag evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7561584866)
+
+The mechanism reuses the reviewed Node article-content, current index and signed-manifest checks and the pinned Debian expiry and signed snapshot check. The live submission gate still requires source and registry identity, immutable tags, the four APIs, existing caller permissions, five exact `CAN_ACCESS` builder decisions and new-tag absence. Fresh exact PAB evidence is required for the two named service-agent tuples. They can be deferred only with Allow `GRANTED`, Deny `NOT_DENIED` and matching PAB/overall `UNKNOWN_INFO`; both remain recorded as unknown. A change in any required decision holds the request. Three focused offline tests passed, and the reused Node and Debian inputs passed an offline check against the exact corrected request.
+
+After review, the owner posts the following exact eight plain-text lines in a fresh Issue #17 comment, replacing the UTC timestamps with the approved interval. The interval must be open at submission and no longer than 20 minutes. The mechanism checks the comment author, issue, reviewed mechanism hash, exact request, prior Build ID, renewed PAB deferral, cost and UTC window.
+
+```text
+APPROVE STEP05 BASE PATH RECOVERY
+mechanismSha256=0395a2f235aa4ebda5eddfd31e89ab2ae62d8a9c2b08aad4c2fcf1d7623e9c86
+requestSha256=b44ef1426fdbaaa278f7a4be5ead464bbe1d2f9fbe768e4b87b0392d5438615a
+priorBuildId=6d0d10f6-8dfe-4634-80d7-ffa89ab00c86
+deferOnlyTwoPabUnknownInfo=true
+approvedAt=YYYY-MM-DDTHH:MM:SSZ
+expiresAt=YYYY-MM-DDTHH:MM:SSZ
+acknowledgedCost=true
+```
+
+Run the following once from the owner-root checkout of `step05-v2-base-path-execution` inside that approved window. Enter the new execution comment ID, matching UTC timestamps and `APPROVE COST` when prompted.
+
+```bash
+printf '%s  %s\n' '0395a2f235aa4ebda5eddfd31e89ab2ae62d8a9c2b08aad4c2fcf1d7623e9c86' scripts/step05-v2-base-path-recovery.py |
+  sha256sum --check --strict - &&
+  python3 scripts/step05-v2-base-path-recovery.py --reviewed-sha256=0395a2f235aa4ebda5eddfd31e89ab2ae62d8a9c2b08aad4c2fcf1d7623e9c86
+```
+
+The recovery permits one Build POST and zero automatic retries. Ambiguity leaves the new marker consumed for read-only reconciliation. A Build acknowledgment does not clear independent provenance, digest, linkage, TLS, SBOM, scan, or both service-agent action-attribution gates. No Cloud Build or IAM request ran in preparation.
+
 ## 9 Dec 2026 — Step05 corrected exact base recipe after Dockerfile load failure
 
 **Submission HOLD. Product and Production OFF.** Build `6d0d10f6-8dfe-4634-80d7-ffa89ab00c86` consumed the original attempt. The owner verified step 0 materials acquisition succeeded, step 1 exited 1 while loading the Dockerfile, and the exact tag returned HTTP 404 with no Build-reported digest. The journal, previous approval files, and separately approved PAB alternative stay preserved. [Owner failure evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7561584866)

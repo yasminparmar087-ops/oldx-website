@@ -1,0 +1,82 @@
+name: OLDX V2 custom base local validation
+on:
+  push:
+    branches: [step05-v2-base-hosted-validation]
+    paths: [.github/workflows/oldx-v2-base-validation.yml]
+permissions:
+  contents: read
+concurrency:
+  group: oldx-v2-base-hosted-validation
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.run_attempt == 1 && github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 250
+    steps:
+      - name: Measure runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker_root=$(docker info --format '{{.DockerRootDir}}')
+          available_ram=$(awk '/^MemAvailable:/ {print $2 * 1024}' OFMT='%.0f' /proc/meminfo)
+          available_disk=$(sudo df -B1 --output=avail "$docker_root" | tail -1 | tr -d ' ')
+          temp_disk=$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ')
+          {
+            echo "Architecture: $(uname -m)"
+            echo "CPUs: $(nproc)"
+            echo "Available memory: $available_ram bytes"
+            echo "Docker filesystem available: $available_disk bytes"
+            echo "Staging filesystem available: $temp_disk bytes"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$(uname -m)" = x86_64
+          if (( available_ram < 8 * 1024**3 )); then
+            echo "::error::Insufficient available RAM for make -j4: $available_ram bytes, need 8589934592"
+            exit 1
+          fi
+          if (( available_disk < 12 * 1024**3 || temp_disk < 1024**3 )); then
+            echo "::error::Insufficient disk: Docker $available_disk bytes (need 12884901888), staging $temp_disk bytes (need 1073741824)"
+            exit 1
+          fi
+      - name: Check out verified source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 8b52f88693ec9c9aae6a4fe1ce247c8b981091de
+          persist-credentials: false
+      - name: Acquire pinned materials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 8b52f88693ec9c9aae6a4fe1ce247c8b981091de
+          asset=deployment/four-role
+          packet=77ce75cedfefb7557f509e5b928ec24dc4d832c49d0bebd039b68e66218e614c
+          stage=3ef00fdd9bc32b279e8877e6d786f2c57bf50c026577ec74da56af0a8e2c04c6
+          printf '%s  %s\n' "$packet" "$asset/v2-custom-base-build-proposal.json" "$stage" "$asset/v2-custom-base-stage-inputs.mjs" | sha256sum -c -
+          mkdir -m 700 "$RUNNER_TEMP/oldx-base"
+          docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
+            --mount "type=bind,src=$PWD,dst=/workspace,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/oldx-base,dst=/v2-base" \
+            --entrypoint node docker.io/library/node@sha256:0e2646ab57e77b7a384a0cb59b6815b182c77e1f9c3ba36bd8435bd9c4e6680e \
+            "/workspace/$asset/v2-custom-base-stage-inputs.mjs" /v2-base/context "$packet" "$stage"
+          test -s "$RUNNER_TEMP/oldx-base/context/Dockerfile"
+          test -s "$RUNNER_TEMP/oldx-base/context/materials.json"
+      - name: Compile full Docker image and verify ELF
+        shell: bash
+        env:
+          DOCKER_BUILDKIT: '1'
+        run: |
+          set -euo pipefail
+          context="$RUNNER_TEMP/oldx-base/context"
+          docker build --platform=linux/amd64 --network=none --no-cache --pull --progress=plain \
+            -f "$context/Dockerfile" -t oldx-v2-base:validation "$context"
+          echo 'Full Docker compilation and in-recipe ELF checks passed.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Run exact nonroot runtime smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          image_id=$(docker image inspect --format '{{.Id}}' oldx-v2-base:validation)
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Config.User}}' "$image_id")" = 'linux/amd64 65532:65532'
+          docker run --rm -i --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=64 --memory=256m --cpus=1 "$image_id" --input-type=module - v24.24.0 \
+            < deployment/four-role/v2-custom-base-smoke.mjs
+          echo "Nonroot Node v24.24.0 runtime smoke passed. Local image ID: $image_id" >> "$GITHUB_STEP_SUMMARY"

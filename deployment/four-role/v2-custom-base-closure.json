@@ -53,9 +53,9 @@
       "hostname",
       "init-system-helpers",
       "libatomic1",
-      "libc-bin",
-      "libc6",
-      "libc6-dev",
+      "libc-bin=2.41-12+deb13u6",
+      "libc6=2.41-12+deb13u6",
+      "libc6-dev=2.41-12+deb13u6",
       "libgcc-s1",
       "libssl-dev=3.5.10-1~deb13u1",
       "libssl3t64=3.5.10-1~deb13u1",
@@ -80,7 +80,7 @@
     "runtimeSeeds": [
       "ca-certificates",
       "libatomic1",
-      "libc6",
+      "libc6=2.41-12+deb13u6",
       "libgcc-s1",
       "libstdc++6",
       "libssl3t64=3.5.10-1~deb13u1",
@@ -420,36 +420,36 @@
       "Size": "37912"
     },
     "libc-bin": {
-      "index": "stable",
-      "Version": "2.41-12+deb13u5",
+      "index": "security",
+      "Version": "2.41-12+deb13u6",
       "Architecture": "amd64",
-      "Filename": "pool/main/g/glibc/libc-bin_2.41-12+deb13u5_amd64.deb",
-      "SHA256": "f30ee7381a9c6a3936165259bcd58e65f4b288e351606d200c8435724c5876dd",
-      "Size": "638876"
+      "Filename": "pool/updates/main/g/glibc/libc-bin_2.41-12+deb13u6_amd64.deb",
+      "SHA256": "dd40c7d860e114b554160c0c2834b91dd2d8f01d0ed20c7c429621aee15dd3b0",
+      "Size": "640492"
     },
     "libc-dev-bin": {
-      "index": "stable",
-      "Version": "2.41-12+deb13u5",
+      "index": "security",
+      "Version": "2.41-12+deb13u6",
       "Architecture": "amd64",
-      "Filename": "pool/main/g/glibc/libc-dev-bin_2.41-12+deb13u5_amd64.deb",
-      "SHA256": "9546268f031bd598f32262ea3ca8f2558cd41dcaada13dd1af9ad329c3dbf30c",
-      "Size": "60532"
+      "Filename": "pool/updates/main/g/glibc/libc-dev-bin_2.41-12+deb13u6_amd64.deb",
+      "SHA256": "6078b0dd67c9a542fef737e8a1ddff540cddceb8d122a71191e1d7f402a1786e",
+      "Size": "61036"
     },
     "libc6": {
-      "index": "stable",
-      "Version": "2.41-12+deb13u5",
+      "index": "security",
+      "Version": "2.41-12+deb13u6",
       "Architecture": "amd64",
-      "Filename": "pool/main/g/glibc/libc6_2.41-12+deb13u5_amd64.deb",
-      "SHA256": "b59b0625cd1a791375d40dab23a4d5d3d0641e3d0a773501becdc3725b7f99cf",
-      "Size": "2850108"
+      "Filename": "pool/updates/main/g/glibc/libc6_2.41-12+deb13u6_amd64.deb",
+      "SHA256": "e9bb3497fa0def62266ef6300d07ce830ef52d52922352723417d3719ef87f0e",
+      "Size": "2852508"
     },
     "libc6-dev": {
-      "index": "stable",
-      "Version": "2.41-12+deb13u5",
+      "index": "security",
+      "Version": "2.41-12+deb13u6",
       "Architecture": "amd64",
-      "Filename": "pool/main/g/glibc/libc6-dev_2.41-12+deb13u5_amd64.deb",
-      "SHA256": "858f4d477cc39324f3c6582cdebcf38928fb385bb17b40518c77a7dccd296428",
-      "Size": "1991168"
+      "Filename": "pool/updates/main/g/glibc/libc6-dev_2.41-12+deb13u6_amd64.deb",
+      "SHA256": "42cd121817d11f30cf61dde1c7697a7e011264f41f349aef184b221e73190dd1",
+      "Size": "1992704"
     },
     "libcap-ng0": {
       "index": "stable",
@@ -1100,10 +1100,10 @@
   ],
   "frontendImage": "docker.io/docker/dockerfile:1.4.3@sha256:ad87fb03593d1b71f9a1cfc1406c4aafcb253b1dabebf569768d6e6166836f34",
   "node": {
-    "release": "https://nodejs.org/dist/v24.23.0/",
-    "sourcePath": "node-v24.23.0.tar.xz",
-    "sha256": "762120ef4b869f99a4225f6b5c469a6f62e103569b4888ae0f56da82e14b404e",
-    "checksumManifestSha256": "0bd70155e1cc57b514ec87445b37c93170edcec137f43ca8fbadc1d5fab59e4d",
+    "release": "https://nodejs.org/dist/v24.24.0/",
+    "sourcePath": "node-v24.24.0.tar.xz",
+    "sha256": "8ee4652b61182ed3770d20d2d2e3ac9cdab571328ebd3f0289359ae2392fbbdd",
+    "checksumManifestSha256": "c72c1756262c6a8e044c73da5773727c8a693a5d30122216afd2e13ffee52e18",
     "officialKeyringSha256": "140f2ad5260fd62773b6243ce8e1d3009645d558f121b8262c55e383dc285932",
     "signer": "5BE8A3F6C8A5C01D106C0AD820B1A390B168D356"
   },
@@ -1129,5 +1129,13 @@
     "libgcc_s.so.1",
     "libatomic.so.1",
     "libatomic.so.1.2.0"
-  ]
+  ],
+  "nodeSecurity": {
+    "officialAdvisorySha256": "52b738d7280f21975eed84a6af69440f3b5e25dce5a6e15d35337c67f6800db4",
+    "officialReleasePostSha256": "9c5baaeef480c18518ad16ce823835f453e7c34b7f2e0a3e48eb41d4b133dced",
+    "indexSha256": "66a5272da80c4533ccfd68a6e30ebc336d6b7483e4f04d8bbc66bbffb001662d",
+    "published": "2026-12-09",
+    "indexDate": "2026-12-07",
+    "sourceDateEpoch": 1796804246
+  }
 }

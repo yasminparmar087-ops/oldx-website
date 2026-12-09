@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline candidate pin generation from exact, independently downloaded public Node inputs."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
@@ -25,29 +25,35 @@ def sha(path):
         return hashlib.file_digest(source,'sha256').hexdigest()
 
 
-def latest(index,advisory,today):
+def latest(index,advisory,release,today):
     need(today>=MINIMUM_DAY,'POST_ADVISORY_DATE_REQUIRED')
     releases=[]
     for row in index:
         match=re.fullmatch(r'v(24)\.(\d+)\.(\d+)',row['version'])
         if match:
-            releases.append((tuple(map(int,match.groups())),date.fromisoformat(row['date'])))
-    version,published=max(releases)
+            releases.append((tuple(map(int,match.groups())),row))
+    version,row=max(releases,key=lambda item:item[0])
     version_text='v'+'.'.join(map(str,version))
-    need(version>MINIMUM_VERSION and MINIMUM_DAY<=published<=today and version_text.encode() in advisory,
+    heading=re.search(rb'<h2\b[^>]*>\s*<a\b[^>]*>\s*(\d{4}-\d{2}-\d{2}), Version '
+                      +re.escape(version_text[1:].encode())+rb' ',release)
+    need(heading is not None,'OFFICIAL_RELEASE_POST_DATE_REQUIRED')
+    published=date.fromisoformat(heading[1].decode())
+    indexed=date.fromisoformat(row['date'])
+    need(version>MINIMUM_VERSION and MINIMUM_DAY<=published<=today and version_text.encode() in advisory
+         and row['security'] is True and 0<=(published-indexed).days<=2,
          'OFFICIAL_FIXED_RELEASE_UNAVAILABLE')
-    return version_text,published
+    return version_text,published,indexed
 
 
 def candidate(directory,today):
-    from datetime import timedelta
     lock=json.loads(CLOSURE.read_bytes())
     old=lock['node']
     advisory=directory/'advisory.html'
     index=directory/'index.json'
-    for path in (advisory,index):
+    release=directory/'release.html'
+    for path in (advisory,index,release):
         need(path.stat().st_size<=4*1024*1024,'PUBLIC_METADATA_SIZE')
-    version,published=latest(json.loads(index.read_bytes()),advisory.read_bytes(),today)
+    version,published,indexed=latest(json.loads(index.read_bytes()),advisory.read_bytes(),release.read_bytes(),today)
     name='node-'+version+'.tar.xz'
     archive=directory/name
     checksum=directory/'node-shasums.asc'
@@ -70,6 +76,7 @@ def candidate(directory,today):
     need(matches==[[archive_hash,name]],'SIGNED_ARCHIVE_SHA')
     return {'schema':'bajuto.step05.v2.node-refresh-candidate.v1','executionApproved':False,
             'previousClosureSha256':sha(CLOSURE),'officialAdvisorySha256':sha(advisory),'indexSha256':sha(index),
+            'officialReleasePostSha256':sha(release),'indexDate':indexed.isoformat(),
             'sourceDateEpoch':int(entries[0][4]),'published':published.isoformat(),
             'node':{**old,'release':'https://nodejs.org/dist/'+version+'/','sourcePath':name,
                     'sha256':archive_hash,'checksumManifestSha256':sha(checksum)}}

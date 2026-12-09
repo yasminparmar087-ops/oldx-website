@@ -4,17 +4,18 @@
   "ownerBuildApproved": false,
   "productEnabled": false,
   "productionEnabled": false,
-  "parentCheckpoint": "22a01c27d98b35026d1314468ec6f97cca7b484e",
+  "parentCheckpoint": "ce4a4d7a3e30900c1675f2b98ba93457f681bcee",
   "gitBranch": "security-hardening-review",
   "requiredGitSource": "exact reviewed commit supplied with later approval",
   "inputs": {
-    "deployment/four-role/Dockerfile.v2-custom-base": "f77572debaddb879f207c9f8b0b6d0c6c3cd4987410c5104f48b6f7d7f14d811",
+    "deployment/four-role/Dockerfile.v2-custom-base": "9780bbc3c583c5b53763f6cd722ebedf8f2f0621b048c4f7434d8548ac41801c",
     "deployment/four-role/v2-custom-base-assemble.mjs": "4d7d61c76de0ce63362ec8c5f664e08bff7e8092d1d1da12ca08341d5d90f697",
-    "deployment/four-role/v2-custom-base-closure.json": "5200a3f59834e2620115d17d78c28ad3f7d9b8cbdc93ad31f8cba4c3a9ce96a9",
-    "deployment/four-role/v2-custom-base-inputs.json": "2be9757c39cc8011faa7444597bb83eabb26586fa14efb2b07efe8025457b254",
+    "deployment/four-role/v2-custom-base-closure.json": "c5e929d69b58353604a2fac33862ebedeb1fd90c570ff7a1516f12e7cb033e5b",
+    "deployment/four-role/v2-custom-base-inputs.json": "2cb64994368e2f8193aaa1292aadbb8c2b204b430b8f90f3280ae75c3ce4ca38",
     "scripts/step05-v2-verify-base-closure.py": "a3155174ec809012ce34c75984c2310fc29274122583758901109496ffbc6f75",
     "scripts/step05-v2-verify-base-inputs.py": "0f8cf922e6ba88bf1c297235b39014c5a7c80daaf8b7250b6d5d93435bda3923",
-    "deployment/four-role/a3v-google-hosted-worker-v1.pem": "f210fd55df9c83fccc07bbd10c615ebcf695da79f6a2a3213abc4ad0f89e9877"
+    "deployment/four-role/a3v-google-hosted-worker-v1.pem": "f210fd55df9c83fccc07bbd10c615ebcf695da79f6a2a3213abc4ad0f89e9877",
+    "scripts/step05-v2-node-refresh-candidate.py": "4fd47eac94e3d4c8398fb402b030c67870942e61dfce74efdb6d6a29cb576aac"
   },
   "build": {
     "project": "oldx-staging",
@@ -51,9 +52,9 @@
     ]
   },
   "holdBeforeSubmit": [
-    "fresh Node 24 security review against December 9 release",
-    "verified named source revision, inputs, owner permission, attempt marker and prewrite tag visibility",
-    "owner acceptance of separate base build and controlled runtime/provenance tests"
+    "signed Node v24.24.0 and Debian glibc/OpenSSL/zstd pins with execution-time freshness readback",
+    "verified exact source, approval and request hashes, existing owner and builder permissions, unused marker and immutable tag absence",
+    "separate owner build and cost authorization for the exact request"
   ],
   "holdBeforeFourRoles": [
     "one verified base child and complete signed materials/provenance",

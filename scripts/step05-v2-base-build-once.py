@@ -4,23 +4,25 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shlex
 import sys
 
 APPROVAL='--owner-approved-step05-v2-base-build-once'
 STATE=Path('/root/.local/state')
 ASSETS=Path(__file__).resolve().parents[1]/'deployment/four-role'
-PACKET='2595e1dee17db4b821d1acec2556442bf9a4284ef5b824f80b9bca984d294f01'
+PACKET='55b69201acc0aacc5d15a2678dc70a0b7b71bafe9785efb8ca5856d1daeacf40'
 STAGE='3ef00fdd9bc32b279e8877e6d786f2c57bf50c026577ec74da56af0a8e2c04c6'
 SMOKE='f41a7544fba32b5e77e834b81875f4a35405b56e80be7a6f7345d978ce8f2eac'
 SCAFFOLD_PIN='b057a3494eb49ffbc070aa9057ed0ad4a9ee4adbd992b564420e3ad4752b5b42'
-CHECKPOINT='f325cb242e15fcc9dfa43a1d27f94148614c243a'
+CHECKPOINT='ce4a4d7a3e30900c1675f2b98ba93457f681bcee'
 GIT_URL='https://github.com/yasminparmar087-ops/oldx-website'
 GIT_API='/repos/yasminparmar087-ops/oldx-website'
 REGION_PATH='/v1/projects/oldx-staging/locations/asia-south1'
 REPO=REGION_PATH+'/repositories/oldx-staging-images'
 BUILD_PATH=REGION_PATH+'/builds?projectId=oldx-staging'
 ADVISORY='/en/blog/vulnerability/december-2026-security-releases'
+DEBIAN_SECURITY='/debian-security/dists/trixie-security/InRelease'
 MINIMUM_DAY='2026-12-09'
 ARCHIVE=re.compile(r'node-v(24)\.(\d+)\.(\d+)\.tar\.xz')
 
@@ -81,17 +83,27 @@ def node_security(common,api,closure,approved):
     require(common['now']().date().isoformat()>=MINIMUM_DAY and version>(24,23,0),'NODE_DECEMBER_SECURITY_HOLD')
     status,document=api.raw('GET','nodejs.org',ADVISORY,auth=False,accept='text/html',cap=2*1024*1024)
     expected='v'+'.'.join(map(str,version))
+    pins=closure['nodeSecurity']
     require(status==200 and common['sha'](document)==approved['officialAdvisorySha256']
-            and expected.encode() in document,'OFFICIAL_FIXED_RELEASE_NOT_BOUND')
+            ==pins['officialAdvisorySha256'],'OFFICIAL_FIXED_RELEASE_NOT_BOUND')
+    status,release=api.raw('GET','nodejs.org','/en/blog/release/'+expected,
+                           auth=False,accept='text/html',cap=2*1024*1024)
+    require(status==200 and common['sha'](release)==pins['officialReleasePostSha256'],'OFFICIAL_RELEASE_POST')
     status,index=api.raw('GET','nodejs.org','/dist/index.json',auth=False,cap=4*1024*1024)
     require(status==200,'OFFICIAL_RELEASE_INDEX')
-    releases=[]
-    for row in json.loads(index):
-        found=re.fullmatch(r'v(24)\.(\d+)\.(\d+)',row['version'])
-        if found:
-            releases.append((tuple(map(int,found.groups())),row['date']))
-    require(releases and max(releases)[0]==version and max(releases)[1]>=MINIMUM_DAY,'NODE_LOCK_NOT_CURRENT')
+    intake=runpy.run_path(str(Path(__file__).with_name('step05-v2-node-refresh-candidate.py')))
+    current,published,indexed=intake['latest'](json.loads(index),document,release,common['now']().date())
+    require(current==expected and published.isoformat()==pins['published']
+            and indexed.isoformat()==pins['indexDate'],'NODE_LOCK_NOT_CURRENT')
     return expected
+
+
+def debian_security(common,api):
+    lock=json.loads((ASSETS/'v2-custom-base-inputs.json').read_bytes())['debian']
+    require(common['now']()<common['instant'](lock['validUntil']),'DEBIAN_SECURITY_INDEX_EXPIRED')
+    status,document=api.raw('GET','deb.debian.org',DEBIAN_SECURITY,
+                            auth=False,accept='application/octet-stream',cap=512*1024)
+    require(status==200 and common['sha'](document)==lock['inReleaseSha256'],'DEBIAN_SECURITY_INDEX_CHANGED')
 
 
 def recipe(packet,approved):
@@ -175,7 +187,10 @@ def main(args):
         directory=STATE/('oldx-step05-v2-base-only-'+packet['inputs']['deployment/four-role/v2-custom-base-closure.json'])
         require(not os.path.lexists(directory),'ONE_SHOT_ALREADY_CLAIMED')
         phase='NODE_SECURITY'
-        node_security(common,a3v['HTTP'](''),closure,approved)
+        public=a3v['HTTP']('')
+        node_security(common,public,closure,approved)
+        phase='DEBIAN_SECURITY'
+        debian_security(common,public)
         phase='AUTHORITY'
         token=helper['access_token']()
         transport=a3v['HTTP'](token)

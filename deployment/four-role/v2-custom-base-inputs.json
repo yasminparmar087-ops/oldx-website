@@ -5,10 +5,10 @@
   "debian": {
     "repository": "https://deb.debian.org/debian-security",
     "codename": "trixie-security",
-    "validUntil": "2026-12-12T04:02:54+00:00",
-    "inReleaseSha256": "6f0a1968f9383325e707d662c39dd354687ff325ffe45cb5dbd23d32b8720e26",
+    "validUntil": "2026-12-16T08:06:47+00:00",
+    "inReleaseSha256": "ccfcd3498eb8fc91d59dcf450813e89dc21bc27a4e2ce388f751b63cabd86367",
     "indexPath": "main/binary-amd64/Packages.xz",
-    "indexSha256": "5f82e7361acf676ba6df160cb4f38d24c8cfd420a5753ffd083fc5ab8bc89d6a",
+    "indexSha256": "e5327bf760c9f0e26793a8eaa8bff0714884dbc245c48403a8bb7187cf9343d6",
     "keys": {
       "archive-key-12-security.asc": {
         "sha256": "74f81645b4e3156d1e9a88c8dd9259271b89c7099d64af89a2a6996b592faa1f",
@@ -56,14 +56,42 @@
         "Filename": "pool/updates/main/o/openssl/openssl-provider-legacy_3.5.10-1~deb13u1_amd64.deb",
         "SHA256": "15c713d20c7a6793d71cd1fc701410d4dd263ca4dd993361387dce1d48bb0bda",
         "Size": "325656"
+      },
+      "libc-bin": {
+        "Version": "2.41-12+deb13u6",
+        "Architecture": "amd64",
+        "Filename": "pool/updates/main/g/glibc/libc-bin_2.41-12+deb13u6_amd64.deb",
+        "SHA256": "dd40c7d860e114b554160c0c2834b91dd2d8f01d0ed20c7c429621aee15dd3b0",
+        "Size": "640492"
+      },
+      "libc-dev-bin": {
+        "Version": "2.41-12+deb13u6",
+        "Architecture": "amd64",
+        "Filename": "pool/updates/main/g/glibc/libc-dev-bin_2.41-12+deb13u6_amd64.deb",
+        "SHA256": "6078b0dd67c9a542fef737e8a1ddff540cddceb8d122a71191e1d7f402a1786e",
+        "Size": "61036"
+      },
+      "libc6": {
+        "Version": "2.41-12+deb13u6",
+        "Architecture": "amd64",
+        "Filename": "pool/updates/main/g/glibc/libc6_2.41-12+deb13u6_amd64.deb",
+        "SHA256": "e9bb3497fa0def62266ef6300d07ce830ef52d52922352723417d3719ef87f0e",
+        "Size": "2852508"
+      },
+      "libc6-dev": {
+        "Version": "2.41-12+deb13u6",
+        "Architecture": "amd64",
+        "Filename": "pool/updates/main/g/glibc/libc6-dev_2.41-12+deb13u6_amd64.deb",
+        "SHA256": "42cd121817d11f30cf61dde1c7697a7e011264f41f349aef184b221e73190dd1",
+        "Size": "1992704"
       }
     }
   },
   "node": {
-    "sourcePath": "node-v24.22.3.tar.xz",
-    "release": "https://nodejs.org/dist/v24.22.3/",
-    "sha256": "48ca3aa8a9b02133356922ef4fc80200e00598c80a4ef446f7c39a459222593d",
-    "checksumManifestSha256": "aaaff9ec5c8c5f0997786c06088134ddb4b21a41f74e872b30ed1acca309e2b5",
+    "release": "https://nodejs.org/dist/v24.24.0/",
+    "sourcePath": "node-v24.24.0.tar.xz",
+    "sha256": "8ee4652b61182ed3770d20d2d2e3ac9cdab571328ebd3f0289359ae2392fbbdd",
+    "checksumManifestSha256": "c72c1756262c6a8e044c73da5773727c8a693a5d30122216afd2e13ffee52e18",
     "officialKeyringSha256": "140f2ad5260fd62773b6243ce8e1d3009645d558f121b8262c55e383dc285932",
     "signer": "5BE8A3F6C8A5C01D106C0AD820B1A390B168D356",
     "configure": [

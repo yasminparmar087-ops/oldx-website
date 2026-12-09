@@ -118,21 +118,32 @@ class OwnerLaunchers(unittest.TestCase):
         scope=B['main'].__globals__
         common,a3v,preflight,helper,files=B['load']()
         packet,closure=B['artifacts'](common,helper['decode'])
-        if future:
-            closure['node']['sourcePath']='node-v24.23.1.tar.xz'  # Hypothetical post-advisory input only.
+        if not future:
+            closure['node']['sourcePath']='node-v24.23.0.tar.xz'
         helper['access_token']=MagicMock(return_value='test-token')
         files['read']=lambda p,n:p.read_bytes()
         common['fresh'].__globals__['now']=lambda:FIXED
         common['now']=lambda:FIXED
-        document=b'Official release v24.23.1'
+        document=b'Official release v24.24.0'
+        release=b'<h2 id="release">\n<a href="#release">\n2026-12-09, Version 24.24.0 (LTS)</a></h2>'
+        security=b'Authenticated Debian security snapshot'
+        closure['nodeSecurity']={'officialAdvisorySha256':S['sha'](document),
+                                 'officialReleasePostSha256':S['sha'](release),
+                                 'published':'2026-12-09','indexDate':'2026-12-07'}
         calls=[]
         def respond(method,path,body,headers):
             calls.append((method,path))
             if path==B['ADVISORY']:
                 self.assertNotIn('Authorization',headers)
                 return 200,document
+            if path=='/en/blog/release/v24.24.0':
+                self.assertNotIn('Authorization',headers)
+                return 200,release
             if path=='/dist/index.json':
-                return 200,[{'version':'v24.23.1','date':'2026-12-09'}]
+                return 200,[{'version':'v24.24.0','date':'2026-12-07','security':True}]
+            if path==B['DEBIAN_SECURITY']:
+                self.assertNotIn('Authorization',headers)
+                return 200,security
             if path.endswith('/branches/security-hardening-review'):
                 return 200,{'commit':{'sha':'a'*40}}
             if path==B['REPO']:
@@ -159,6 +170,8 @@ class OwnerLaunchers(unittest.TestCase):
             self.fail(path)
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
             state=Path(tmp)
+            (state/'v2-custom-base-inputs.json').write_text(json.dumps({'debian':{
+                'validUntil':'2026-12-16T08:06:47+00:00','inReleaseSha256':S['sha'](security)}}))
             approved={'schema':'bajuto.step05.v2.base.approval.v1','checkpoint':B['CHECKPOINT'],
                       'owner':common['OWNER'],'packetSha256':B['PACKET'],'acknowledgedCost':True,
                       'officialAdvisorySha256':S['sha'](document),'signedSourceClosureVerified':True,
@@ -166,25 +179,26 @@ class OwnerLaunchers(unittest.TestCase):
             exact=B['recipe'](packet,{**approved,'nodeSource':closure['node']['sourcePath']})
             approved['recipeSha256']=S['sha'](helper['encode'](exact))
             args=flags(B['APPROVAL'],state/'oldx-step05-v2-base-only-approval.json',approved)
-            with patch.dict(scope,{'STATE':state,'load':lambda:(common,a3v,preflight,helper,files),
+            with patch.dict(scope,{'STATE':state,'ASSETS':state,'load':lambda:(common,a3v,preflight,helper,files),
                                    'artifacts':lambda *_:(packet,closure)}), patch.object(os,'geteuid',return_value=0), \
                  patch.object(a3v['http'].client,'HTTPSConnection',return_value=wire_mock(respond)):
                 self.assertEqual(B['main'](args),int(not future))
                 if future:
                     self.assertEqual(B['main'](args),1)
+            closure_pin=packet['inputs']['deployment/four-role/v2-custom-base-closure.json']
+            journal=state/('oldx-step05-v2-base-only-'+closure_pin)
             if future:
-                journal=next(state.glob('oldx-step05-v2-base-only-520*'))
                 self.assertEqual(S['sha']((journal/'exact-request.json').read_bytes()),approved['recipeSha256'])
                 self.assertTrue(list(journal.glob('*-BUILD_ACCEPTED.json')))
             else:
                 self.assertIn('NODE_SECURITY',err.getvalue())
-                self.assertEqual(list(state.glob('*-520*')),[])
+                self.assertFalse(journal.exists())
         return calls,helper['access_token'].call_count
 
-    def test_current_node_lock_cannot_claim_marker_or_read_credentials(self):
+    def test_superseded_node_lock_cannot_claim_marker_or_read_credentials(self):
         self.assertEqual(self.base(False),([],0))
 
-    def test_future_mock_passes_real_preflight_and_submits_only_the_approved_request(self):
+    def test_security_release_mock_passes_preflight_and_submits_only_the_approved_request(self):
         calls,count=self.base(True)
         self.assertEqual(sum(path==B['BUILD_PATH'] for _,path in calls),1)
         self.assertEqual(count,1)

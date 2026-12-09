@@ -75,6 +75,7 @@
       "sysvinit-utils",
       "tar",
       "util-linux",
+      "xz-utils=5.8.1-1+deb13u2",
       "zlib1g"
     ],
     "runtimeSeeds": [
@@ -1074,6 +1075,14 @@
       "Filename": "pool/updates/main/u/util-linux/util-linux_2.41.5-0+deb13u1_amd64.deb",
       "SHA256": "7d5b1176cc3d8cc6b290b3ec17af458f362d9200845f30da22057a8198744430",
       "Size": "1242392"
+    },
+    "xz-utils": {
+      "index": "security",
+      "Version": "5.8.1-1+deb13u2",
+      "Architecture": "amd64",
+      "Filename": "pool/updates/main/x/xz-utils/xz-utils_5.8.1-1+deb13u2_amd64.deb",
+      "SHA256": "66b060ef2f09722c947ba019da5e9a63f6bac9d7bf90b32339a72c0390acc53f",
+      "Size": "659760"
     },
     "zlib1g": {
       "index": "security",

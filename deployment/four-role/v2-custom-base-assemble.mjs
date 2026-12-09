@@ -36,8 +36,8 @@ await symlink('dash',join(builder,'usr/bin/sh')).catch(async error=>{
 });
 const source=join(inputs,lock.node.sourcePath);
 await verify(source,lock.node.sha256);
-await mkdir(join(builder,'source'));
-run('/usr/bin/tar',['-xJf',source,'--strip-components=1','-C',join(builder,'source')]);
+// The compiler root provides the locked tar, xz and glibc used to unpack Node.
+await copyFile(source,join(builder,'node-source.tar.xz'),constants.COPYFILE_EXCL);
 
 const lib='usr/lib/x86_64-linux-gnu';
 await mkdir(join(runtime,lib),{recursive:true});

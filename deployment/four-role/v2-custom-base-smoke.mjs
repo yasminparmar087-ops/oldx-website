@@ -14,7 +14,7 @@ const maps=await readFile('/proc/self/maps','utf8');
 for(const basename of ['libssl.so.3','libcrypto.so.3','libzstd.so.1.5.7']){
  assert.ok(maps.split('\n').some(line=>line.endsWith('/usr/lib/x86_64-linux-gnu/'+basename)));
 }
-for(const forbidden of ['/bin/sh','/usr/bin/npm','/usr/bin/gcc','/usr/bin/dpkg']){
+for(const forbidden of ['/bin/sh','/usr/bin/npm','/usr/bin/gcc','/usr/bin/dpkg','/usr/bin/tar','/usr/bin/xz','/node-source.tar.xz']){
  await assert.rejects(access(forbidden),{code:'ENOENT'});
 }
 console.log('V2_BASE_RUNTIME Smoke PASS');

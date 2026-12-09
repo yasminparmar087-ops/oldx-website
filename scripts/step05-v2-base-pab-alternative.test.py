@@ -1,8 +1,10 @@
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SCRIPT = Path(__file__).with_name('step05-v2-base-pab-alternative.py')
@@ -16,6 +18,51 @@ RAW = HELPER['encode'](REQUEST)
 
 
 class AlternativeAdmission(unittest.TestCase):
+    def test_node_freshness_accepts_shell_changes_and_holds_security_changes(self):
+        advisory = b'<h1>Security release</h1><a href="/dist/v24.24.0/">v24.24.0</a>'
+        release = b'<h2 id="release">\n<a href="#release">\n2026-12-09, Version 24.24.0 (LTS)</a></h2>'
+        manifest = b'pinned clearsigned manifest'
+        index = [{'version': 'v24.24.0', 'date': '2026-12-07', 'security': True}]
+        closure = {**CLOSURE, 'node': {**CLOSURE['node'], 'checksumManifestSha256': COMMON['sha'](manifest)}}
+        common = {**COMMON, 'now': lambda: datetime(2026, 12, 9, 18, tzinfo=timezone.utc)}
+
+        class Public:
+            def __init__(self, wrapper):
+                surround = lambda content: wrapper + b'<main id="main">' + content + b'</main>' + wrapper
+                self.inputs = {
+                    BASE['ADVISORY']: surround(advisory),
+                    '/en/blog/release/v24.24.0': surround(release),
+                    '/dist/index.json': json.dumps(index).encode(),
+                    '/dist/v24.24.0/SHASUMS256.txt.asc': manifest,
+                }
+
+            def raw(self, method, host, path, *, auth, **kwargs):
+                if method != 'GET' or host != 'nodejs.org' or auth:
+                    raise AssertionError('unexpected request')
+                return 200, self.inputs[path]
+
+        freshness = ALT['node_security']
+        with patch.dict(freshness.__globals__, ADVISORY_MAIN_SHA=COMMON['sha'](advisory),
+                        RELEASE_MAIN_SHA=COMMON['sha'](release)):
+            freshness(BASE, common, Public(b'<head>asset-1</head>'), closure)
+            freshness(BASE, common, Public(b'<head>asset-2</head>'), closure)
+            for path, value, reason in (
+                (BASE['ADVISORY'], b'<main id="main">Different CVE details v24.24.0</main>',
+                 'NODE_ADVISORY_CONTENT_CHANGED'),
+                (BASE['ADVISORY'], b'<main id="main">' + advisory + b'</main><main>other</main>',
+                 'NODE_ADVISORY_CONTENT_CHANGED'),
+                ('/en/blog/release/v24.24.0', b'<main id="main">Different release notes</main>',
+                 'NODE_RELEASE_CONTENT_CHANGED'),
+                ('/dist/index.json', json.dumps(index + [{'version': 'v24.24.1', 'date': '2026-12-09'}]).encode(),
+                 'OFFICIAL_RELEASE_POST_DATE_REQUIRED'),
+                ('/dist/v24.24.0/SHASUMS256.txt.asc', b'changed manifest', 'NODE_SIGNED_MANIFEST_CHANGED'),
+            ):
+                with self.subTest(reason=reason):
+                    public = Public(b'')
+                    public.inputs[path] = value
+                    with self.assertRaisesRegex(ValueError, reason):
+                        freshness(BASE, common, public, closure)
+
     def test_exact_submission_only_and_shared_marker_survives_ambiguous_ack(self):
         self.assertEqual(COMMON['sha'](RAW), ALT['REQUEST_SHA'])
         self.assertEqual(REQUEST['options']['diskSizeGb'], '100')

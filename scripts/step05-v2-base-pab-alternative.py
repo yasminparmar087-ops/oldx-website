@@ -2,6 +2,7 @@
 """Separately approved one-shot admission for the exact Step05 base request."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -13,18 +14,53 @@ BASE_SHA = 'e7d75ed1cac46a0c7c53bda4b054968d29ee18d41267086f9f4320546748c3fa'
 SOURCE = '9d10e2e93f21c5758d8452a9bded1a6c24b5891d'
 ATTEMPT = '826f911fcd84c4b5'
 REQUEST_SHA = '3745fee880d542666675fde8e5baab026c50952daafbdb1bce97f0a576875940'
+ADVISORY_MAIN_SHA = '4672b8ef94443b81c8a70bb8bb17c34ded91244f94060e446db60230da11c32e'
+RELEASE_MAIN_SHA = '81e084883bdf379af6d485ea3e6904c71a9b95ce35ec7f403aec8546b6833a34'
 POLICY = 'policytroubleshooter.googleapis.com'
 POLICY_PATH = ('/v3beta/iam:troubleshoot?fields=accessTuple,overallAccessState,'
                'allowPolicyExplanation(allowAccessState),denyPolicyExplanation(denyAccessState),'
                'pabPolicyExplanation(principalAccessBoundaryAccessState)')
 EVIDENCE = {'buildPacketComment': '7560210682', 'authorityComment': '7560346842',
             'pabSearchComment': '7527476326', 'technicalReviewComment': '7560519546',
-            'policyApprovalComment': '7560546197'}
+            'policyApprovalComment': '7560546197', 'freshnessFailureComment': '7560922799'}
 
 
 def require(ok, reason):
     if not ok:
         raise ValueError(reason)
+
+
+def node_article(api, path, expected_sha, reason):
+    status, raw = api.raw('GET', 'nodejs.org', path, auth=False, accept='text/html', cap=2*1024*1024)
+    markers = list(re.finditer(rb'</?main\b[^>]*>', raw, flags=re.IGNORECASE))
+    require(status == 200 and len(markers) == 2
+            and re.fullmatch(rb'<main id="main"(?:\s[^>]*)?>', markers[0][0])
+            and markers[1][0] == b'</main>', reason)
+    content = raw[markers[0].end():markers[1].start()]
+    require(hashlib.sha256(content).hexdigest() == expected_sha, reason)
+    return content
+
+
+def node_security(base, common, api, closure):
+    archive = base['ARCHIVE'].fullmatch(closure['node']['sourcePath'])
+    require(archive is not None, 'NODE_SOURCE_VERSION')
+    version = 'v' + '.'.join(archive.groups())
+    advisory = node_article(api, base['ADVISORY'], ADVISORY_MAIN_SHA, 'NODE_ADVISORY_CONTENT_CHANGED')
+    release = node_article(api, '/en/blog/release/' + version, RELEASE_MAIN_SHA, 'NODE_RELEASE_CONTENT_CHANGED')
+    status, index = api.raw('GET', 'nodejs.org', '/dist/index.json', auth=False, cap=4*1024*1024)
+    require(status == 200, 'OFFICIAL_RELEASE_INDEX')
+    # The base packet verifies the intake helper bytes before this check.
+    intake = runpy.run_path(str(BASE.with_name('step05-v2-node-refresh-candidate.py')))
+    current, published, indexed = intake['latest'](json.loads(index), advisory, release, common['now']().date())
+    pins = closure['nodeSecurity']
+    require(current == version and published.isoformat() == pins['published']
+            and indexed.isoformat() == pins['indexDate'], 'NODE_LOCK_NOT_CURRENT')
+
+    # This lock binds the exact clearsigned manifest already authenticated by the retained signer.
+    status, manifest = api.raw('GET', 'nodejs.org', f'/dist/{version}/SHASUMS256.txt.asc',
+                               auth=False, accept='application/octet-stream', cap=1024*1024)
+    require(status == 200 and common['sha'](manifest) == closure['node']['checksumManifestSha256'],
+            'NODE_SIGNED_MANIFEST_CHANGED')
 
 
 def policy_decision(base, scoped, expected, deferred):
@@ -123,7 +159,7 @@ def owner_approval(common, reviewed_sha, packet_sha, advisory_sha):
         start = prompt(terminal, 'Approved UTC start (YYYY-MM-DDTHH:MM:SSZ): ')
         end = prompt(terminal, 'Approved UTC end (YYYY-MM-DDTHH:MM:SSZ): ')
         cost = prompt(terminal, 'Type APPROVE COST for one paid 100 GB staging base build: ')
-    require(re.fullmatch(r'[0-9]{10,16}', comment) and int(comment) > int(EVIDENCE['policyApprovalComment']),
+    require(re.fullmatch(r'[0-9]{10,16}', comment) and int(comment) > int(EVIDENCE['freshnessFailureComment']),
             'FRESH_EXECUTION_APPROVAL_REFERENCE_REQUIRED')
     require(all(re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', value) for value in (start, end))
             and cost == 'APPROVE COST', 'UTC_AND_COST_APPROVAL_REQUIRED')
@@ -132,6 +168,7 @@ def owner_approval(common, reviewed_sha, packet_sha, advisory_sha):
                 'mechanismSha256': reviewed_sha, 'packetSha256': packet_sha,
                 'recipeSha256': REQUEST_SHA, 'sourceRevision': SOURCE, 'attempt': ATTEMPT,
                 'officialAdvisorySha256': advisory_sha, 'acknowledgedCost': True,
+                'reviewedAdvisoryMainSha256': ADVISORY_MAIN_SHA, 'reviewedReleaseMainSha256': RELEASE_MAIN_SHA,
                 'approvedAt': start, 'expiresAt': end}
     common['fresh'](approval)
     return approval
@@ -195,7 +232,7 @@ def main(args):
         closure_pin = packet['inputs']['deployment/four-role/v2-custom-base-closure.json']
         directory = base['STATE'] / ('oldx-step05-v2-base-only-' + closure_pin)
         require(not os.path.lexists(directory), 'ONE_SHOT_ALREADY_CLAIMED')
-        private_approval = base['STATE'] / 'oldx-step05-v2-base-pab-alternative-approval.json'
+        private_approval = base['STATE'] / 'oldx-step05-v2-base-pab-freshness-approval.json'
         require(not os.path.lexists(private_approval), 'ALTERNATIVE_APPROVAL_ALREADY_RECORDED')
 
         phase = 'APPROVAL'
@@ -207,7 +244,7 @@ def main(args):
         approval_raw = helper['encode'](approved)
         a3v['save'](private_approval, approval_raw)
         phase = 'NODE_SECURITY'
-        base['node_security'](common, public, closure, approved)
+        node_security(base, common, public, closure)
         phase = 'DEBIAN_SECURITY'
         base['debian_security'](common, public)
         phase = 'AUTHORITY'

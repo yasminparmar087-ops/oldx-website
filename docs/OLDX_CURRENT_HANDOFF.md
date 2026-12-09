@@ -1,5 +1,31 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## Step05 Node public freshness recovery for the pinned base request
+
+**Execution HOLD pending fresh exact mechanism review and owner approval. Product and Production OFF.** The owner attempt reached `NODE_SECURITY` and stopped at `OFFICIAL_FIXED_RELEASE_NOT_BOUND` before any Build POST. The original private approval and shared closure-bound one-shot state are retained. This recovery is prepared on a separate branch from the approved PAB continuation and the pinned Build source. [Owner result](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7560922799)
+
+One no-credential batch through the launcher's exact HTTPS transport returned HTTP 200 for both Node pages, the release index, Debian security InRelease and the official Node signed checksum manifest. The owner attempt's raw response was not recorded. The batch reproduces the old guard failure and also finds the release-post pin would fail after it.
+
+| Input | Verified comparison |
+| --- | --- |
+| Node December advisory | Original raw SHA-256 `52b738d7280f21975eed84a6af69440f3b5e25dce5a6e15d35337c67f6800db4`, observed `1b294def51f933771c90ba967698d515745709765cae6371e6e5c9e7a991669b`. The entire main content is byte-identical to the retained intake at `4672b8ef94443b81c8a70bb8bb17c34ded91244f94060e446db60230da11c32e`. |
+| Node v24.24.0 release post | Original raw SHA-256 `9c5baaeef480c18518ad16ce823835f453e7c34b7f2e0a3e48eb41d4b133dced`, observed `2ce9f8e47e9a35c94016dfc072b917c0160d1c58fcf1b3082421d855b9875b1a`. Main content is byte-identical at `81e084883bdf379af6d485ea3e6904c71a9b95ce35ec7f403aec8546b6833a34`. |
+| Official Node release index | The raw digest is unchanged at `66a5272da80c4533ccfd68a6e30ebc336d6b7483e4f04d8bbc66bbffb001662d`. The latest 24.x release is still v24.24.0, marked security. Its official release post is dated Dec 9 and the index entry Dec 7, matching the retained intake. |
+| Node signed manifest and source | Manifest SHA-256 is unchanged at `c72c1756262c6a8e044c73da5773727c8a693a5d30122216afd2e13ffee52e18`. GPG verification of the fetched manifest passed with the retained active keyring and signer `5BE8A3F6C8A5C01D106C0AD820B1A390B168D356`. Its archive SHA-256 matches the retained source bytes and locked worker input. |
+| Debian security InRelease | Exact previously authenticated bytes match `ccfcd3498eb8fc91d59dcf450813e89dc21bc27a4e2ce388f751b63cabd86367`. Its signed snapshot still expires Dec 16 at 08:06:47 UTC. The existing exact-match and expiry gate is retained. |
+
+The corrected mechanism pins the complete content inside a single Node main element from the original reviewed intake. Changes elsewhere in the rendered document no longer trigger a stop. Changes inside that element still require security review, including layout changes within it. The live release-index check retains the latest-version, security flag and date rules. The fresh official clearsigned manifest must match the exact authenticated lock, and the existing worker hashes the source archive against that lock. The two PAB deferrals, five positive authority gates, one-shot marker and Build request SHA-256 `3745fee880d542666675fde8e5baab026c50952daafbdb1bce97f0a576875940` remain intact. The captured batch passed the revised check offline and one focused regression test passed for outer HTML drift and content, version or signed manifest changes. [Node advisory](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) · [Node release](https://nodejs.org/en/blog/release/v24.24.0)
+
+For execution after review, use the six-line owner approval format below with new mechanism SHA-256 `d1fece895bf3ba348424af80d4e8e15ace4ee514d4f88978207b0c2b74210df8`, the same request SHA-256, and a fresh UTC window and explicit cost acceptance. This mechanism writes its own exclusive root-private file `oldx-step05-v2-base-pab-freshness-approval.json`, preserving the existing approval files. Use the recovery checkout on `step05-v2-pab-freshness` and verify the hash before the one authorized invocation.
+
+```bash
+printf '%s  %s\n' 'd1fece895bf3ba348424af80d4e8e15ace4ee514d4f88978207b0c2b74210df8' scripts/step05-v2-base-pab-alternative.py |
+  sha256sum --check --strict - &&
+  python3 scripts/step05-v2-base-pab-alternative.py --reviewed-sha256=d1fece895bf3ba348424af80d4e8e15ace4ee514d4f88978207b0c2b74210df8
+```
+
+No IAM diagnostics, IAM mutation or Build POST ran during this recovery. Independent output verification and exact action attribution remain required for downstream use.
+
 ## Step05 separately reviewed PAB alternative for the pinned base build
 
 **Execution HOLD pending exact mechanism review and fresh execution approval. Product and Production OFF.** The owner authorized preparation of the bounded alternative after a conditional AI technical review. The alternative lives on `step05-v2-pab-alternative` so the original build source `9d10e2e93f21c5758d8452a9bded1a6c24b5891d` stays pinned on `security-hardening-review`. The original launcher, packet, independent verifier, one-shot marker and private approval evidence are preserved. [Technical review](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7560519546) · [Owner preparation approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7560546197) · [Exact build packet](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7560210682)

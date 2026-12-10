@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline acceptance checks for a separately approved one-shot custom base build."""
 import argparse
+import base64
 from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
@@ -17,6 +18,8 @@ ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/'deployment/four-role'
 REUSE=ROOT/'scripts/step05-a3v-managed-provenance.py'
 REUSE_PIN='8e039920ace1ad9a2adf3fb19e438f4531e2e7bc3adac1df4ee95de1bb012f6c'
+SERIALIZATION=ROOT/'scripts/step05-a3v-recipe-continuation.py'
+SERIALIZATION_PIN='8c51016799b99cf795ec934a0b785cc9527a5156b1ffd3c857641233f4eb5e54'
 SCANNER_CUSTODY=ROOT/'scripts/step05-a3v-post-build.py'
 SCANNER_CUSTODY_PIN='0ce82392045497c819ee053cad713e24785336e1dcc508bdb1e1d319bf23b7e8'
 BUILD_LAUNCHER_PIN='64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67'
@@ -41,10 +44,7 @@ def require(ok,label):
         raise ValueError(label)
 
 
-def verify_artifact(policy,statement,request,build,manifest_raw,config_raw):
-    manifest,config=map(policy['decode'],(manifest_raw,config_raw))
-    digest=policy['digest'](manifest_raw)
-    config_sha=policy['digest'](config_raw)
+def verify_build_provenance(policy,statement,request,build,digest):
     image,=request['images']
     output,=build['results']['images']
     require(build['status']=='SUCCESS' and build['projectId']=='oldx-staging'
@@ -58,11 +58,60 @@ def verify_artifact(policy,statement,request,build,manifest_raw,config_raw):
         step['id']==wanted['id'] and step['name']==wanted['name'] and step['status']=='SUCCESS'
         and step['timeout']==wanted['timeout']
         for step,wanted in zip(actual,request['steps'])),'BUILD_STEPS')
-    # The existing verifier accepts a subset of exact known subject formats.
-    # Check the literal HTTPS form before passing its equivalent to that policy.
     if statement['subject']==[{'name':'https://'+image,'digest':{'sha256':digest}}]:
         statement={**statement,'subject':[{'name':image,'digest':{'sha256':digest}}]}
+    definition=statement['predicate']['buildDefinition']
+    external=definition['externalParameters']
+    signed=policy['decode'](policy['decode_base64'](external['buildConfig']))
+    if build['id']==OWNER_BUILD and 'sourceProvenance' in signed:
+        statement=normalize_final_base_serialization(policy,statement,request,build,signed)
     policy['verify_statement'](statement,request,digest,build['id'])
+
+
+def normalize_final_base_serialization(policy,statement,request,build,signed):
+    # Accept only the exact hosted default-pool shape observed in the authenticated final build.
+    require(policy['digest'](SERIALIZATION.read_bytes())==SERIALIZATION_PIN,'SERIALIZATION_HELPER_PIN')
+    checks=runpy.run_path(str(SERIALIZATION))
+    predicate=statement['predicate']
+    definition=predicate['buildDefinition']
+    external=definition['externalParameters']
+    source=request['source']['gitSource']
+    options={**request['options'],'pool':{},'workerRelease':'legacy'}
+    system={'BUILD_ID':OWNER_BUILD,'LOCATION':'asia-south1','PROJECT_NUMBER':'38472235077',
+            'SERVICE_ACCOUNT':request['serviceAccount'],
+            'SERVICE_ACCOUNT_EMAIL':request['serviceAccount'].rsplit('/',1)[1]}
+    require(set(signed)=={'options','sourceProvenance','steps','tags'}
+            and set(external)=={'buildConfig','substitutions'} and external['substitutions']=={}
+            and definition.get('internalParameters')=={'systemSubstitutions':system}
+            and signed['tags']==build['tags']==request['tags']
+            and signed['options']==build['options']==options
+            and checks['steps_match'](signed,request) and checks['step_metadata_matches'](signed,build)
+            and checks['matching_source_provenance'](signed,build,source),'FINAL_BUILD_SIGNED_SERIALIZATION')
+    details=predicate['runDetails']['metadata']
+    require(details['startedOn']==build['startTime'] and details['finishedOn']==build['finishTime']
+            and all(checks['time_span'](step[field]) for step in signed['steps']
+                    for field in ('timing','pullTiming')),'FINAL_BUILD_SIGNED_TIMING')
+    require(all(check() for _,check in checks['dependency_checks'](lambda:definition,lambda:external,request)),
+            'FINAL_BUILD_SIGNED_DEPENDENCIES')
+    normalized={'steps':request['steps'],'options':request['options'],'tags':request['tags']}
+    dependencies=[{**entry,'digest':{'sha1':source['revision']}}
+                  if entry['uri'] in ('git+'+source['url'],'git+'+source['url']+'.git') else entry
+                  for entry in definition['resolvedDependencies']]
+    return {**statement,'predicate':{**predicate,'buildDefinition':{**definition,
+        'externalParameters':{**external,'buildConfig':base64.b64encode(json.dumps(normalized).encode()).decode()},
+        'resolvedDependencies':dependencies}}}
+
+
+
+def verify_artifact(policy,statement,request,build,manifest_raw,config_raw):
+    digest=policy['digest'](manifest_raw)
+    verify_build_provenance(policy,statement,request,build,digest)
+    return digest,verify_image_config(policy,manifest_raw,config_raw)
+
+
+def verify_image_config(policy,manifest_raw,config_raw):
+    manifest,config=map(policy['decode'],(manifest_raw,config_raw))
+    config_sha=policy['digest'](config_raw)
     require(manifest['schemaVersion']==2 and manifest['mediaType'] in policy['MANIFEST_TYPES']
             and 'manifests' not in manifest and manifest['config']['digest']=='sha256:'+config_sha
             and manifest['config']['size']==len(config_raw) and manifest['layers']
@@ -75,7 +124,7 @@ def verify_artifact(policy,statement,request,build,manifest_raw,config_raw):
                        'SSL_CERT_DIR':'/etc/ssl/certs','OPENSSL_CONF':'/etc/ssl/openssl.cnf'}.items():
         require([item for item in env if item.startswith(name+'=')]==[name+'='+value],
                 'RUNTIME_TRUST_CONFIGURATION')
-    return digest,config_sha
+    return config_sha
 
 
 ARCHIVE_LIMIT=768*1024*1024

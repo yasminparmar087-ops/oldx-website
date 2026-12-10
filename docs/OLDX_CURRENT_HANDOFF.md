@@ -1,24 +1,36 @@
 # OLDX — Current Chat Handoff / Start Here
 
-## 10 Dec 2026 — approved final base digest evidence collection
+## 10 Dec 2026 — Step05 local digest custody recovery
 
-Issue #17 comment `7586962862` authorizes one digest-specific verification/scan, two bounded existing Data Access reads and the exact owner public PEM for the private staging model. The owner reports **SUCCESS** for Build `9731857c-c455-4fd8-8cd6-f850bc0ae081`. The approved reference is `asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-step05-v2-custom-base@sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3`. The ACK SHA-256 is `c4ffdc49d994d3282a699a1205090a939c3769dcb4caa1f2759aa38561707663`. The PEM SHA-256 is `d8a71d95c776028a1377ce6bb8bd5b0fbcc0e8c6c74ae1692557e4753b6df5d4`. The collector uses the existing verifier with the archive custody correction below. The change preserves the build request, approved evidence scope and owner-Pem binding. [Exact collection approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7586962862)
+The owner confirmed that the Docker image ID equals the approved manifest digest and that the exact RepoDigest and linux/amd64 platform match. The local manifest descriptor also matches the approved media type and 740-byte size. The collector stopped at `LOCAL_DIGEST_CUSTODY` after collecting the private Build, tag, manifest and provenance and downloading the image. The original collection marker is consumed. [Owner diagnosis and bounded continuation](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7588355841)
 
-The owner confirmed the daemon is active, root Docker reports linux/amd64, `bajuto-dev` cannot access the socket, and the collection marker is absent. The corrected collector uses the fixed owner-root Docker socket for the exact pull, inspect, run, save, export and removal of its own temporary container. It preserves UID/GID 65532 and the runtime restrictions. No Docker group, socket permission or sudo policy changes are needed. The focused archive regression passed, including rejection of altered configs, layer content/order, archive hash and false Docker source metadata. Actual scanner and DB readiness and live verification still require the owner host. [Confirmed blocker](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7587403935)
+Offline review of the retained bytes passed the exact Build ID, successful status, immutable tag digest and Google DSSE verification. The authenticated hosted-worker record includes signed step status and timings, the default-pool legacy representation, a resolved GitSource record and a `gitCommit` dependency. The verifier now accepts this observed serialization for the exact final build after matching the signed fields against retained Build metadata and the approved recipe, worker image digests, service account and Git revision. Focused checks rejected altered scripts, private pool selection and changed worker digests.
 
-Run the single block from this packet checkout on the existing Ubuntu host. Set `OWNER_PUBLIC_PEM` to the absolute path to the approved **public** PEM. The root portion reads the private journal and uses the existing scoped SDK profile and daemon. The collector checks the existing owner-tool paths and pinned hashes, tests scanner execution as `bajuto-dev`, and requires a readable, valid Grype database no more than 48 hours old in that account's existing cache before claiming the collection directory. A tool or DB error leaves the marker absent. No DB download or privilege change is part of the command. Keep all three build journals in place.
+The collector accepts classic config-ID and manifest-ID semantics. Either requires one exact RepoDigest and linux/amd64. Manifest-ID additionally requires the exact digest, media type and size in the local descriptor. It saves by the already downloaded digest reference. The archive’s raw config must hash to `sha256:ae42088a109cae993713a5fe4f264a1433fbc83f6ddedb9e1ec37b5ffaba15df` and match the manifest size. Every ordered uncompressed layer must match the authenticated config diff IDs before the archive is handed to nonroot Syft. Runtime continues against the same digest with pulling disabled, and the raw archive SBOM stays bound to the verified image/config for Grype. Focused regressions passed for both ID forms, rejected descriptors, config and layer mismatches, and truthful scanner source. The managed workspace cannot inspect or save the owner-daemon image, so actual archive, runtime, TLS and scanner results remain pending.
+
+After owner review of this exact mechanism, run only the recovery command on the same Ubuntu host from this packet checkout:
 
 ```bash
 (
   set -eu
   printf '%s  %s\n' \
-    b714abd0c06ce49229f707eb81da988c538b08d7583c7d120a8cc8642d675c9f \
+    01b24045a3d08e11c0d141b0ed6be94ce327da2c5520bf02ad6774d72dd287f0 \
     scripts/step05-v2-collect-final-base.py | sha256sum --check --strict -
   sudo -- /usr/bin/python3 -B "$PWD/scripts/step05-v2-collect-final-base.py" \
-    --user bajuto-dev \
-    --pem "${OWNER_PUBLIC_PEM:?exact approved public PEM path required}"
+    --user bajuto-dev --resume-local-digest-custody
 )
 ```
+
+The recovery checks the exact retained file set, private modes, approved journal and PEM hashes, and retained Build/tag/manifest/provenance pins. It creates the exclusive `local-digest-custody-recovery-7588355841` child inside the existing private collection directory. Only that root-owned child receives copies and new output. It is handed to `bajuto-dev` after collection, and the original files remain in place. The continuation makes no Build, tag, registry manifest or provenance requests and does no image pull. After the missing image security checks pass, it can make only the two previously approved, unconsumed PAB reads. Keep the private bundle and share only sanitized terminal JSON. Signing remains gated on actual evidence review and approval of the final record hash. Product and Production OFF.
+
+
+## 10 Dec 2026 — historical final base digest collection command
+
+Issue #17 comment `7586962862` authorizes one digest-specific verification/scan, two bounded existing Data Access reads and the exact owner public PEM for the private staging model. The owner reports **SUCCESS** for Build `9731857c-c455-4fd8-8cd6-f850bc0ae081`. The approved reference is `asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-step05-v2-custom-base@sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3`. The ACK SHA-256 is `c4ffdc49d994d3282a699a1205090a939c3769dcb4caa1f2759aa38561707663`. The PEM SHA-256 is `d8a71d95c776028a1377ce6bb8bd5b0fbcc0e8c6c74ae1692557e4753b6df5d4`. The collector uses the existing verifier with the archive custody correction below. The change preserves the build request, approved evidence scope and owner-Pem binding. [Exact collection approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7586962862)
+
+The owner confirmed the daemon is active, root Docker reports linux/amd64, `bajuto-dev` cannot access the socket, and the collection marker is absent. The corrected collector uses the fixed owner-root Docker socket for the exact pull, inspect, run, save, export and removal of its own temporary container. It preserves UID/GID 65532 and the runtime restrictions. No Docker group, socket permission or sudo policy changes are needed. The focused archive regression passed, including rejection of altered configs, layer content/order, archive hash and false Docker source metadata. Actual scanner and DB readiness and live verification still require the owner host. [Confirmed blocker](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7587403935)
+
+The original collection command is consumed. Use the local digest custody recovery above. The original procedure required the owner SDK, pinned Syft and Grype and the existing Grype database. The build and scan prerequisites and evidence rules below still apply.
 
 The batch binds the exact positive terminal Build, immutable tag, Google-signed provenance, raw registry manifest/config and locked materials to the acknowledged request. The local checks use the same digest and inspect the final Node ELF and actual loaded libraries, nonroot smoke and TLS. Positive TLS is one handshake to `deb.debian.org:443` with default chain and hostname validation. The negative uses a one-day ephemeral self-signed fixture inside a network-none container and requires the exact untrusted-chain rejection. No receipt key is read or generated. Nonroot Syft scans a file-only Docker archive with squashed all-file SHA-256 collection. The collector checks the exact archive config against the registry manifest and verifies every uncompressed layer digest in config order before providing a root-owned, read-only scan copy. It retains the archive and separate custody record. Syft's raw archive source metadata is preserved. The final verifier checks the archive, custody record, image/config binding and exact SBOM hashes again. Nonroot Grype consumes the unchanged Syft file using the existing valid DB. Reconciliation compares image bytes and links with the authenticated runtime packages and assembled files. A runtime package with incomplete scanner coverage remains HOLD. [Syft file selection](https://oss.anchore.com/docs/guides/sbom/file-selection/)
 
@@ -112,7 +124,7 @@ The consolidated local signing and verification command below is for the designa
   esac
   test "$(head -n 1 -- "$OWNER_KEY_DIR/receipt-key.pem")" = '-----BEGIN ENCRYPTED PRIVATE KEY-----'
   printf '%s  %s\n' \
-    873cb5739b0d0e59e4fa9dede8a374e7efe8dc800b6336f2f082d8c1ecf9d3cb scripts/step05-v2-verify-built-base.py \
+    77f537cfd5e6b21e89c659180df251150295a677cc15acd79169903864d768ff scripts/step05-v2-verify-built-base.py \
     "${APPROVED_PEM_SHA256:?}" "$EVIDENCE/owner-verifier.pem" \
     "${APPROVED_OWNER_RECORD_SHA256:?}" "$EVIDENCE/owner-verification-approval.json" \
     "${APPROVED_BUILD_ACK_SHA256:?}" "$EVIDENCE/004-BUILD_ACCEPTED.json" |

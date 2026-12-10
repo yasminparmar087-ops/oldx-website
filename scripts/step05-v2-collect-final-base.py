@@ -37,6 +37,14 @@ MATERIALS = '922e31fe673356b2c5070d3fc38e2e2610be5b251873c8e0a0266ba8636f1836'
 JOURNAL = Path('/root/.local/state/oldx-step05-v2-base-final-' + ATTEMPT)
 BUNDLE_FILES = ('approval.json', 'exact-request.json', '001-AUTHORITY_ADMISSION.json',
                 '002-BUILD_INTENT.json', '004-BUILD_ACCEPTED.json')
+RECOVERY_BUNDLE = {
+    'build.json': 'a1406947a79877d208cdec7d3da2656f2d3ff0e22940992910aecbeb42fa47f7',
+    'tag.json': '34e5061beddd0eb012c270e7cc29a681cdcd6953fc51abf1b03542a1a3a193b0',
+    'manifest.json': CHILD.removeprefix('sha256:'),
+    'provenance.json': 'f79e5856cc06ba6651acc8d3b6f095ed637a3b7c7727ec9be15c84c1a655165c',
+}
+RECOVERY_NAME = 'local-digest-custody-recovery-7588355841'
+
 LIMIT = 32 * 1024 * 1024
 METHODS = {
     'token': ('GenerateAccessToken',),
@@ -204,9 +212,49 @@ process.stdout.write(positive?'POSITIVE_CHAIN_HOSTNAME_PASS':'NEGATIVE_UNTRUSTED
 """
 
 
+def local_image_identity(images,reference,manifest_raw,decode):
+    manifest=decode(manifest_raw)
+    child='sha256:'+sha(manifest_raw)
+    config=manifest['config']['digest']
+    require(reference.endswith('@'+child) and re.fullmatch(r'sha256:[a-f0-9]{64}',config),
+            'LOCAL_DIGEST_MANIFEST_BINDING')
+    require(isinstance(images,list) and len(images)==1,'LOCAL_DIGEST_CUSTODY')
+    image=images[0]
+    require(image.get('Id') in (config,child)
+            and isinstance(image.get('RepoDigests'),list) and reference in image['RepoDigests']
+            and (image.get('Os'),image.get('Architecture'))==('linux','amd64'),'LOCAL_DIGEST_CUSTODY')
+    descriptor=image.get('Descriptor')
+    if image['Id']==child or descriptor is not None:
+        require(isinstance(descriptor,dict) and descriptor.get('digest')==child
+                and descriptor.get('mediaType')==manifest['mediaType']
+                and type(descriptor.get('size')) is int and descriptor['size']==len(manifest_raw),
+                'LOCAL_MANIFEST_DESCRIPTOR')
+    return 'MANIFEST_ID' if image['Id']==child else 'CONFIG_ID'
+
+
+def read_recovery_bundle(fd,uid):
+    required={*BUNDLE_FILES,'owner-verifier.pem',*RECOVERY_BUNDLE}
+    require(set(os.listdir(fd))==required,'RECOVERY_CHECKPOINT_FILE_SET')
+    retained={}
+    for name in sorted(required):
+        entry=os.open(name,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW,dir_fd=fd)
+        with os.fdopen(entry,'rb') as file:
+            info=os.fstat(file.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_uid==uid
+                    and stat.S_IMODE(info.st_mode)==0o600 and 0<info.st_size<=4*1024*1024,
+                    'RECOVERY_PRIVATE_FILE')
+            data=file.read(info.st_size+1)
+            require(len(data)==info.st_size,'RECOVERY_PRIVATE_FILE_CHANGED')
+        if name in RECOVERY_BUNDLE:
+            require(sha(data)==RECOVERY_BUNDLE[name],'RECOVERY_RETAINED_PIN')
+        retained[name]=data
+    return retained
+
+
+
 def collect(args, summary, resources):
     verifier = pinned('scripts/step05-v2-verify-built-base.py',
-                      '873cb5739b0d0e59e4fa9dede8a374e7efe8dc800b6336f2f082d8c1ecf9d3cb')
+                      '77f537cfd5e6b21e89c659180df251150295a677cc15acd79169903864d768ff')
     helper = pinned('scripts/step05-a3v-post-build.py', verifier['SCANNER_CUSTODY_PIN'])
     policy = pinned('scripts/step05-a3v-managed-provenance.py', verifier['REUSE_PIN'])
     launcher = pinned('scripts/step05-v2-base-final-once.py', verifier['BUILD_LAUNCHER_PIN'])
@@ -219,7 +267,19 @@ def collect(args, summary, resources):
     ownerward = ['/usr/sbin/runuser', '-u', user.pw_name, '--']
     decode, save = policy['decode'], helper['save']
     read = lambda path, cap: policy['bounded_read'](path, cap, private=True)
-    private = {name: read(JOURNAL / name, 65536) for name in BUNDLE_FILES}
+    existing=LOCAL_PARENT/('oldx-final-base-verification-'+ATTEMPT)
+    retained=None
+    if args.resume_local_digest_custody:
+        require(args.pem is None,'RECOVERY_USE_RETAINED_PEM')
+        retained_fd=os.open(existing,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        resources.callback(os.close,retained_fd)
+        info=os.fstat(retained_fd)
+        require(info.st_uid==user.pw_uid and stat.S_IMODE(info.st_mode)==0o700,'RECOVERY_PRIVATE_DIRECTORY')
+        retained=read_recovery_bundle(retained_fd,user.pw_uid)
+    else:
+        require(args.pem is not None,'APPROVED_PUBLIC_PEM_PATH')
+    private={name:(read(JOURNAL/name,65536) if retained is None else retained[name])
+             for name in BUNDLE_FILES}
     ack = decode(private['004-BUILD_ACCEPTED.json'])
     require(sha(private['004-BUILD_ACCEPTED.json']) == ACK and ack['buildId'] == BUILD
             and ack['requestSha256'] == launcher['REQUEST_SHA'] and private['exact-request.json'] == wanted,
@@ -240,7 +300,7 @@ def collect(args, summary, resources):
         {'principal':AGENT,'permission':'containeranalysis.occurrences.create',
          'fullResourceName':'//cloudresourcemanager.googleapis.com/projects/oldx-staging'},
     ],'EXACT_DEFERRED_PAB_SCOPE')
-    pem = policy['bounded_read'](args.pem, 16384)
+    pem=policy['bounded_read'](args.pem,16384) if retained is None else retained['owner-verifier.pem']
     require(sha(pem) == PEM and pem.startswith(b'-----BEGIN PUBLIC KEY-----\n'), 'APPROVED_PUBLIC_PEM')
     summary['phase'] = 'TOOLS'
     for path in (helper['SDK'], helper['CONFIG'], helper['SYFT'], helper['GRYPE']):
@@ -283,12 +343,30 @@ def collect(args, summary, resources):
     require(db['valid'] is True and (now-built).total_seconds()<=172800,'GRYPE_DB_HOLD')
     summary['scannerPreflight']={'syft':'1.57.1','grype':'0.122.1','dbBuilt':built.isoformat(),'dbSchema':schema}
     # Do not consume the collection marker on a local preflight failure.
-    work = parent / ('oldx-final-base-verification-' + ATTEMPT)
-    work.mkdir(mode=0o700)
-    summary['phase'] = 'BUILD_AND_PROVENANCE'
+    if retained is None:
+        work=existing
+        work.mkdir(mode=0o700)
+        destination=work
+    else:
+        os.mkdir(RECOVERY_NAME,mode=0o700,dir_fd=retained_fd)
+        recovery_fd=os.open(RECOVERY_NAME,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=retained_fd)
+        resources.callback(os.close,recovery_fd)
+        require(os.fstat(recovery_fd).st_uid==0,'RECOVERY_OUTPUT_OWNER')
+        work=Path(f'/proc/{os.getpid()}/fd/{recovery_fd}')
+        destination=existing/RECOVERY_NAME
+    summary['phase']='BUILD_AND_PROVENANCE'
 
     def put(name, value):
-        save(work / name, value if isinstance(value, bytes) else (json.dumps(value, sort_keys=True)+'\n').encode())
+        raw=value if isinstance(value,bytes) else (json.dumps(value,sort_keys=True)+'\n').encode()
+        if retained is None:
+            save(work/name,raw)
+        else:
+            fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=recovery_fd)
+            with os.fdopen(fd,'wb') as file:
+                file.write(raw)
+                file.flush()
+                os.fsync(file.fileno())
+            os.fsync(recovery_fd)
 
     def evidence(command, env, name, timeout):
         return helper['evidence_call'](command, env, work / name, timeout)
@@ -326,51 +404,59 @@ def collect(args, summary, resources):
         for name, raw in private.items():
             put(name, raw)
         put('owner-verifier.pem', pem)
-        build = decode(evidence(sdk + ['builds','describe',BUILD,'--region=asia-south1','--format=json'],
-                                sdk_env,'build.json',60))
-        require(build['id'] == BUILD and build['status'] == 'SUCCESS', 'EXACT_TERMINAL_BUILD')
-        token = capture(sdk + ['auth','print-access-token'],sdk_env,45).strip().decode('ascii')
-        require(re.fullmatch(r'[A-Za-z0-9._~+/-]{20,8192}={0,2}', token), 'OWNER_AUTH')
-        api = helper['HTTP'](token)
-        relative = '/locations/asia-south1/repositories/oldx-staging-images/packages/oldx-step05-v2-custom-base'
-        tag_path = '/v1/projects/oldx-staging' + relative + '/tags/' + TAG
-        status, raw = api.get('artifactregistry.googleapis.com', tag_path)
-        require(status == 200, 'IMMUTABLE_TAG_UNAVAILABLE')
-        tag = decode(raw)
-        names = {'projects/'+p+relative for p in ('oldx-staging','38472235077')}
+        if retained is None:
+            build_raw=evidence(sdk+['builds','describe',BUILD,'--region=asia-south1','--format=json'],
+                               sdk_env,'build.json',60)
+            token=capture(sdk+['auth','print-access-token'],sdk_env,45).strip().decode('ascii')
+            require(re.fullmatch(r'[A-Za-z0-9._~+/-]{20,8192}={0,2}',token),'OWNER_AUTH')
+            api=helper['HTTP'](token)
+            relative='/locations/asia-south1/repositories/oldx-staging-images/packages/oldx-step05-v2-custom-base'
+            status,tag_raw=api.get('artifactregistry.googleapis.com','/v1/projects/oldx-staging'+relative+'/tags/'+TAG)
+            require(status==200,'IMMUTABLE_TAG_UNAVAILABLE')
+            put('tag.json',tag_raw)
+            path='/v2/'+IMAGE.split('/',1)[1]+'/manifests/'+CHILD
+            status,manifest=api.get(REGISTRY,path,accept=helper['ACCEPT'])
+            require(status==200,'REGISTRY_MANIFEST_UNAVAILABLE')
+            put('manifest.json',manifest)
+            provenance=evidence(sdk+['artifacts','docker','images','describe',REFERENCE,'--show-provenance','--format=json'],
+                                sdk_env,'provenance.json',90)
+        else:
+            for name in RECOVERY_BUNDLE:
+                put(name,retained[name])
+            build_raw,tag_raw,manifest,provenance=(retained[name] for name in RECOVERY_BUNDLE)
+        build=decode(build_raw)
+        require(build['id']==BUILD and build['status']=='SUCCESS','EXACT_TERMINAL_BUILD')
+        tag=decode(tag_raw)
+        relative='/locations/asia-south1/repositories/oldx-staging-images/packages/oldx-step05-v2-custom-base'
+        names={'projects/'+project+relative for project in ('oldx-staging','38472235077')}
         require(any(tag['name']==name+'/tags/'+TAG and tag['version']==name+'/versions/'+CHILD for name in names),
                 'IMMUTABLE_TAG_DIGEST')
-        put('tag.json',raw)
-        path = '/v2/' + IMAGE.split('/',1)[1] + '/manifests/' + CHILD
-        status, manifest = api.get(REGISTRY,path,accept=helper['ACCEPT'])
-        require(status == 200 and 'sha256:'+sha(manifest)==CHILD, 'REGISTRY_MANIFEST_DIGEST')
-        put('manifest.json',manifest)
-        descriptor = decode(manifest)['config']
-        require(re.fullmatch(r'sha256:[0-9a-f]{64}',descriptor['digest']), 'CONFIG_DIGEST_SHAPE')
-        provenance = evidence(sdk + ['artifacts','docker','images','describe',REFERENCE,'--show-provenance','--format=json'],
-                              sdk_env,'provenance.json',90)
-        statement = policy['authenticated_statement'](decode(provenance),
+        require('sha256:'+sha(manifest)==CHILD,'REGISTRY_MANIFEST_DIGEST')
+        descriptor=decode(manifest)['config']
+        require(re.fullmatch(r'sha256:[0-9a-f]{64}',descriptor['digest']),'CONFIG_DIGEST_SHAPE')
+        statement=policy['authenticated_statement'](decode(provenance),
                     (ROOT/'deployment/four-role/a3v-google-hosted-worker-v1.pem').read_bytes())
-        with tempfile.TemporaryDirectory(prefix='oldx-digest-auth-',dir=parent) as temp:
-            auth = Path(temp)
-            configfile = auth/'config.json'
-            save(configfile,json.dumps({'auths':{REGISTRY:{'auth':base64.b64encode(
-                ('oauth2accesstoken:'+token).encode()).decode()}}}).encode())
-            del token,api
-            capture(docker+['pull','--platform=linux/amd64',REFERENCE],{**docker_env,'DOCKER_CONFIG':str(auth)},300)
-        images = decode(capture(docker+['image','inspect',REFERENCE],docker_env))
-        require(len(images)==1 and images[0]['Id']==descriptor['digest']
-                and REFERENCE in images[0]['RepoDigests']
-                and (images[0]['Os'],images[0]['Architecture'])==('linux','amd64'),'LOCAL_DIGEST_CUSTODY')
+        verifier['verify_build_provenance'](policy,statement,request,build,CHILD.removeprefix('sha256:'))
+        if retained is None:
+            with tempfile.TemporaryDirectory(prefix='oldx-digest-auth-',dir=parent) as temp:
+                auth=Path(temp)
+                credentials=base64.b64encode(('oauth2accesstoken:'+token).encode()).decode()
+                save(auth/'config.json',json.dumps({'auths':{REGISTRY:{'auth':credentials}}}).encode())
+                del token,api,credentials
+                capture(docker+['pull','--platform=linux/amd64',REFERENCE],{**docker_env,'DOCKER_CONFIG':str(auth)},300)
+        else:
+            summary['recovery']='RETAINED_LOCAL_DIGEST_CUSTODY'
+        images=decode(capture(docker+['image','inspect',REFERENCE],docker_env))
+        summary['dockerIdentity']=local_image_identity(images,REFERENCE,manifest,decode)
         archive_path=work/'image.tar'
         with archive_path.open('xb') as archive:
-            result=subprocess.run(docker+['image','save',descriptor['digest']],env=docker_env,
+            result=subprocess.run(docker+['image','save',REFERENCE],env=docker_env,
                        stdin=subprocess.DEVNULL,stdout=archive,stderr=subprocess.DEVNULL,timeout=300,
                        preexec_fn=helper['limit_archive'])
             require(result.returncode==0 and 0<archive.tell()<=helper['ARCHIVE_LIMIT'],'CONFIG_ARCHIVE')
         config,archive_sha=verifier['archive_custody'](archive_path,descriptor['digest'].removeprefix('sha256:'),decode)
         put('config.json',config)
-        _, config_id = verifier['verify_artifact'](policy,statement,request,build,manifest,config)
+        config_id=verifier['verify_image_config'](policy,manifest,config)
         labels = decode(config)['config']['Labels']
         materials = {Path(pin['Filename']).name:pin['SHA256'] for pin in closure['packages'].values()}
         materials[closure['node']['sourcePath']] = closure['node']['sha256']
@@ -381,7 +467,7 @@ def collect(args, summary, resources):
         put('materials.json',material_bytes)
         summary.update(provenance='PASS', materialsSha256=MATERIALS, configSha256=config_id,
                        buildSha256=sha((work/'build.json').read_bytes()), manifestSha256=sha(manifest),
-                       provenanceSha256=sha(provenance), tagSha256=sha(raw), terminalStatus='SUCCESS')
+                       provenanceSha256=sha(provenance), tagSha256=sha(tag_raw), terminalStatus='SUCCESS')
         summary['phase']='SCANS_AND_RUNTIME'
         try:
             run_local(user,ownerward,scanner_env,docker,docker_env,work,summary,helper,policy,verifier,
@@ -396,8 +482,11 @@ def collect(args, summary, resources):
         for file in work.iterdir():
             if file.is_file() and not file.is_symlink():
                 os.chown(file,user.pw_uid,user.pw_gid)
-        os.chown(work,user.pw_uid,user.pw_gid)
-        print('PRIVATE_EVIDENCE_DIRECTORY='+str(work))
+        if retained is None:
+            os.chown(work,user.pw_uid,user.pw_gid)
+        else:
+            os.fchown(recovery_fd,user.pw_uid,user.pw_gid)
+        print('PRIVATE_EVIDENCE_DIRECTORY='+str(destination))
 
 
 def package_files(closure, files, helper, env, work):
@@ -596,7 +685,9 @@ def reason(error):
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--user',required=True,help='Existing approved nonroot Ubuntu account')
-    parser.add_argument('--pem',type=Path,required=True,help='Approved public PEM only')
+    parser.add_argument('--pem',type=Path,help='Approved public PEM for a new collection only')
+    parser.add_argument('--resume-local-digest-custody',action='store_true',
+                        help='Use only the exact retained 7588355841 checkpoint and existing downloaded image')
     args=parser.parse_args()
     os.umask(0o077)
     summary={'approvalComment':COLLECTION_APPROVAL,'buildId':BUILD,'child':REFERENCE,'ackSha256':ACK,

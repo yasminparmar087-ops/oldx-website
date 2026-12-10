@@ -205,6 +205,33 @@ class PostBuildTests(unittest.TestCase):
                 verify()
             records[name] = original
 
+    def test_final_base_accepts_only_verified_docker_id_forms(self):
+        collector = runpy.run_path(str(ROOT / "step05-v2-collect-final-base.py"))
+        config = "sha256:" + "a" * 64
+        media = "application/vnd.docker.distribution.manifest.v2+json"
+        raw = json.dumps({"mediaType": media, "config": {"digest": config}}).encode()
+        child = "sha256:" + RUNNER["digest"](raw)
+        reference = "asia-south1-docker.pkg.dev/oldx-staging/example/base@" + child
+        identity = {"RepoDigests": [reference], "Os": "linux", "Architecture": "amd64"}
+        descriptor = {"digest": child, "mediaType": media, "size": len(raw)}
+
+        def check(**fields):
+            return collector["local_image_identity"]([{**identity, **fields}], reference, raw, json.loads)
+
+        self.assertEqual(check(Id=config), "CONFIG_ID")
+        self.assertEqual(check(Id=child, Descriptor=descriptor), "MANIFEST_ID")
+        for fields, reason in (
+            ({"Id": child}, "LOCAL_MANIFEST_DESCRIPTOR"),
+            ({"Id": child, "Descriptor": {**descriptor, "size": len(raw) + 1}}, "LOCAL_MANIFEST_DESCRIPTOR"),
+            ({"Id": child, "Descriptor": {**descriptor, "mediaType": "index"}}, "LOCAL_MANIFEST_DESCRIPTOR"),
+            ({"Id": child, "Descriptor": {**descriptor, "digest": config}}, "LOCAL_MANIFEST_DESCRIPTOR"),
+            ({"Id": "sha256:" + "b" * 64, "Descriptor": descriptor}, "LOCAL_DIGEST_CUSTODY"),
+            ({"Id": child, "Descriptor": descriptor, "RepoDigests": []}, "LOCAL_DIGEST_CUSTODY"),
+            ({"Id": config, "Architecture": "arm64"}, "LOCAL_DIGEST_CUSTODY"),
+        ):
+            with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, reason):
+                check(**fields)
+
     def test_archive_scan_checks_config_ordered_layers_and_truthful_source(self):
         verifier = runpy.run_path(str(ROOT / "step05-v2-verify-built-base.py"))
         policy = runpy.run_path(str(ROOT / "step05-a3v-managed-provenance.py"))

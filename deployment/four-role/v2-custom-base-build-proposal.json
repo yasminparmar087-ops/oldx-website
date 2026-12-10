@@ -4,11 +4,11 @@
   "ownerBuildApproved": false,
   "productEnabled": false,
   "productionEnabled": false,
-  "parentCheckpoint": "fdd8297a3cbbc3cebb6cc6a0b5c77a83df6ac5ea",
-  "gitBranch": "step05-v2-base-unpack-validation",
+  "parentCheckpoint": "8b52f88693ec9c9aae6a4fe1ce247c8b981091de",
+  "gitBranch": "step05-v2-base-final-source",
   "requiredGitSource": "exact reviewed commit supplied with later approval",
   "inputs": {
-    "deployment/four-role/Dockerfile.v2-custom-base": "bc906d9d17211b388514bb87bbe8d5c879d1ec8561135ec0d33255858d63aa11",
+    "deployment/four-role/Dockerfile.v2-custom-base": "5c37ef1da6d72692280e9388cf0ee01ff782824163cc9fff3fa73d3be5b5b9cd",
     "deployment/four-role/v2-custom-base-assemble.mjs": "34022a5b2319c777bd2b6530b5f794e96034ebf7c496dba30b1602889e9b4fa9",
     "deployment/four-role/v2-custom-base-closure.json": "196c1e9c4e964ba50e1c511f96a55e790a97cde3c9b201e332bd5ff870ba6b34",
     "deployment/four-role/v2-custom-base-inputs.json": "3d6e02ef96b619524828ba3d8b75eff855063ed189a22e035ef1ab7ede2e3158",
@@ -16,7 +16,7 @@
     "scripts/step05-v2-verify-base-inputs.py": "0f8cf922e6ba88bf1c297235b39014c5a7c80daaf8b7250b6d5d93435bda3923",
     "deployment/four-role/a3v-google-hosted-worker-v1.pem": "f210fd55df9c83fccc07bbd10c615ebcf695da79f6a2a3213abc4ad0f89e9877",
     "scripts/step05-v2-node-refresh-candidate.py": "4fd47eac94e3d4c8398fb402b030c67870942e61dfce74efdb6d6a29cb576aac",
-    "deployment/four-role/v2-custom-base-smoke.mjs": "96f4388b07bee5837f7accdce20f3375c77babd875669ba602b8ba3e2df8320d"
+    "deployment/four-role/v2-custom-base-smoke.mjs": "171428753ade455924fee73a4cdb94894e6d5f1f92bb9fdaf4ce4e75f3f5d817"
   },
   "build": {
     "project": "oldx-staging",
@@ -28,7 +28,7 @@
     "platform": "linux/amd64",
     "machineType": "E2_HIGHCPU_8",
     "diskSizeGb": 100,
-    "timeoutSeconds": 5400,
+    "timeoutSeconds": 10800,
     "queueTtlSeconds": 600,
     "logging": "CLOUD_LOGGING_ONLY",
     "requestedVerifyOption": "VERIFIED",
@@ -50,11 +50,12 @@
       "-t",
       "<exact approved tag>",
       "/v2-base/context"
-    ]
+    ],
+    "offlineStepTimeoutSeconds": 10200
   },
   "holdBeforeSubmit": [
     "signed Node v24.24.0 and Debian glibc/OpenSSL/zstd pins with execution-time freshness readback",
-    "completed network-isolated Docker build of the exact recipe and passing nonroot Node runtime smoke",
+    "Retained full Docker/ELF/nonroot smoke and focused CA directory proof; managed smoke on the final candidate before publication",
     "verified exact source, approval and request hashes, existing owner and builder permissions, immutable tag absence, and separate recovery bindings preserving both consumed journals",
     "exact Policy Troubleshooter tuple binding with the previously approved two service-agent PAB deferrals only under their bounded admission conditions",
     "separate owner build and cost authorization for the exact request"

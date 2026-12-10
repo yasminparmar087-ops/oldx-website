@@ -9,6 +9,9 @@ assert.equal(process.argv[2],process.version);
 assert.match(process.versions.openssl,/^3\.5\.10(?:$|[-+])/);
 const payload=Buffer.from('step05 base runtime smoke');
 assert.deepEqual(zstdDecompressSync(zstdCompressSync(payload)),payload);
+assert.equal(process.env.SSL_CERT_FILE,'/etc/ssl/certs/ca-certificates.crt');
+assert.equal(process.env.SSL_CERT_DIR,'/etc/ssl/certs');
+await access(process.env.SSL_CERT_DIR);
 assert.ok(getCACertificates('system').length>0);
 const maps=await readFile('/proc/self/maps','utf8');
 for(const basename of ['libssl.so.3','libcrypto.so.3','libzstd.so.1.5.7']){

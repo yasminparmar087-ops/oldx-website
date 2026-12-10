@@ -13,6 +13,6 @@ RUN --network=none ["/bin/sh", "-ec", "tar --no-same-owner -xJf /node-source.tar
 FROM scratch
 COPY --from=unpack /runtime/ /
 COPY --from=compile /result/node /nodejs/bin/node
-ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt OPENSSL_CONF=/etc/ssl/openssl.cnf
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_DIR=/etc/ssl/certs OPENSSL_CONF=/etc/ssl/openssl.cnf
 USER 65532:65532
 ENTRYPOINT ["/nodejs/bin/node"]

@@ -11,9 +11,9 @@ import sys
 APPROVAL='--owner-approved-step05-v2-base-build-once'
 STATE=Path('/root/.local/state')
 ASSETS=Path(__file__).resolve().parents[1]/'deployment/four-role'
-PACKET='adb09b5ed97f5b30eab0fc7693c532cb44abcadcbd3f4b1060ae275c1c0f56da'
+PACKET='03351af4a04763ee72c4126ea69249e25a6c214f8196e583484955fcdc5110c6'
 STAGE='3ef00fdd9bc32b279e8877e6d786f2c57bf50c026577ec74da56af0a8e2c04c6'
-SMOKE='f41a7544fba32b5e77e834b81875f4a35405b56e80be7a6f7345d978ce8f2eac'
+SMOKE='171428753ade455924fee73a4cdb94894e6d5f1f92bb9fdaf4ce4e75f3f5d817'
 SCAFFOLD_PIN='b057a3494eb49ffbc070aa9057ed0ad4a9ee4adbd992b564420e3ad4752b5b42'
 CHECKPOINT='9d10e2e93f21c5758d8452a9bded1a6c24b5891d'
 SOURCE_BRANCH='step05-v2-base-path-recovery'
@@ -159,7 +159,7 @@ def recipe(packet,approved):
         '< deployment/four-role/v2-custom-base-smoke.mjs\n')
     return {'source':{'gitSource':{'url':GIT_URL,'revision':source}},
             'steps':[{'id':'v2-acquire-pinned-base-inputs','name':b['bootstrapImage'],'script':stage_script,'timeout':'540s'},
-                     {'id':'v2-offline-base-and-smoke','name':b['workerImage'],'script':build_script,'timeout':'4740s'}],
+                     {'id':'v2-offline-base-and-smoke','name':b['workerImage'],'script':build_script,'timeout':str(b['offlineStepTimeoutSeconds'])+'s'}],
             'images':[output],'serviceAccount':'projects/oldx-staging/serviceAccounts/'+b['serviceAccount'],
             'options':{'machineType':b['machineType'],'diskSizeGb':str(b['diskSizeGb']),
                        'logging':b['logging'],'requestedVerifyOption':b['requestedVerifyOption'],
@@ -199,7 +199,6 @@ def preflight(a3v,transport,scoped,request):
 
 def main(args):
     phase='APPROVAL'
-    write=None
     try:
         common,a3v,scope,helper,files=load()
         if len(args)==3 and args[0]=='--render-request':
@@ -210,48 +209,8 @@ def main(args):
                                    'nodeSource':closure['node']['sourcePath']})
             print(common['sha'](helper['encode'](request)))
             return 0
-        approval_pin=common['flags'](args,APPROVAL)
-        phase='PACKET'
-        packet,closure=artifacts(common,helper['decode'])
-        phase='APPROVAL'
-        approved=approval(approval_pin,common,helper,files)
-        request=recipe(packet,{**approved,'nodeSource':closure['node']['sourcePath']})
-        request_raw=helper['encode'](request)
-        require(common['sha'](request_raw)==approved['recipeSha256'],'REQUEST_PIN')
-        directory=STATE/('oldx-step05-v2-base-only-'+packet['inputs']['deployment/four-role/v2-custom-base-closure.json'])
-        require(not os.path.lexists(directory),'ONE_SHOT_ALREADY_CLAIMED')
-        phase='NODE_SECURITY'
-        public=a3v['HTTP']('')
-        node_security(common,public,closure,approved)
-        phase='DEBIAN_SECURITY'
-        debian_security(common,public)
-        phase='AUTHORITY'
-        token=helper['access_token']()
-        transport=a3v['HTTP'](token)
-        preflight(a3v,transport,scope['transport'](helper,token),request)
-        common['fresh'](approved)
-        phase='CLAIM'
-        os.umask(0o077)
-        write=common['journal'](directory,files,{'approvalSha256':approval_pin,'packetSha256':PACKET})
-        a3v['save'](directory/'exact-request.json',request_raw)
-        phase='SUBMIT'
-        write('BUILD_INTENT',requestSha256=approved['recipeSha256'])
-        status,operation=transport.json('POST','cloudbuild.googleapis.com',BUILD_PATH,request_raw,timeout=15)
-        write('BUILD_HTTP',status=status)
-        require(status in (200,201,202),'BUILD_ACK_UNCERTAIN')
-        job=a3v['build_id'](operation)
-        require(operation.get('metadata',{}).get('build',{}).get('status','QUEUED') in
-                ('PENDING','QUEUED','WORKING','SUCCESS'),'BUILD_ACK_STATE')
-        write('BUILD_ACCEPTED',buildId=job,operationName=operation['name'],publicationVerified=False,
-              provenanceVerified=False,scanVerified=False,productEnabled=False,productionEnabled=False)
-        print('V2_BASE_ACCEPTED_PENDING_INDEPENDENT_VERIFICATION')
-        return 0
+        require(False,'SUPERSEDED_USE_FINAL_APPROVAL_LAUNCHER')
     except Exception:
-        if write:
-            try:
-                write('HOLD',phase=phase)
-            except Exception:
-                pass
         print('V2_BASE_HOLD_PHASE='+phase,file=sys.stderr)
         return 1
 

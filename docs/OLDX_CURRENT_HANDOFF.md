@@ -1,5 +1,45 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — observed Reader markers and four-role local continuation
+
+**Four-image acceptance HOLD. Product and Production OFF.** Reader diagnostic complete for digest `sha256:4f66f2373e879754b32c149eaf7ac7d6e37a113e8326ace5f36e4518f0842cad`, archive SHA-256 `d47c34b0a7d017c160c1ccb6bcfd2e486ca27eaa3f5ef17ae2f374c6a1e3a2f2`. Reader has 97 layers, including the two inherited layers. The exact inherited marker is in layer 1. The 12 observed app opaque markers are at layers 2, 5, 7, 10, 11, 16, 17, 19, 22, 39, 90 and 93. They target directories in the frozen Reader COPY recipe and each is a zero-byte regular member with UID/GID 65532 and mode 0755. Layer 96 contains four root-owned directories, `dev`, `etc`, `proc` and `sys`, and three empty opaque markers under `dev`, `proc` and `sys`. The diagnostic reported zero Reader role-link exceptions. [Consumed four-role checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7594843430)
+
+The continuation addresses both confirmed gates in one local pass. It reuses the root-private signed provenance checks and consumed build request, checks each cached image independently against its own exact manifest/config and ordered DiffIDs, and uses only that role's pinned Dockerfile to derive permitted COPY targets. The Reader marker/layer sequence is pinned to observed evidence. The other roles must independently satisfy the recipe and lower-layer checks. The archive SHA above identifies the owner's diagnostic export. Security binding uses authenticated member content and ordered DiffIDs so a different outer tar serialization supplies no new trust.
+
+- **Opaque markers.** Keep the inherited sequence and every inherited file/hash and symlink target exact. App markers must match the reviewed type, size, ownership and permissions and target a recipe directory. The verifier checks the lower overlay before applying the marker and rejects any hidden descendant, named deletion, replacement, link or out-of-scope path. Dependency-tree paths are available only in the two roles whose signed recipe copies that tree.
+- **Root entries.** The only permitted non-app shape is the exact observed seven-entry combination on the final nonempty layer when its OCI history matches the pinned, network-disabled role import-check instruction. It can add only empty root-owned mode-0755 directories and zero-byte root-owned mode-0755 opaque markers without extended attributes. For any lower directory it must preserve ownership, permissions, mtime and extended metadata exactly. The three opaque targets may hide no lower descendants. The `etc` directory has no opacity exception. The code saves observed root-layer metadata privately even when the gate fails. The supplied diagnostic did not establish marker ownership/permissions, inherited directory metadata equality or the exact history entry. These are enforced against each actual archive, and a mismatch remains HOLD.
+- **Inventory and scans.** Native inventory shares the same authenticated layer read. The existing archive identity check, file-to-SBOM reconciliation, locked Debian supplementation and pinned nonroot Grype scan remain in force. Grype must use an existing valid DB at most 48 hours old. The retained evidence confirmed no separate scanner or SBOM defect. The three focused archive-fixture tests passed for both gates and rejection of hidden descendants, marker scope or metadata drift, changed inherited files, unexpected root entries and wrong history. No actual scan or local role continuation ran in this workspace.
+
+### Exact owner approval and one continuation command
+
+Post the following exact approval in Issue #17 before running the command. It authorizes only the missing local inventory/SBOM/Grype work against the cached digests. Preserve both consumed verification directories and their evidence. The command binds the prior receipts and claims a new exclusive child `layer-continuation-7594843430`. It has no Build, pull, network, deployment, or signing path. A missing digest, changed receipt, stale database, material finding or layer mismatch remains HOLD. Share only sanitized summaries and exact blockers.
+
+```text
+APPROVE STEP05 ONE LOCAL FOUR-ROLE LAYER CONTINUATION
+checkpoint=7594843430
+buildId=307d4787-218f-48cf-98bc-7ff693b52c44
+requestSha256=71f90d95348c3a8602ecafc015fadd5c7c269965c21953ed787a170619987434
+verifierSha256=de83eee53d790ddcc2e9a916c2886941f8d62c81ec5366097803f205f6475213
+mediator=sha256:f5eb64df488e4238220f4ab0935e49461223cfa79153239560a8f7fa6b29808d
+backend=sha256:3a25e51de5e148308996a3fd215c16361b58638a87e5d6e3f2061737ce72efc4
+reader=sha256:4f66f2373e879754b32c149eaf7ac7d6e37a113e8326ace5f36e4518f0842cad
+gateway=sha256:d879d2f090df76ad6bf4ca910f447c2a991065fb7d1881033f782567a1fca08c
+scope=local-cached-image-inventory-sbom-and-grype-once-per-role
+```
+
+Run from the existing packet checkout on the protected Ubuntu host. Approval is recorded separately in Issue #17. The local command does not query GitHub.
+
+```bash
+sudo -- /usr/bin/python3 -IB -c '
+import hashlib, pathlib, sys
+path = pathlib.Path(sys.argv[1]).resolve(strict=True)
+raw = path.read_bytes()
+assert hashlib.sha256(raw).hexdigest() == "de83eee53d790ddcc2e9a916c2886941f8d62c81ec5366097803f205f6475213"
+sys.argv = [str(path), "--continue-local-layers-7594843430"]
+exec(compile(raw, str(path), "exec"), {"__file__": str(path), "__name__": "__main__"})
+' "$PWD/scripts/step05-v2-verify-four-role-build.py"
+```
+
 ## 10 Dec 2026 — consumed whiteout recovery, Reader diagnostic only
 
 **Four-image acceptance HOLD. Product and Production OFF.** All four roles passed the 30 inherited file/hash and symlink comparisons before `UNEXPECTED_WHITEOUT_SEQUENCE`. Neither the marker names nor their layer placement has been observed from the owner-local derivatives. The Docker socket and root-private journal deny access from this workspace. The earlier inherited-only assumption is incomplete. The verifier and all consumed markers remain unchanged. [Owner checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7594843430)

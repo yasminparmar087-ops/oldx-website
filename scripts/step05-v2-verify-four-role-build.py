@@ -7,7 +7,7 @@ import gzip
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import pwd
 import re
 import subprocess
@@ -28,6 +28,23 @@ ORDER = ('mediator', 'backend', 'reader', 'gateway')
 # Ordered markers in the authenticated Base layer prefix, applied by image_files.
 BASE_WHITEOUTS = ('nodejs/.wh..wh..opq',)
 RECOVERY = 'whiteout-recovery-7594520112'
+CONTINUATION = 'layer-continuation-7594843430'
+PREVIOUS_RECOVERY_PIN = 'ca34ed5b0db2f764441e779183604ff85729aa973a8e89ddfb96b2db8125b21f'
+READER_MARKERS = {
+    2:'app', 5:'app/features', 7:'app/features/marketplace', 10:'app/features/media',
+    11:'app/features/service-providers', 16:'app/features/shared', 17:'app/features/stores',
+    19:'app/functions', 22:'app/functions/staging-marketplace/four-role', 39:'app/scripts',
+    90:'app/deployment', 93:'app/deployment/four-role/reader',
+}
+DOCKERFILES = dict(zip(ORDER, (
+    '604e665e1fe56f63cfbca70d4e72a4bb0e3f3f9dffd4808255c297fec5bbea63',
+    '5ef0150b1d28596cab86c4a141993791c27bdb21f21bd14d9fbdcd4e3fa659f6',
+    '7437c64407c0da4481d4ea696f447db14af255dff5314446f64ff7626ae38a6b',
+    'ea2f8057dbf73d16b353499d74ee9d34f0595905bcd68e035ec3a7f039459363',
+)))
+ROOT_DIRS = {'dev','etc','proc','sys'}
+ROOT_OPAQUE = {'dev','proc','sys'}
+OPAQUE = '.wh..wh..opq'
 ORIGINAL_VERIFIER = '8981ab0e8fee2f35f1f8aa9586f2808b0355a30f64a337a857b095b504dd5f14'
 RECOVERY_DIGESTS = dict(zip(ORDER, (
     'sha256:f5eb64df488e4238220f4ab0935e49461223cfa79153239560a8f7fa6b29808d',
@@ -98,37 +115,136 @@ def config_bindings(manifest, config, base_manifest, base_config, role):
     return count
 
 
-def native_inventory(path, count, decode, safe_path, app_files):
+def role_recipe(role):
+    raw = (ASSETS/('Dockerfile.'+role)).read_bytes()
+    require(sha(raw) == DOCKERFILES[role], 'ROLE_DOCKERFILE_SOURCE_PIN')
+    lines = raw.decode().splitlines()
+    argv = ['/nodejs/bin/node','scripts/step05-four-role-image-import-check.mjs',role]
+    run = 'RUN --network=none ' + json.dumps(argv)
+    runtime = lines[max(i for i,line in enumerate(lines) if line.startswith('FROM '))+1:]
+    require(runtime.count(run) == 1 and runtime.count('WORKDIR /app') == 1, 'ROLE_SIGNED_RECIPE')
+    copies = {json.loads(line[line.index('['):])[1].lstrip('/')
+              for line in runtime if line.startswith('COPY ') and '[' in line}
+    require(copies and all(path.startswith('app/') for path in copies), 'ROLE_COPY_SCOPE')
+    deps = any(line.startswith('COPY --from=dependencies ') and line.endswith(' /app/node_modules')
+               for line in runtime)
+    directories = {str(parent) for path in copies for parent in PurePosixPath(path).parents if str(parent) != '.'}
+    if deps:
+        directories.add('app/node_modules')
+    return argv,copies,directories,deps
+
+
+def directory_metadata(member):
+    # Tar headers may carry permission bits with or without the directory type bit.
+    return (member.uid,member.gid,member.mode & 0o7777,member.mtime,
+            {key:value for key,value in member.pax_headers.items() if key not in ('path','mtime','atime','ctime')})
+
+
+def import_check_layer(config, argv):
+    history = [item for item in config['history'] if not item.get('empty_layer',False)]
+    require(len(history) == len(config['rootfs']['diff_ids']), 'ROLE_LAYER_HISTORY')
+    actual = history[-1]['created_by']
+    allowed = {'RUN '+' '.join(argv)+' # buildkit',
+               'RUN '+json.dumps(argv)+' # buildkit',
+               'RUN '+json.dumps(argv,separators=(',',':'))+' # buildkit'}
+    require(actual in allowed, 'FINAL_LAYER_NOT_SIGNED_IMPORT_CHECK')
+
+
+def layer_inventory(path, count, config, decode, safe_path, app_files, role, observations):
+    argv,copies,directories,deps = role_recipe(role)
+    prior = {}
     evidence = {}
-    with tarfile.open(path, 'r:') as archive:
+    all_markers = []
+    outside_layers = []
+    with tarfile.open(path, 'r') as archive:
         with archive.extractfile('manifest.json') as index:
             image, = decode(index.read())
-        for name in image['Layers'][count:]:
+        for number,name in enumerate(image['Layers']):
+            additions = {}
+            opaque = {}
+            outside = {}
+            inherited = number < count
             with archive.extractfile(name) as raw:
                 compressed = raw.read(2) == b'\x1f\x8b'
                 raw.seek(0)
                 with (gzip.GzipFile(fileobj=raw) if compressed else raw) as layer:
                     with tarfile.open(fileobj=layer, mode='r|') as members:
                         for member in members:
-                            path = safe_path(member.name)
-                            # Reject role-layer entries outside /app even if their final bytes match
-                            # inherited files. Such entries could change metadata or links.
-                            require(path.startswith('app/') or (path == 'app' and member.isdir()),
-                                    'ROLE_LAYER_PATH_SCOPE')
-                            if not member.isfile():
+                            name = safe_path(member.name)
+                            pos = PurePosixPath(name)
+                            parent = str(pos.parent)
+                            if pos.name.startswith('.wh.'):
+                                require(parent not in opaque, 'ROLE_LAYER_DUPLICATE_ENTRY')
+                                require(pos.name == OPAQUE and member.isfile() and member.size == 0,
+                                        'ROLE_WHITEOUT_TYPE')
+                                opaque[parent] = member
+                                all_markers.append({'layer':number,'path':name})
                                 continue
-                            if path not in app_files:
+                            require(name not in additions, 'ROLE_LAYER_DUPLICATE_ENTRY')
+                            additions[name] = directory_metadata(member) if member.isdir() else None
+                            if inherited:
                                 continue
-                            with members.extractfile(member) as data:
-                                magic = data.read(4)
-                                if magic.startswith(b'MZ') or magic in (b'\x7fELF', b'\x00asm', b'\xfe\xed\xfa\xcf',
-                                             b'\xcf\xfa\xed\xfe') or re.search(r'\.(?:node|so(?:\.[\w.]+)?|dll|dylib|wasm|a|exe)$', path):
-                                    digest = hashlib.sha256(magic)
-                                    while chunk := data.read(1024 * 1024):
-                                        digest.update(chunk)
-                                    if ('sha256', digest.hexdigest()) == app_files[path]:
-                                        evidence[path] = {'magic': magic.hex(), 'sha256': digest.hexdigest()}
-    return evidence
+                            in_deps = deps and name.startswith('app/node_modules/')
+                            if not (name.startswith('app/') or name == 'app'):
+                                require(member.isdir() and name in ROOT_DIRS, 'ROLE_LAYER_PATH_SCOPE')
+                                outside[name] = additions[name]
+                                continue
+                            require((member.isdir() and (name in directories or in_deps))
+                                    or ((member.isfile() or member.issym()) and (name in copies or in_deps)),
+                                    'ROLE_RECIPE_PATH_SCOPE')
+                            require(name not in prior or (prior[name] is not None and member.isdir()),
+                                    'ROLE_LAYER_REPLACEMENT')
+                            if member.isfile() and name in app_files:
+                                with members.extractfile(member) as data:
+                                    magic = data.read(4)
+                                    if magic.startswith(b'MZ') or magic in (b'\x7fELF', b'\x00asm', b'\xfe\xed\xfa\xcf',
+                                             b'\xcf\xfa\xed\xfe') or re.search(r'\.(?:node|so(?:\.[\w.]+)?|dll|dylib|wasm|a|exe)$', name):
+                                        hashed = hashlib.sha256(magic)
+                                        while chunk := data.read(1024*1024):
+                                            hashed.update(chunk)
+                                        if ('sha256',hashed.hexdigest()) == app_files[name]:
+                                            evidence[name] = {'magic':magic.hex(),'sha256':hashed.hexdigest()}
+            if inherited:
+                for target in opaque:
+                    prior = {key:value for key,value in prior.items() if not key.startswith(target+'/')}
+            else:
+                outside_targets = set(opaque)-{key for key in opaque if key == 'app' or key.startswith('app/')}
+                if outside or outside_targets:
+                    observations['rootLayer'] = {'layer':number,'directories':outside,
+                        'lowerDirectories':{key:prior[key] for key in outside if key in prior},
+                        'markers':{key:directory_metadata(opaque[key]) for key in sorted(outside_targets)}}
+                    require(number == len(image['Layers'])-1 and set(outside) == ROOT_DIRS
+                            and outside_targets == ROOT_OPAQUE, 'ROLE_LAYER_PATH_SCOPE')
+                    import_check_layer(config,argv)
+                    for key,metadata in outside.items():
+                        require(metadata[:3] == (0,0,0o755) and not metadata[4], 'ROOT_DIRECTORY_METADATA')
+                        before = prior.get(key)
+                        if key in prior:
+                            require(before == metadata, 'INHERITED_DIRECTORY_METADATA_CHANGED')
+                        else:
+                            require(not any(path.startswith(key+'/') for path in prior), 'ROOT_DIRECTORY_NOT_EMPTY')
+                    outside_layers.append(number)
+                for target,marker in opaque.items():
+                    root_marker = target in outside_targets
+                    if root_marker:
+                        require(marker.uid == marker.gid == 0 and marker.mode & 0o7777 == 0o755,
+                                'ROOT_OPAQUE_METADATA')
+                    else:
+                        require((target in directories or (deps and target.startswith('app/node_modules/')))
+                                and marker.uid == marker.gid == 65532 and marker.mode & 0o7777 == 0o755,
+                                'APP_OPAQUE_SCOPE_OR_METADATA')
+                    require(not (set(marker.pax_headers)-{'path','mtime','atime','ctime'})
+                            and additions.get(target,prior.get(target)) is not None, 'OPAQUE_TARGET_NOT_DIRECTORY')
+                    require(not any(key.startswith(target+'/') for key in prior), 'OPAQUE_HIDES_LOWER_ENTRY')
+            prior.update(additions)
+    inherited_markers = [item['path'] for item in all_markers if item['layer'] < count]
+    require(tuple(inherited_markers) == BASE_WHITEOUTS, 'UNEXPECTED_INHERITED_WHITEOUTS')
+    if role == 'reader':
+        expected = [{'layer':layer,'path':target+'/'+OPAQUE} for layer,target in READER_MARKERS.items()]
+        actual = [item for item in all_markers if count <= item['layer'] and item['path'].startswith('app/')]
+        require(len(image['Layers']) == 97 and actual == expected and outside_layers == [96],
+                'READER_DIAGNOSTIC_SHAPE_CHANGED')
+    return evidence,all_markers,outside_layers
 
 
 def collect_role(role, tag, digest, ctx, directory):
@@ -175,10 +291,8 @@ def collect_role(role, tag, digest, ctx, directory):
     return inventory_and_scan(role, reference, digest, manifest_raw, ctx, directory)
 
 
-def inherited_inventory(files, whiteouts, base_files):
+def inherited_inventory(files, base_files):
     require(all(files.get(path) == entry for path, entry in base_files.items()), 'BASE_FILES_CHANGED')
-    # The raw layer descriptors and archive DiffIDs already authenticated this exact prefix.
-    require(tuple(whiteouts) == BASE_WHITEOUTS, 'UNEXPECTED_WHITEOUT_SEQUENCE')
 
 
 def inventory_and_scan(role, reference, digest, manifest_raw, ctx, directory, *, retained_config=None):
@@ -210,11 +324,18 @@ def inventory_and_scan(role, reference, digest, manifest_raw, ctx, directory, *,
         count = config_bindings(manifest, decode(config_raw), ctx['base_manifest'], ctx['base_config'], role)
         files, whiteouts = reconciler['image_files'](archive, decode, c['safe_path'])
         base_files = ctx['base_files']
-        inherited_inventory(files, whiteouts, base_files)
+        inherited_inventory(files, base_files)
         app = {path: entry for path, entry in files.items() if path not in base_files}
         require(app and all(path.startswith('app/') for path in app), 'ROLE_FILE_SCOPE')
         base_proof = ctx['base_proof']
-        native = native_inventory(archive, count, decode, c['safe_path'], app)
+        observations = {}
+        try:
+            native,markers,root_layers = layer_inventory(
+                archive,count,decode(config_raw),decode,c['safe_path'],app,role,observations)
+        finally:
+            if observations:
+                save(directory/'root-layer-evidence.json',encoded(observations))
+        require(whiteouts == [item['path'] for item in markers], 'WHITEOUT_REPLAY_DIVERGED')
         for path, (kind, value) in app.items():
             if kind == 'symlink':
                 target = os.path.normpath(str(Path(path).parent / value))
@@ -224,7 +345,7 @@ def inventory_and_scan(role, reference, digest, manifest_raw, ctx, directory, *,
         context_sha, = re.findall(r"assert.equal\(hash\(bytes\),'([a-f0-9]{64})'\);", role_step['script'])
         require(app.get(context_path) == ('sha256', context_sha), 'PACKAGED_CONTEXT_PIN')
         save(directory/'file-inventory.json', encoded({'inheritedFiles': len(base_files),
-                                                        'inheritedWhiteouts': whiteouts, 'added': app,
+                                                        'layerWhiteouts': markers, 'rootDirectoryLayers': root_layers, 'added': app,
                                                         'nativeOrWasm': native, 'archiveSha256': archive_sha}))
         os.chown(archive, 0, user.pw_gid)
         archive.chmod(0o440)
@@ -338,9 +459,24 @@ def recovery_inputs(context, signed):
 def recover_local(context, signed):
     h, decode = context['h'], context['p']['decode']
     save = h['save']
-    target = OUT/RECOVERY
+    target = OUT/CONTINUATION
     require(not os.path.lexists(target), 'WHITEOUT_RECOVERY_ALREADY_CLAIMED')
     rows, bindings = recovery_inputs(context, signed)
+    p = context['p']
+    consumed = OUT/RECOVERY
+    previous = p['bounded_read'](consumed/'summary.json',LIMIT,private=True)
+    require(p['decode'](previous) == {
+        'buildId':JOB,'requestSha256':REQUEST,'technicalReviewRequired':True,
+        'productEnabled':False,'productionEnabled':False,'roles':{
+            role:{'digest':digest,'hold':'UNEXPECTED_WHITEOUT_SEQUENCE'} for role,digest in RECOVERY_DIGESTS.items()
+        }}, 'SECOND_WHITEOUT_CHECKPOINT')
+    require(p['decode'](p['bounded_read'](consumed/'retained-evidence-bindings.json',LIMIT,private=True)) == {
+        'buildId':JOB,'requestSha256':REQUEST,'checkpoint':'7594520112',
+        'mechanismSha256':PREVIOUS_RECOVERY_PIN,**bindings,
+    },'SECOND_WHITEOUT_EVIDENCE_BINDING')
+    require(not any(os.path.lexists(consumed/role/file) for role in ORDER for file in
+                ('file-inventory.json','syft.json','grype-input.json','grype.json')), 'CONTINUATION_SCAN_SCOPE')
+    bindings['consumedRecoverySummarySha256'] = sha(previous)
     with ExitStack() as stack:
         scanning = scanner_context(stack,h,decode)
         empty = stack.enter_context(tempfile.TemporaryDirectory(prefix='oldx-v2-role-local-',dir='/root'))
@@ -349,7 +485,7 @@ def recover_local(context, signed):
         context = {**scanning,**context,'env':env}
         target.mkdir(mode=0o700)
         save(target/'retained-evidence-bindings.json',encoded({'buildId':JOB,'requestSha256':REQUEST,
-             'checkpoint':'7594520112','mechanismSha256':sha(Path(__file__).read_bytes()),**bindings}))
+             'checkpoint':'7594843430','mechanismSha256':sha(Path(__file__).read_bytes()),**bindings}))
         parent = os.open(OUT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         try:
             os.fsync(parent)
@@ -379,7 +515,7 @@ def main(args):
     if args == ['--print-approval']:
         print(approval_body(mechanism))
         return 0
-    recovery = args == ['--recover-local-whiteout-7594520112']
+    recovery = args == ['--continue-local-layers-7594843430']
     require(os.geteuid() == 0 and not sys.flags.optimize and len(args) == 1
             and (recovery or re.fullmatch(r'--approval-comment=[0-9]{10,16}', args[0])), 'OWNER_APPROVAL_REQUIRED')
     os.umask(0o077)

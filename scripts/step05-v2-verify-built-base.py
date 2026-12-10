@@ -13,6 +13,7 @@ import runpy
 import stat
 import subprocess
 import tarfile
+from urllib.parse import quote, urlencode
 
 ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/'deployment/four-role'
@@ -208,6 +209,55 @@ def verify_scans(policy,sbom_raw,grype_raw,reference,config_id,now,*,archive_rec
             'UNRESOLVED_FINDING')
 
 
+def supplemented_scan_sbom(policy,original,record,closure):
+    document=policy['decode'](original)
+    require(record['sbomSha256']==policy['digest'](original),'SUPPLEMENT_ORIGINAL_SBOM')
+    packages=record['packages']
+    rows=record['files']
+    owned={row['source'] for row in rows if row['source'] in closure['runtimePackages']}
+    require(owned==set(packages) and owned and closure['stable']['codename']=='trixie',
+            'SUPPLEMENT_PACKAGE_COVERAGE')
+    known={(entry['name'],entry['version']) for entry in document['artifacts'] if entry['type']=='deb'}
+    ids={entry['id'] for entry in document['artifacts']}
+    new=[]
+    for name,control in sorted(packages.items()):
+        pin=closure['packages'][name]
+        version=pin['Version']
+        require(control['debSha256']==pin['SHA256'] and control['version']==version
+                and control['architecture']==pin['Architecture']
+                and re.fullmatch(r'[a-z0-9+.-]+',control['source'])
+                and re.fullmatch(r'[a-zA-Z0-9.+:~_-]+',control['sourceVersion']),'SUPPLEMENT_PACKAGE_PIN')
+        if (name,version) in known:
+            continue
+        files=[row for row in rows if row['source']==name]
+        identifier=hashlib.sha256(('step05-deb:'+pin['SHA256']).encode()).hexdigest()[:16]
+        require(identifier not in ids,'SUPPLEMENT_PACKAGE_ID')
+        ids.add(identifier)
+        qualifiers=urlencode({'arch':pin['Architecture'],'distro':'debian-13'},quote_via=quote)
+        entries=[]
+        for row in files:
+            entry={'path':row['path'],'isConfigFile':False}
+            if row['kind']=='sha256':
+                entry['digest']={'algorithm':'sha256','value':row['value']}
+            entries.append(entry)
+        new.append({'id':identifier,'name':name,'version':version,'type':'deb',
+                    'foundBy':'step05-authenticated-debian-file-ownership','language':'','licenses':[],'cpes':[],
+                    'locations':[{'path':row['path'],'accessPath':row['path']} for row in files],
+                    'purl':f'pkg:deb/debian/{name}@{quote(version,safe="")}?{qualifiers}',
+                    'metadataType':'dpkg-archive-entry','metadata':{
+                        'package':name,'source':control['source'],'sourceVersion':control['sourceVersion'],
+                        'architecture':pin['Architecture'],'version':version,'files':entries}})
+    if not new:
+        return original,[]
+    distro={'id':'debian','versionID':'13','versionCodename':'trixie'}
+    require(document.get('distro') in ({},distro),'SUPPLEMENT_DISTRO_CONFLICT')
+    # Record Debian context from the reviewed lock. Raw Syft and its original source/distro fields are retained separately.
+    corrected={**document,'distro':distro,'artifacts':[ *document['artifacts'],*new ]}
+    raw=(json.dumps(corrected,sort_keys=True,separators=(',',':'))+'\n').encode()
+    return raw,[row['name'] for row in new]
+
+
+
 def owner_receipt_fields(policy,load,approval_pin,key_pin,ack_pin,build,request_sha,reference):
     sha,decode=policy['digest'],policy['decode']
     approval_raw=load('owner-verification-approval.json',16384)
@@ -328,7 +378,37 @@ def main():
                                   env={'PATH':'/usr/bin:/bin','OPENSSL_CONF':'/dev/null','LC_ALL':'C'})
             require(result.returncode==0,'RECEIPT_SIGNATURE_INVALID')
         phase='MATERIAL_AND_SCAN_RECEIPT'
-        sbom,grype=load('syft.json',32*1024*1024),load('grype.json',32*1024*1024)
+        sbom=load('syft.json',32*1024*1024)
+        scan_sbom=sbom
+        grype=load('grype.json',32*1024*1024)
+        archive_record,archive_sha=None,None
+        archive_path=args.private_evidence_dir/'image.tar'
+        if os.path.lexists(archive_path) or os.path.lexists(args.private_evidence_dir/'scanner-archive.json'):
+            _,archive_sha=archive_custody(archive_path,config_id,decode)
+            archive_record=decode(load('scanner-archive.json',16384))
+        corrected_path=args.private_evidence_dir/'corrected-sbom.json'
+        corrected_scan_path=args.private_evidence_dir/'corrected-grype.json'
+        corrected_present=os.path.lexists(corrected_path) or os.path.lexists(corrected_scan_path)
+        if owner_fields and build['id']==OWNER_BUILD:
+            require(archive_record is not None,'SUPPLEMENT_REVIEW_SCOPE')
+            record=decode(load('sbom-reconciliation.json'))
+            require(record['child']==reference and record['archiveSha256']==archive_sha
+                    and record['classification']=='AUTHENTICATED_IMMUTABLE_IMAGE_FILE_SET'
+                    and record['fileDigestsMatched'] is True,'SUPPLEMENT_RECONCILIATION_SCOPE')
+            archive_scan_input(policy,sbom,reference,config_id,archive_record,archive_sha)
+            expected_sbom,added=supplemented_scan_sbom(policy,sbom,record,closure)
+            require(added==record['supplementedPackages'] and bool(added)==corrected_present
+                    and sha(expected_sbom)==record['grypeInputSbomSha256'],'SUPPLEMENTED_SBOM_PIN')
+            if added:
+                scan_sbom=load('corrected-sbom.json',32*1024*1024)
+                require(scan_sbom==expected_sbom,'SUPPLEMENTED_SBOM_BYTES')
+                archive_record={**archive_record,'sbomSha256':sha(scan_sbom)}
+                grype=load('corrected-grype.json',32*1024*1024)
+                distro=decode(grype)['distro']
+                require(distro['name'].lower()=='debian' and str(distro['version'])=='13',
+                        'CORRECTED_GRYPE_DISTRO')
+        else:
+            require(not corrected_present,'SUPPLEMENT_REVIEW_SCOPE')
         materials=load('materials.json')
         labels=decode(load('config.json'))['config']['Labels']
         require(labels.get('org.oldx.step05.materials.sha256')==sha(materials)
@@ -342,16 +422,12 @@ def main():
         require(signed=={**owner_fields,'schema':schema,'checkedAt':signed['checkedAt'],
                          'buildId':build['id'],'child':reference,'configSha256':config_id,
                          'requestSha256':sha(request_raw),'materialsSha256':sha(materials),
-                         'sbomSha256':sha(sbom),'grypeInputSbomSha256':sha(sbom),'grypeSha256':sha(grype),'syftToolSha256':SYFT_SHA,
+                         'sbomSha256':sha(sbom),'grypeInputSbomSha256':sha(scan_sbom),'grypeSha256':sha(grype),'syftToolSha256':SYFT_SHA,
                          'grypeToolSha256':GRYPE_SHA,'downloadedDigestVerified':True,'runtimeLinkageVerified':True,
                          'tlsPositiveAndNegativeVerified':True,'fileOwnershipAndSbomReconciled':True}
                 and timedelta(0)<=now-observed<=timedelta(hours=24),'VERIFICATION_RECEIPT_SCOPE')
-        archive_record,archive_sha=None,None
-        archive_path=args.private_evidence_dir/'image.tar'
-        if os.path.lexists(archive_path) or os.path.lexists(args.private_evidence_dir/'scanner-archive.json'):
-            _,archive_sha=archive_custody(archive_path,config_id,decode)
-            archive_record=decode(load('scanner-archive.json',16384))
-        verify_scans(policy,sbom,grype,reference,config_id,now,archive_record=archive_record,archive_sha=archive_sha)
+        verify_scans(policy,scan_sbom,grype,reference,config_id,now,
+                     archive_record=archive_record,archive_sha=archive_sha)
     except Exception:
         print('V2_BASE_VERIFICATION_HOLD_PHASE='+phase)
         return 1

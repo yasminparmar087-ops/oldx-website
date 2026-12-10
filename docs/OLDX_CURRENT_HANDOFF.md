@@ -1,6 +1,29 @@
 # OLDX — Current Chat Handoff / Start Here
 
-## 10 Dec 2026 — Step05 local digest custody recovery
+## 10 Dec 2026 — Step05 immutable runtime reconciliation and corrected scan
+
+The owner verified provenance, manifest/config and materials, ELF, nonroot runtime and positive/negative TLS. The original Grype run found zero matches on three Syft entries and stopped at `RUNTIME_FILE_SET` before either PAB read. Preserve the original collection and local digest recovery directories and all raw files. [Owner recovery checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7588723435)
+
+The retained image archive authenticated to the exact config and ordered layer digests. Applying its two layers, including the opaque marker at `nodejs/.wh..wh..opq`, produced **30 immutable files and symlinks**. The signed assembly recipe and authenticated Debian members account for all 30. The original Syft file digests matched with no archive-only or recipe-only entries. The archive contains none of `/etc/hostname`, `/etc/hosts` or `/etc/resolv.conf`. The original transient Docker export was discarded, so the exact names of its extra paths cannot be recovered from this checkpoint. The recovery compares the immutable layers directly and applies no path exclusions. A focused test confirmed that a real `/etc/hosts` shipped in a layer would remain in the inventory.
+
+Authenticated locked Debian bytes bind shipped files to **eight** binary packages: `ca-certificates`, `libatomic1`, `libc6`, `libgcc-s1`, `libssl3t64`, `libstdc++6`, `libzstd1`, and `zlib1g`. The original ELF-note entries for `gcc-14` and `libzstd` and the Node binary entry remain in the raw Syft output and the corrected input. They supply no exact binary package ownership for those eight. The derived SBOM adds one archive-backed entry per missing binary, with Debian 13 context from the lock, exact package/source versions, and the shipped paths and file digests. The corrected Grype input SHA-256 is `9e21aa7fcb13d3daa696a7f1490790962e0185857aef96377ba6841f23ec0fbd`. No new Grype result exists yet. Two focused offline tests passed for overlay semantics and authenticated supplementation with raw source preservation. [Syft Debian package format](https://raw.githubusercontent.com/anchore/syft/v1.57.1/syft/pkg/dpkg.go) · [Grype upstream-package and distribution handling](https://oss.anchore.com/docs/architecture/grype/)
+
+Run the one hash-verified command from the packet checkout on the existing authorized Ubuntu host. It reads the private retained checkpoint, reuses the verified local public package cache if present, and checks the bytes against the locked hashes. It uses the existing pinned Grype, nonroot `bajuto-dev` database no more than 48 hours old, and scoped owner SDK for the two unconsumed audit reads. It creates one exclusive `runtime-file-set-recovery-7588723435` child for the retained copies and new evidence.
+
+```bash
+(
+  set -eu
+  printf '%s  %s\n' \
+    96f20056cd536691672c79d144c5247c4a0699f54817c7337a2b9219b73bbff9 \
+    scripts/step05-v2-reconcile-final-base.py | sha256sum --check --strict -
+  sudo -- /usr/bin/python3 -B "$PWD/scripts/step05-v2-reconcile-final-base.py"
+)
+```
+
+The command does no Build, tag, manifest or provenance read, Docker operation, Syft rerun, runtime test, or signing. It scans `corrected-sbom.json` once and retains `corrected-grype.json` separately. A blocking finding holds the batch under the existing approval. If the corrected scan clears, it performs at most one bounded read for each still-unconsumed PAB action. Unavailable or uncorrelated evidence remains HOLD. Keep the raw bundle private and share only the sanitized JSON for ChatGPT review. In the later signed record, `sbomSha256` refers to the original Syft bytes and `grypeInputSbomSha256` and `grypeSha256` refer to the corrected input/output. The final verifier checks this distinction and the owner still approves the exact final record hash and separate signing invocation. Product and Production OFF.
+
+
+## 10 Dec 2026 — historical Step05 local digest custody recovery
 
 The owner confirmed that the Docker image ID equals the approved manifest digest and that the exact RepoDigest and linux/amd64 platform match. The local manifest descriptor also matches the approved media type and 740-byte size. The collector stopped at `LOCAL_DIGEST_CUSTODY` after collecting the private Build, tag, manifest and provenance and downloading the image. The original collection marker is consumed. [Owner diagnosis and bounded continuation](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7588355841)
 
@@ -8,7 +31,7 @@ Offline review of the retained bytes passed the exact Build ID, successful statu
 
 The collector accepts classic config-ID and manifest-ID semantics. Either requires one exact RepoDigest and linux/amd64. Manifest-ID additionally requires the exact digest, media type and size in the local descriptor. It saves by the already downloaded digest reference. The archive’s raw config must hash to `sha256:ae42088a109cae993713a5fe4f264a1433fbc83f6ddedb9e1ec37b5ffaba15df` and match the manifest size. Every ordered uncompressed layer must match the authenticated config diff IDs before the archive is handed to nonroot Syft. Runtime continues against the same digest with pulling disabled, and the raw archive SBOM stays bound to the verified image/config for Grype. Focused regressions passed for both ID forms, rejected descriptors, config and layer mismatches, and truthful scanner source. The managed workspace cannot inspect or save the owner-daemon image, so actual archive, runtime, TLS and scanner results remain pending.
 
-After owner review of this exact mechanism, run only the recovery command on the same Ubuntu host from this packet checkout:
+The owner ran this historical recovery. The runtime reconciliation command above uses its retained checkpoint.
 
 ```bash
 (
@@ -106,7 +129,7 @@ Fill the exact private approval record below using the observed or approved dige
 }
 ```
 
-Use `owner-verification-approval.json` for that record. Produce `verification.json` using the existing verifier's receipt fields (actual UTC `checkedAt`, build and digest reference, config/request/materials/SBOM/Grype and pinned tool hashes, and the four evidence-backed result flags). Use schema `bajuto.step05.v2.base.owner-automated-verification.v1` and add exactly `verificationModel` equal to the approved policy, `ownerApprovalSha256`, `evidenceReviewSha256`, and `independentThirdPartyVerification=false`. Verify both `sbomSha256` and `grypeInputSbomSha256` equal the exact scanned Syft bytes. [Exact receipt schema and verifier](../scripts/step05-v2-verify-built-base.py)
+Use `owner-verification-approval.json` for that record. Produce `verification.json` using the existing verifier's receipt fields (actual UTC `checkedAt`, build and digest reference, config/request/materials/SBOM/Grype and pinned tool hashes, and the four evidence-backed result flags). Use schema `bajuto.step05.v2.base.owner-automated-verification.v1` and add exactly `verificationModel` equal to the approved policy, `ownerApprovalSha256`, `evidenceReviewSha256`, and `independentThirdPartyVerification=false`. Bind `sbomSha256` to the original Syft bytes and `grypeInputSbomSha256` to the exact corrected SBOM that Grype scanned. [Exact receipt schema and verifier](../scripts/step05-v2-verify-built-base.py)
 
 The consolidated local signing and verification command below is for the designated nonroot account after actual evidence review and exact approval. Set `EVIDENCE` to the private directory with mode 0700, containing the existing build and journal copies, owner review records, `verification.json`, and a mode-0600 copy of `owner-verifier.pem`. Set `OWNER_KEY_DIR` and the three approved SHA-256 values from the decision. Keep evidence files mode 0600.
 
@@ -124,7 +147,7 @@ The consolidated local signing and verification command below is for the designa
   esac
   test "$(head -n 1 -- "$OWNER_KEY_DIR/receipt-key.pem")" = '-----BEGIN ENCRYPTED PRIVATE KEY-----'
   printf '%s  %s\n' \
-    77f537cfd5e6b21e89c659180df251150295a677cc15acd79169903864d768ff scripts/step05-v2-verify-built-base.py \
+    f84f76ba5d927043958d41ba569e3330e9e4b2d62b25b2bf066c980f59f5c268 scripts/step05-v2-verify-built-base.py \
     "${APPROVED_PEM_SHA256:?}" "$EVIDENCE/owner-verifier.pem" \
     "${APPROVED_OWNER_RECORD_SHA256:?}" "$EVIDENCE/owner-verification-approval.json" \
     "${APPROVED_BUILD_ACK_SHA256:?}" "$EVIDENCE/004-BUILD_ACCEPTED.json" |

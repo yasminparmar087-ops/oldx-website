@@ -252,9 +252,39 @@ def read_recovery_bundle(fd,uid):
 
 
 
+def audit(build,summary,decode,evidence,put,sdk,sdk_env):
+    start, finish = (utc(build[field]).isoformat() for field in ('createTime','finishTime'))
+    elapsed = (utc(finish) - utc(start)).total_seconds()
+    require(0 < elapsed <= 11400, 'BOUNDED_AUDIT_WINDOW')
+    for kind in METHODS:
+        try:
+            raw = evidence(sdk + ['logging','read',audit_filter(kind,start,finish),'--limit=11','--format=json'],
+                           sdk_env, kind + '-audit.json', 60)
+            rows = decode(raw)
+            require(isinstance(rows, list) and len(rows) <= 10, 'AUDIT_LIMIT_OR_FORMAT')
+            matches=[row for row in rows if attributable(kind,row,start,finish)]
+            summary['audit'][kind]={'rows':len(rows),'sha256':sha(raw),'matchingBuildEvents':len(matches),
+                                   'disposition':'ATTRIBUTED_PENDING_AI_REVIEW' if matches
+                                   else 'HOLD_EXACT_BUILD_CORRELATION_UNVERIFIED'}
+            if matches:
+                token=kind=='token'
+                summary['audit'][kind]['reviewEvents']=[
+                    {'eventIdSha256':sha(row['insertId'].encode()),'timestamp':utc(row['timestamp']).isoformat(),
+                     'method':row['protoPayload']['methodName'],'actor':AGENT,
+                     'buildId':BUILD,'child':REFERENCE} for row in matches]
+                put(kind+'-attribution.json',{
+                    'buildId':BUILD,'child':REFERENCE,'actor':AGENT,
+                    'target':build['serviceAccount'] if token else 'projects/oldx-staging',
+                    'permission':'iam.serviceAccounts.getAccessToken' if token else 'containeranalysis.occurrences.create',
+                    'disposition':'ATTRIBUTED_SUCCESS','auditEvidenceSha256':sha(raw),
+                })
+        except Exception:
+            summary['audit'][kind] = {'disposition':'HOLD_READ_UNAVAILABLE_OR_BOUND_EXCEEDED'}
+
+
 def collect(args, summary, resources):
     verifier = pinned('scripts/step05-v2-verify-built-base.py',
-                      '77f537cfd5e6b21e89c659180df251150295a677cc15acd79169903864d768ff')
+                      'f84f76ba5d927043958d41ba569e3330e9e4b2d62b25b2bf066c980f59f5c268')
     helper = pinned('scripts/step05-a3v-post-build.py', verifier['SCANNER_CUSTODY_PIN'])
     policy = pinned('scripts/step05-a3v-managed-provenance.py', verifier['REUSE_PIN'])
     launcher = pinned('scripts/step05-v2-base-final-once.py', verifier['BUILD_LAUNCHER_PIN'])
@@ -371,35 +401,6 @@ def collect(args, summary, resources):
     def evidence(command, env, name, timeout):
         return helper['evidence_call'](command, env, work / name, timeout)
 
-    def audit(build):
-        start, finish = (utc(build[field]).isoformat() for field in ('createTime','finishTime'))
-        elapsed = (utc(finish) - utc(start)).total_seconds()
-        require(0 < elapsed <= 11400, 'BOUNDED_AUDIT_WINDOW')
-        for kind in METHODS:
-            try:
-                raw = evidence(sdk + ['logging','read',audit_filter(kind,start,finish),'--limit=11','--format=json'],
-                               sdk_env, kind + '-audit.json', 60)
-                rows = decode(raw)
-                require(isinstance(rows, list) and len(rows) <= 10, 'AUDIT_LIMIT_OR_FORMAT')
-                matches=[row for row in rows if attributable(kind,row,start,finish)]
-                summary['audit'][kind]={'rows':len(rows),'sha256':sha(raw),'matchingBuildEvents':len(matches),
-                                       'disposition':'ATTRIBUTED_PENDING_AI_REVIEW' if matches
-                                       else 'HOLD_EXACT_BUILD_CORRELATION_UNVERIFIED'}
-                if matches:
-                    token=kind=='token'
-                    summary['audit'][kind]['reviewEvents']=[
-                        {'eventIdSha256':sha(row['insertId'].encode()),'timestamp':utc(row['timestamp']).isoformat(),
-                         'method':row['protoPayload']['methodName'],'actor':AGENT,
-                         'buildId':BUILD,'child':REFERENCE} for row in matches]
-                    put(kind+'-attribution.json',{
-                        'buildId':BUILD,'child':REFERENCE,'actor':AGENT,
-                        'target':build['serviceAccount'] if token else 'projects/oldx-staging',
-                        'permission':'iam.serviceAccounts.getAccessToken' if token else 'containeranalysis.occurrences.create',
-                        'disposition':'ATTRIBUTED_SUCCESS','auditEvidenceSha256':sha(raw),
-                    })
-            except Exception:
-                summary['audit'][kind] = {'disposition':'HOLD_READ_UNAVAILABLE_OR_BOUND_EXCEEDED'}
-
     try:
         for name, raw in private.items():
             put(name, raw)
@@ -476,7 +477,7 @@ def collect(args, summary, resources):
             summary['localHold']=reason(error)
         if 'localHold' not in summary:
             summary['phase']='BOUNDED_AUDIT'
-            audit(build)
+            audit(build,summary,decode,evidence,put,sdk,sdk_env)
     finally:
         # Transfer only this dedicated bundle to the preexisting verifier. Leave the root journals untouched.
         for file in work.iterdir():
@@ -489,7 +490,7 @@ def collect(args, summary, resources):
         print('PRIVATE_EVIDENCE_DIRECTORY='+str(destination))
 
 
-def package_files(closure, files, helper, env, work):
+def package_files(closure, files, helper, env, work, *, package_metadata=None, cached_packages=None):
     # No archive member is extracted to the host. Read only the reviewed runtime paths.
     from urllib.request import Request, build_opener
     opener = build_opener(helper_no_redirect())
@@ -505,9 +506,15 @@ def package_files(closure, files, helper, env, work):
         require(0 < maximum <= 32*1024*1024,'PACKAGE_SIZE')
         repo = 'debian-security' if pin['index']=='security' else 'debian'
         request = Request('https://deb.debian.org/'+repo+'/'+relative)
-        with opener.open(request, timeout=12) as response:
-            require(response.status==200,'LOCKED_PACKAGE_UNAVAILABLE')
-            raw=response.read(maximum+1)
+        if cached_packages is not None:
+            fd=os.open(cached_packages/Path(relative).name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            with os.fdopen(fd,'rb') as package:
+                require(stat.S_ISREG(os.fstat(package.fileno()).st_mode),'LOCKED_PACKAGE_CACHE_FILE')
+                raw=package.read(maximum+1)
+        else:
+            with opener.open(request, timeout=12) as response:
+                require(response.status==200,'LOCKED_PACKAGE_UNAVAILABLE')
+                raw=response.read(maximum+1)
         require(len(raw)==maximum and sha(raw)==pin['SHA256'],'LOCKED_PACKAGE_BYTES')
         with tempfile.TemporaryDirectory(dir=work) as temp:
             deb=Path(temp)/'input.deb'
@@ -526,6 +533,18 @@ def package_files(closure, files, helper, env, work):
                             if member.isreg() and path.startswith('usr/share/ca-certificates/mozilla/') and path.endswith('.crt'):
                                 with archive.extractfile(member) as source:
                                     anchors[path]=source.read().decode().strip()+'\n'
+            if package_metadata is not None and (selected or name=='ca-certificates'):
+                data=helper['capture'](['/usr/bin/dpkg-deb','--field',str(deb)],env,12).decode()
+                fields=dict(line.split(': ',1) for line in data.splitlines() if ': ' in line
+                            and not line.startswith((' ','\t')))
+                require((fields.get('Package'),fields.get('Version'),fields.get('Architecture'))
+                        ==(name,pin['Version'],pin['Architecture']),'DEBIAN_CONTROL_IDENTITY')
+                source=re.fullmatch(r'([a-z0-9+.-]+)(?: \(([^()]+)\))?',
+                                    fields.get('Source',name))
+                require(source is not None,'DEBIAN_CONTROL_SOURCE')
+                package_metadata[name]={'debSha256':pin['SHA256'],'version':pin['Version'],
+                                        'architecture':pin['Architecture'],'source':source[1],
+                                        'sourceVersion':source[2] or pin['Version']}
         require(not set(result)&set(selected),'AMBIGUOUS_RUNTIME_PACKAGE_OWNER')
         result.update({path:(name,value) for path,value in selected.items()})
     require(wanted==set(result) and anchors,'LOCKED_RUNTIME_MATERIALS')

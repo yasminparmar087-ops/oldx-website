@@ -288,6 +288,61 @@ class PostBuildTests(unittest.TestCase):
             verifier["verify_scans"](policy, forged, grype, reference, config_id, now,
                                      archive_record={**record, "sbomSha256": sha(forged)}, archive_sha=archive_sha)
 
+    def test_base_inventory_applies_whiteouts_without_excluding_real_container_paths(self):
+        reconcile = runpy.run_path(str(ROOT / "step05-v2-reconcile-final-base.py"))
+        collector = runpy.run_path(str(ROOT / "step05-v2-collect-final-base.py"))
+
+        def layer(entries):
+            file = io.BytesIO()
+            with tarfile.open(fileobj=file, mode="w") as tar:
+                for path, payload in entries:
+                    item = tarfile.TarInfo(path)
+                    item.size = len(payload)
+                    tar.addfile(item, io.BytesIO(payload))
+            return file.getvalue()
+
+        first = layer([("nodejs/old", b"lower"), ("etc/hosts", b"actually shipped"),
+                       ("etc/removed", b"lower")])
+        second = gzip.compress(layer([("nodejs/.wh..wh..opq", b""), ("nodejs/bin/node", b"node"),
+                                      ("etc/.wh.removed", b"")]))
+        with tempfile.TemporaryDirectory() as work:
+            image = Path(work) / "image.tar"
+            with tarfile.open(image, "w") as tar:
+                for name, data in (
+                    ("manifest.json", b'[{"Layers":["one","two"]}]'), ("one", first), ("two", second),
+                ):
+                    item = tarfile.TarInfo(name)
+                    item.size = len(data)
+                    tar.addfile(item, io.BytesIO(data))
+            files, whiteouts = reconcile["image_files"](image, json.loads, collector["safe_path"])
+        self.assertEqual(set(files), {"etc/hosts", "nodejs/bin/node"})
+        self.assertEqual(whiteouts, ["nodejs/.wh..wh..opq", "etc/.wh.removed"])
+
+    def test_base_sbom_supplement_keeps_raw_source_and_binds_locked_file_ownership(self):
+        verifier = runpy.run_path(str(ROOT / "step05-v2-verify-built-base.py"))
+        policy = runpy.run_path(str(ROOT / "step05-a3v-managed-provenance.py"))
+        digest = "b" * 64
+        original = {"source": {"type": "image", "metadata": {"userInput": "/private/image.tar"}},
+                    "distro": {}, "artifacts": [{"id": "original", "type": "binary", "name": "node"}]}
+        raw = json.dumps(original).encode()
+        closure = {"stable": {"codename": "trixie"}, "runtimePackages": ["libfixture"],
+                   "packages": {"libfixture": {"Version": "1:2.0-1", "Architecture": "amd64", "SHA256": digest}}}
+        record = {"sbomSha256": policy["digest"](raw),
+                  "packages": {"libfixture": {"debSha256": digest, "version": "1:2.0-1",
+                                              "architecture": "amd64", "source": "fixture",
+                                              "sourceVersion": "1:2.0-1"}},
+                  "files": [{"source": "libfixture", "path": "/usr/lib/fixture.so", "kind": "sha256",
+                             "value": "c" * 64}]}
+        fixed, added = verifier["supplemented_scan_sbom"](policy, raw, record, closure)
+        self.assertEqual(added, ["libfixture"])
+        result = json.loads(fixed)
+        self.assertEqual(result["source"], original["source"])
+        self.assertEqual(result["artifacts"][0], original["artifacts"][0])
+        self.assertEqual(result["artifacts"][1]["metadata"]["files"][0]["digest"]["value"], "c" * 64)
+        record["packages"]["libfixture"]["debSha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "SUPPLEMENT_PACKAGE_PIN"):
+            verifier["supplemented_scan_sbom"](policy, raw, record, closure)
+
     def test_automatic_reporting_uses_existing_outbox_and_rejects_raw_payload(self):
         ns = REPORT["load_reporter"](RUNNER["BASE_REPORTER"].read_bytes())
         validate = REPORT["validate"]

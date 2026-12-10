@@ -1,6 +1,6 @@
 """Offline regressions for the consumed-job continuation."""
 import base64
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import json
 from pathlib import Path
@@ -108,6 +108,41 @@ class PostBuildTests(unittest.TestCase):
         self.assertEqual(RUNNER["scan_summary"](*args, (built, "6.1.3"))["severity"], {"High": 1})
         with self.assertRaisesRegex(RUNNER["Stop"], "SCAN_DB_CHANGED"):
             RUNNER["scan_summary"](*args, (built, "6.1.2"))
+
+    def test_final_base_accepts_pinned_scanner_output_and_rejects_drift(self):
+        verifier = runpy.run_path(str(ROOT / "step05-v2-verify-built-base.py"))
+        policy = runpy.run_path(str(ROOT / "step05-a3v-managed-provenance.py"))
+        request = json.loads((ROOT.parent / "deployment/four-role/v2-custom-base-final-request.json").read_bytes())
+        reference = request["images"][0].rsplit(":", 1)[0] + "@sha256:" + "a" * 64
+        config = b'{"test":true}'
+        config_id = RUNNER["digest"](config)
+        metadata = {"userInput": reference, "imageID": "sha256:" + config_id,
+                    "os": "linux", "architecture": "amd64", "config": base64.b64encode(config).decode()}
+        sbom = {"artifacts": [{}], "descriptor": {"name": "syft", "version": "1.57.1"},
+                "source": {"metadata": metadata}}
+        now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        db = {"valid": True, "built": (now - timedelta(hours=48)).isoformat(), "schemaVersion": "v6.1.3"}
+        scan = {"matches": [{"vulnerability": {"severity": "Medium"}}],
+                "descriptor": {"name": "grype", "version": "0.122.1", "db": {"status": db}}}
+
+        def verify(sbom, scan):
+            verifier["verify_scans"](policy, json.dumps(sbom).encode(), json.dumps(scan).encode(),
+                                     reference, config_id, now)
+
+        verify(sbom, scan)
+        with self.assertRaisesRegex(Exception, "SBOM_IDENTITY_UNVERIFIED"):
+            verify({**sbom, "source": {"metadata": {**metadata, "imageID": "sha256:" + "b"*64}}}, scan)
+        with self.assertRaisesRegex(Exception, "SBOM_CONFIG_MISMATCH"):
+            verify({**sbom, "source": {"metadata": {**metadata, "config": "e30="}}}, scan)
+        for severity in ("High", "Critical", "Unknown"):
+            with self.subTest(severity=severity), self.assertRaisesRegex(ValueError, "UNRESOLVED_FINDING"):
+                verify(sbom, {**scan, "matches": [{"vulnerability": {"severity": severity}}]})
+        db["valid"] = False
+        with self.assertRaisesRegex(ValueError, "SCANNER_OR_DB_CUSTODY"):
+            verify(sbom, scan)
+        db.update(valid=True, built=(now - timedelta(hours=48, seconds=1)).isoformat())
+        with self.assertRaisesRegex(ValueError, "SCAN_DB_AGE_UNVERIFIED"):
+            verify(sbom, scan)
 
     def test_automatic_reporting_uses_existing_outbox_and_rejects_raw_payload(self):
         ns = REPORT["load_reporter"](RUNNER["BASE_REPORTER"].read_bytes())

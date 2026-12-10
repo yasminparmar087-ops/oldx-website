@@ -1,6 +1,6 @@
 # Step05 final managed custom-base approval packet
 
-**Submission HOLD pending fresh exact owner approval. Product and Production OFF.** This packet covers one base-only build and, on success, one immutable image in the existing private staging Artifact Registry repository. It authorizes preparation only. IAM, four-role builds, staging rehearsal, deployment and activation are outside the build approval.
+**Attempt consumed. Last owner readback WORKING. Product and Production OFF.** Build `9731857c-c455-4fd8-8cd6-f850bc0ae081` is the one approved base-only build. Preserve its journal and both prior journals. The approval and invocation below are historical. The current handoff covers only missing post-build evidence and preparations for separately authorized work. [Owner status and constraints](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7583073408) · [Current Step05 handoff](OLDX_CURRENT_HANDOFF.md#10-dec-2026--step05-final-base-working-and-missing-only-handoff)
 
 ## Validation retained
 
@@ -40,7 +40,7 @@ At execution, the launcher authenticates the current InRelease with both pinned 
 | Debian security freshness helper SHA-256 | `ef73cf254e7f91f346382d2263cc11e827ce2661e45477466220ddf05473cd20` |
 | Node freshness and PAB helper SHA-256 | `a5990d89a63c6737628d22e4a759cd857327a32f086219694dbc9e059b05bb30` |
 | Owner launcher SHA-256 | `64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67` |
-| Independent verifier SHA-256 | `2635c5c1bf9b1f6e371faea5d2415b377d97cfa2e2ed1673160af61d7214b5ee` |
+| Independent verifier SHA-256 | `f502c45ab3cf3120f24b43d1745866547e4ffaccf41bc47e6dd3185c71252309` |
 
 The offline Docker and smoke step has 65m23s beyond the observed compile instruction. The two step limits sum to 10,740s, leaving 60s beyond the combined limits within the overall bound. Google documents a 24-hour maximum. The worker has 8 GB advertised memory, below the GitHub validation runner's measured available memory. Its full build time and peak memory remain unmeasured. At Google's published Mumbai regional rate of US$0.016224/minute, 180 minutes is about US$2.92 in worker charges, before any logging, registry, scan, network charges or tax. The 100 GB build disk is within the listed included amount. [Cloud Build schema](https://docs.cloud.google.com/build/docs/build-config-file-schema) · [Regional pricing](https://cloud.google.com/build/pricing-update) · [Worker specs and disk pricing](https://cloud.google.com/build/pricing)
 
@@ -59,7 +59,7 @@ Keep both consumed owner journals and their approvals intact. The new launcher c
 
 The launcher reuses the bounded PAB alternative for the existing Cloud Build service agent's `iam.serviceAccounts.getAccessToken` on the exact builder and `containeranalysis.occurrences.create` on the exact staging project. Deferral requires a fresh matching HTTP 200 tuple, Allow granted, Deny clear and both PAB and overall `UNKNOWN_INFO`. The five builder decisions must all be `CAN_ACCESS`. Evidence changes stop admission. The remaining preflight checks exact reachable GitSource, four enabled APIs, existing owner permissions, immutable repository identity, new-tag HTTP 404 and bounded Node/Debian security freshness. Separate post-build attribution remains required for both deferred actions. [Prior bounded PAB decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7560546197)
 
-## Approval and one-shot submission
+## Historical approval and one-shot submission — attempt consumed
 
 The prior `NameError` fix is retained. The subsequent `MATERIAL_FRESHNESS / DEBIAN_SECURITY_INDEX_CHANGED` occurred before credential lookup or a journal claim. The applicable header update changes the source, exact request and destination tag. The existing attempt ID and both consumed journal bindings are preserved. The launcher stops if the attempt directory already exists.
 
@@ -76,7 +76,7 @@ expiresAt=YYYY-MM-DDTHH:MM:SSZ
 acknowledgedCost=true
 ```
 
-After approval, run from the owner-root checkout of the **packet** branch `step05-v2-base-hosted-validation` inside that window. Replace `OWNER_COMMENT_ID` with the new approval comment ID.
+The consumed invocation was prepared for the owner-root checkout of the **packet** branch `step05-v2-base-hosted-validation` inside that window. Replace `OWNER_COMMENT_ID` with the new approval comment ID.
 
 ```bash
 printf '%s  %s\n' 64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67 scripts/step05-v2-base-final-once.py |

@@ -5,7 +5,6 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
-import re
 import runpy
 import subprocess
 
@@ -13,6 +12,8 @@ ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/'deployment/four-role'
 REUSE=ROOT/'scripts/step05-a3v-managed-provenance.py'
 REUSE_PIN='8e039920ace1ad9a2adf3fb19e438f4531e2e7bc3adac1df4ee95de1bb012f6c'
+SCANNER_CUSTODY=ROOT/'scripts/step05-a3v-post-build.py'
+SCANNER_CUSTODY_PIN='0ce82392045497c819ee053cad713e24785336e1dcc508bdb1e1d319bf23b7e8'
 BUILD_LAUNCHER_PIN='64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67'
 SYFT_SHA='de3982edbbc250c4a40764c7b1f30bbf54b681f9b99391ee6b85bfdfa5d4dffe'
 GRYPE_SHA='322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b'
@@ -61,16 +62,18 @@ def verify_artifact(policy,statement,request,build,manifest_raw,config_raw):
 
 
 def verify_scans(policy,sbom_raw,grype_raw,reference,config_id,now):
-    sbom,grype=map(policy['decode'],(sbom_raw,grype_raw))
-    target=sbom['source']['target']
-    descriptor=grype['descriptor']['db']
-    db=descriptor.get('status',descriptor)
-    built=datetime.fromisoformat(db['built'].replace('Z','+00:00'))
-    require(timedelta(0)<=now-built<=timedelta(hours=48) and re.fullmatch(r'v?[0-9]+(?:\.[0-9]+){0,2}',str(db['schemaVersion']))
-            and sbom['descriptor']['name']=='syft' and grype['descriptor']['name']=='grype'
-            and target['userInput'] in (reference,'docker:'+reference)
-            and target['imageID']=='sha256:'+config_id and isinstance(sbom['artifacts'],list) and sbom['artifacts']
-            and isinstance(grype['matches'],list),'SCANNER_OR_DB_CUSTODY')
+    require(policy['digest'](SCANNER_CUSTODY.read_bytes())==SCANNER_CUSTODY_PIN,'SCANNER_CUSTODY_PIN')
+    scanner=runpy.run_path(str(SCANNER_CUSTODY))
+    require(scanner['SYFT_SHA']==SYFT_SHA and scanner['GRYPE_SHA']==GRYPE_SHA,'SCANNER_TOOL_PIN')
+    require(policy['decode'](sbom_raw)['descriptor']['name']=='syft','SCANNER_OR_DB_CUSTODY')
+    scanner['verify_sbom'](sbom_raw,reference,'sha256:'+config_id)
+    grype=policy['decode'](grype_raw)
+    descriptor=grype['descriptor']
+    db=descriptor['db']['status']
+    require(descriptor['name']=='grype' and descriptor['version']=='0.122.1'
+            and db['valid'] is True and isinstance(grype['matches'],list),'SCANNER_OR_DB_CUSTODY')
+    built,_=scanner['db_metadata'](db,now)
+    require(now-built<=timedelta(hours=48),'SCAN_DB_AGE_UNVERIFIED')
     require(all(m['vulnerability']['severity'] in ('Medium','Low','Negligible') for m in grype['matches']),
             'UNRESOLVED_FINDING')
 

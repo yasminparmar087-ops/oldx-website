@@ -11,7 +11,7 @@ import sys
 APPROVAL='--owner-approved-step05-v2-base-build-once'
 STATE=Path('/root/.local/state')
 ASSETS=Path(__file__).resolve().parents[1]/'deployment/four-role'
-PACKET='03351af4a04763ee72c4126ea69249e25a6c214f8196e583484955fcdc5110c6'
+PACKET='dfafef9a1e5e6c4cc86474568168c81959b73e0bb95454c21b47872d8202dc22'
 STAGE='3ef00fdd9bc32b279e8877e6d786f2c57bf50c026577ec74da56af0a8e2c04c6'
 SMOKE='171428753ade455924fee73a4cdb94894e6d5f1f92bb9fdaf4ce4e75f3f5d817'
 SCAFFOLD_PIN='b057a3494eb49ffbc070aa9057ed0ad4a9ee4adbd992b564420e3ad4752b5b42'

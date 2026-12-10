@@ -5,10 +5,10 @@
   "debian": {
     "repository": "https://deb.debian.org/debian-security",
     "codename": "trixie-security",
-    "validUntil": "2026-12-16T08:06:47+00:00",
-    "inReleaseSha256": "ccfcd3498eb8fc91d59dcf450813e89dc21bc27a4e2ce388f751b63cabd86367",
+    "validUntil": "2026-12-17T09:44:06+00:00",
+    "inReleaseSha256": "1ae86abe6b5f32c593952a12bae0a5079dd625cdc8810a05946f03d0b0b1afc4",
     "indexPath": "main/binary-amd64/Packages.xz",
-    "indexSha256": "e5327bf760c9f0e26793a8eaa8bff0714884dbc245c48403a8bb7187cf9343d6",
+    "indexSha256": "56563d7fefdd17952367350070b4b27381bd8a46d814182e38ffd582142a0855",
     "keys": {
       "archive-key-12-security.asc": {
         "sha256": "74f81645b4e3156d1e9a88c8dd9259271b89c7099d64af89a2a6996b592faa1f",
@@ -91,8 +91,16 @@
         "Filename": "pool/updates/main/x/xz-utils/xz-utils_5.8.1-1+deb13u2_amd64.deb",
         "SHA256": "66b060ef2f09722c947ba019da5e9a63f6bac9d7bf90b32339a72c0390acc53f",
         "Size": "659760"
+      },
+      "linux-libc-dev": {
+        "Version": "6.12.121-1",
+        "Architecture": "all",
+        "Filename": "pool/updates/main/l/linux/linux-libc-dev_6.12.121-1_all.deb",
+        "SHA256": "7fbca56fa4db7ae4c5595b443eb3ff4dec98ab1294a79140d19e6dc9fb8c8904",
+        "Size": "3172564"
       }
-    }
+    },
+    "releaseDate": "2026-12-10T09:44:06+00:00"
   },
   "node": {
     "release": "https://nodejs.org/dist/v24.24.0/",

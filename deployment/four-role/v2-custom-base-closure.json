@@ -894,11 +894,11 @@
     },
     "linux-libc-dev": {
       "index": "security",
-      "Version": "6.12.118-1",
+      "Version": "6.12.121-1",
       "Architecture": "all",
-      "Filename": "pool/updates/main/l/linux/linux-libc-dev_6.12.118-1_all.deb",
-      "SHA256": "e3616a753c42c5591778df05c98a22db3b8731e7e8611aaeed4b89e14cb5271b",
-      "Size": "3101880"
+      "Filename": "pool/updates/main/l/linux/linux-libc-dev_6.12.121-1_all.deb",
+      "SHA256": "7fbca56fa4db7ae4c5595b443eb3ff4dec98ab1294a79140d19e6dc9fb8c8904",
+      "Size": "3172564"
     },
     "make": {
       "index": "stable",

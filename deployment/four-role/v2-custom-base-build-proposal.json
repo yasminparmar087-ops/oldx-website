@@ -10,8 +10,8 @@
   "inputs": {
     "deployment/four-role/Dockerfile.v2-custom-base": "5c37ef1da6d72692280e9388cf0ee01ff782824163cc9fff3fa73d3be5b5b9cd",
     "deployment/four-role/v2-custom-base-assemble.mjs": "34022a5b2319c777bd2b6530b5f794e96034ebf7c496dba30b1602889e9b4fa9",
-    "deployment/four-role/v2-custom-base-closure.json": "196c1e9c4e964ba50e1c511f96a55e790a97cde3c9b201e332bd5ff870ba6b34",
-    "deployment/four-role/v2-custom-base-inputs.json": "3d6e02ef96b619524828ba3d8b75eff855063ed189a22e035ef1ab7ede2e3158",
+    "deployment/four-role/v2-custom-base-closure.json": "0e7b10801bda798e336ef9e82469caea1d5be4468624a075685d6cdbc20980f7",
+    "deployment/four-role/v2-custom-base-inputs.json": "27f314cbd416b1cabc99d3a8a4b80e00c3dd3bb491ff166f9e23663a036393fb",
     "scripts/step05-v2-verify-base-closure.py": "a3155174ec809012ce34c75984c2310fc29274122583758901109496ffbc6f75",
     "scripts/step05-v2-verify-base-inputs.py": "0f8cf922e6ba88bf1c297235b39014c5a7c80daaf8b7250b6d5d93435bda3923",
     "deployment/four-role/a3v-google-hosted-worker-v1.pem": "f210fd55df9c83fccc07bbd10c615ebcf695da79f6a2a3213abc4ad0f89e9877",
@@ -54,8 +54,8 @@
     "offlineStepTimeoutSeconds": 10200
   },
   "holdBeforeSubmit": [
-    "signed Node v24.24.0 and Debian glibc/OpenSSL/zstd pins with execution-time freshness readback",
-    "Retained full Docker/ELF/nonroot smoke and focused CA directory proof; managed smoke on the final candidate before publication",
+    "Signed Node v24.24.0 and the reviewed Debian closure with execution-time authenticated comparison of all 125 package pins against current Debian Security",
+    "Retained full Docker/ELF/nonroot smoke and focused CA and compiler-header delta evidence; final managed build and smoke before publication",
     "verified exact source, approval and request hashes, existing owner and builder permissions, immutable tag absence, and separate recovery bindings preserving both consumed journals",
     "exact Policy Troubleshooter tuple binding with the previously approved two service-agent PAB deferrals only under their bounded admission conditions",
     "separate owner build and cost authorization for the exact request"

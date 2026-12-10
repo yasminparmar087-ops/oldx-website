@@ -1,5 +1,165 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — exact base candidate High findings disposition
+
+**G2 HOLD. Private staging review only. Product and Production OFF.** This is a ChatGPT source and retained-artifact technical review for Build `9731857c-c455-4fd8-8cd6-f850bc0ae081` and `asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-step05-v2-custom-base@sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3`. The owner reported 40 corrected matches, including 10 High across four CVEs, zero Critical, 14 Medium, five Low and 11 Negligible. The raw matches and severities are retained. The four Debian tracker entries still describe Trixie as vulnerable with minor/no-DSA status. This disposition leaves those package findings in place. [Owner checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7589166830)
+
+| Review binding | Exact evidence |
+| --- | --- |
+| Registry config SHA-256 | `ae42088a109cae993713a5fe4f264a1433fbc83f6ddedb9e1ec37b5ffaba15df` |
+| Corrected SBOM SHA-256 | `9e21aa7fcb13d3daa696a7f1490790962e0185857aef96377ba6841f23ec0fbd` |
+| Corrected Grype SHA-256 | `ce237ec08adb6bc6e6a365529de13e1c65948212c56cbfbd79fee306ffd33a57` |
+| Retained file ownership SHA-256 | `0f13297561901e680056f95dcb25afb1f7c28e12e4a7dc3b118dfb976e30e4dc` |
+| Node source | v24.24.0 signed archive `8ee4652b61182ed3770d20d2d2e3ac9cdab571328ebd3f0289359ae2392fbbdd` |
+| Four-role source reviewed | `a5f2362f7cd58e418c7e1230267b9523148c5ed7`. Gateway, Mediator, Backend and Reader entry points, shared runtime and locked dependencies. Proposed V2 derivative contents and actual hosting configuration remain subject to separate acceptance. |
+
+### Applicability and actual reachability
+
+- **CVE-2026-95619, aligned C++ allocation.** Four Grype matches identify the GCC source note and the `libatomic1`, `libgcc-s1` and `libstdc++6` binaries at Debian `14.2.0-19`. The implicated implementation is the shipped `libstdc++.so.6.0.33` aligned operator new, reached by aligned `new[]`. Upstream requires the allocator implementation that rounds an unusually large allocation size with overflow, or another affected fallback. Static disassembly of the exact shipped throwing aligned operator showed its allocation branch calling `posix_memalign` with the requested size and no affected rounding or fallback. The aligned array entry tail-calls that operator. The exact Node ELF imports aligned array new. The disassembled call site is V8 `OptimizingCompileTaskExecutor::EnsureInitialized`, and the reviewed source takes its task count from platform worker threads or a startup V8 flag. The four-role source supplies neither allocation dimensions nor V8 flags from requests. **The known overflow branch is absent from the observed allocator path on this exact base.** Preserve the High matches for the source package. A replacement library, interposition, or a native dependency requires renewed review. Request limits bound input but do not prove every native allocation safe. [Debian](https://security-tracker.debian.org/tracker/CVE-2026-95619) · [Upstream GCC](https://github.com/gcc-mirror/gcc/commit/200183d4ab5d57575f3dfebc6af3baf649910b9e)
+- **CVE-2026-102010, PBDS binary heap.** The same four source/binary matches remain. The affected code is the GNU extension `__gnu_pbds::priority_queue` with `binary_heap_tag` and its `erase_if` method. It requires a compiled instantiation and execution of that member on the affected backend. The vulnerability is in template code compiled into callers, so shared-library symbol absence alone cannot settle it. The shipped base has no compiler or PBDS headers. Searches of the digest-matching Node source and bundled dependency sources found no `__gnu_pbds`, `binary_heap_tag` or `ext/pb_ds` reference. The application role sources expose no native heap operation. Gateway/Reader declare no npm dependencies. Backend/Mediator are copied from locked install stages using `--ignore-scripts` (Mediator also omits optional packages). **No triggering instantiation or call was identified in reviewed source.** That source check cannot rule out prebuilt native code in a future derivative. Verify its actual copied modules and native inventory before considering any broader use. Residual concern is process crash or memory corruption if an affected caller is introduced. [Debian](https://security-tracker.debian.org/tracker/CVE-2026-102010) · [Red Hat technical statement](https://access.redhat.com/security/cve/cve-2026-102010)
+- **CVE-2026-146837, `catopen` catalog selection.** One match in shipped `libc6 2.41-12+deb13u6`. The exact `libc.so.6` exports `catopen`. The vulnerable path requires a caller in a non-secure-execution context, influence over its locale environment, and a crafted catalog reachable by the process. Nonroot UID/GID 65532 is a privilege limit, and provides no AT_SECURE exemption. For impact beyond a crash, later use of untrusted format translations matters. Inspection of the dynamic symbols of Node and the shipped shared objects found no imported `catopen` or `catgets`. ICU's similarly named `u_catopen` in the Node source is its own resource lookup. The base archive has no message catalog and its image-config keys contain no locale override. The four-role server forwards bounded request data through a signed runtime and has no reviewed request-to-process-locale or catalog-loader path. **No triggering request path was identified.** A mount or inherited setting introducing catalogs, native code, or control over the locale environment could alter the result. Retain the glibc finding and do not infer full exclusion from the symbol check. [Debian](https://security-tracker.debian.org/tracker/CVE-2026-146837)
+- **CVE-2026-146838, multibyte conversion sizing.** One match in shipped `libc6 2.41-12+deb13u6`. The exact libc exports `wcrtomb` and `wcsrtombs`. The shipped libstdc++ imports `wcrtomb`, so the conversion capability is present even though Node has no direct import of either routine. The affected conditions are CP1255 or CP1258 in the glibc conversion path, input requiring the problematic conversion, and a buffer sized from the underreported `MB_CUR_MAX`. Debian identifies CP1255 with `yi_US` and CP1258 with no normal locale. The immutable archive has no glibc locale archive, gconv modules, or catalog files. Node uses ICU for JavaScript internationalization. A JavaScript locale choice alone does not establish a changed glibc process locale. Four-role input uses HTTP/JSON and bounded UTF-8 procedures, with no reviewed path selecting those glibc conversions. **Prerequisite locale/module exposure was not observed in the base.** The libstdc++ conversion import remains. Added locale data, native libraries, environment overrides or mounts require review in the real role images. [Debian](https://security-tracker.debian.org/tracker/CVE-2026-146838)
+
+The reviewed app starts the shared HTTP server for each role. Default-OFF returns 503 for application work until guarded binding, while `/health` remains a parsing and runtime surface. Bound requests have a 32 KiB body and response cap, short request deadlines and restricted routing. Mediator handles identity and authorization, Gateway applies signer/reader hops, Backend owns Firestore/Storage and Reader uses a scoped status transport. These limit exposure under the documented private staging design. They do not substitute for checking the exact derivative images and real environment, mount, ingress, identity, traffic, stop and rollback readbacks. Existing role Dockerfiles still pin the previous base. This review did not execute the published base or a derivative, exercise any trigger, build, or scan. [Shared server](../functions/staging-marketplace/four-role/server.mjs) · [Binding and allowlisted transports](../functions/staging-marketplace/four-role/bootstrap.mjs) · [Role dispatch](../functions/staging-marketplace/four-role/bindings.mjs)
+
+### Exact disposition to review and approve
+
+Recommend keeping the base on HOLD until Yasmin Parmar separately accepts the four listed residual findings for this exact digest, for a stated, expiring **private default-OFF staging** scope. Recommend retaining only reviewed operator-controlled runtime environment and mounts, no added locale/catalog paths or unreviewed native modules, and separately verified private ingress and rollback. The approval must pin build ID, child digest, config, corrected SBOM and Grype SHA-256s above, the review commit or private review record SHA-256, exact CVE/package rows, accountable owner, allowed operation, start and expiry, and security-fix or source/runtime-drift stop/rollback triggers. New public ingress, Product enablement, Production, a changed source or digest, different locale/mount/native module set or a new applicable finding requires a separate review. This review supplies no Blanket High waiver.
+
+Proposed exact decision record once the owner selects the bounded operation and UTC window:
+
+```text
+APPROVE STEP05 EXACT PRIVATE OFF BASE RISK DISPOSITION
+buildId=9731857c-c455-4fd8-8cd6-f850bc0ae081
+childDigest=sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3
+configSha256=ae42088a109cae993713a5fe4f264a1433fbc83f6ddedb9e1ec37b5ffaba15df
+correctedSbomSha256=9e21aa7fcb13d3daa696a7f1490790962e0185857aef96377ba6841f23ec0fbd
+correctedGrypeSha256=ce237ec08adb6bc6e6a365529de13e1c65948212c56cbfbd79fee306ffd33a57
+reviewCommit=<exact reviewed GitHub commit>
+residualCves=CVE-2026-95619,CVE-2026-102010,CVE-2026-146837,CVE-2026-146838
+accountableOwner=Yasmin Parmar
+scope=<exact private default-OFF staging operation>
+approvedAt=<UTC start>
+expiresAt=<UTC expiry>
+acceptResidualRiskUnderRecordedControls=true
+```
+
+The existing verifier still rejects High findings. An owner disposition is a separate security decision and does not turn its output into PASS. A narrowly scoped acceptance mechanism needs separate review and authorization before receipt signing, completed base acceptance or any derivative build. No verifier, dependency or runtime-policy code was changed in this review.
+
+### Only the two unconsumed PAB reads
+
+No Cloud calls were made in this review. For the existing approved owner SDK access under `7586962862`, the command below uses the retained Build window `2026-12-10T10:25:53.712545848Z` to `2026-12-10T12:28:32.726523Z`. It reuses the pinned collector's two exact audit filters and its correlation check. It permits only a bounded read per action: the Cloud Build service agent's credential mint on the exact builder account and the Artifact Analysis occurrence creation tied to the exact digest and build. A matching timestamp alone, missing logs, or missing build correlation leaves HOLD. The command makes no other Cloud request. After owner review, run from this packet checkout on the same protected Ubuntu host. Preserve the three existing evidence directories and return only the sanitized terminal JSON. [Read approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7586962862)
+
+```bash
+(
+  set -eu
+  printf '%s  %s\n' \
+    e875b982dab9cd1cd81be603dcccbd9015a8d4e0dcdfbf329698221d191e9897 \
+    scripts/step05-v2-collect-final-base.py | sha256sum --check --strict -
+  sudo -- /usr/bin/python3 -IB - "$PWD/scripts/step05-v2-collect-final-base.py" <<'PY'
+import hashlib, json, os, pwd, runpy, stat, sys
+from pathlib import Path
+
+os.umask(0o077)
+assert os.geteuid() == 0
+c = runpy.run_path(sys.argv[1])
+h = c['pinned']('scripts/step05-a3v-post-build.py',
+                '0ce82392045497c819ee053cad713e24785336e1dcc508bdb1e1d319bf23b7e8')
+user = pwd.getpwnam('bajuto-dev')
+parent = Path('/var/tmp/oldx-final-base-verification-5e85291d27f349c6/local-digest-custody-recovery-7588355841/runtime-file-set-recovery-7588723435')
+fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+with os.fdopen(os.open('build.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), 'rb') as f:
+    metadata = os.fstat(f.fileno())
+    assert stat.S_ISREG(metadata.st_mode) and stat.S_IMODE(metadata.st_mode) == 0o600
+    assert metadata.st_uid == user.pw_uid and 0 < metadata.st_size <= 65536
+    raw = f.read(65537)
+assert hashlib.sha256(raw).hexdigest() == 'a1406947a79877d208cdec7d3da2656f2d3ff0e22940992910aecbeb42fa47f7'
+build = h['decode'](raw)
+assert build['id'] == c['BUILD'] and build['status'] == 'SUCCESS'
+assert not set(os.listdir(fd)) & {'token-audit.json', 'token-attribution.json',
+                                  'occurrence-audit.json', 'occurrence-attribution.json'}
+assert all(h['protected'](path) for path in (h['SDK'], h['CONFIG']))
+assert h['CONFIG'].is_dir() and not h['CONFIG'].stat().st_mode & 0o077
+name = 'pab-attribution-7589166830'
+os.mkdir(name, mode=0o700, dir_fd=fd)
+out = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+assert os.fstat(out).st_uid == 0
+work = Path(f'/proc/{os.getpid()}/fd/{out}')
+def put(name, value):
+    file = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=out)
+    with os.fdopen(file, 'w', encoding='utf-8') as f:
+        json.dump(value, f, sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
+    os.fsync(out)
+def evidence(command, env, name, timeout):
+    return h['evidence_call'](command, env, work / name, timeout)
+summary = {'buildId': c['BUILD'], 'child': c['REFERENCE'], 'audit': {}}
+sdk_env, _ = h['environment'](h['CONFIG'])
+sdk = [str(h['SDK']), '--quiet', '--account=' + h['OWNER'], '--project=oldx-staging']
+try:
+    c['audit'](build, summary, h['decode'], evidence, put, sdk, sdk_env)
+finally:
+    for entry in os.listdir(out):
+        os.chown(entry, user.pw_uid, user.pw_gid, dir_fd=out, follow_symlinks=False)
+    os.fchown(out, user.pw_uid, user.pw_gid)
+print(json.dumps(summary, sort_keys=True))
+raise SystemExit(0 if all(summary['audit'].get(k, {}).get('disposition') == 'ATTRIBUTED_PENDING_AI_REVIEW'
+                          for k in c['METHODS']) else 1)
+PY
+)
+```
+
+Shortest remaining sequence: collect and review the two PAB results against the exact actions. In parallel, review and explicitly approve or decline the digest-bound private OFF disposition above. Keep the verifier High gate until any candidate-specific handling is separately reviewed and approved. Only after the disposition and both attribution gates close, bind the final approval-record hash and consider separate receipt signing and base acceptance. Later builds and deployments retain their own approvals. Product and Production OFF.
+
+### Original corrected Grype match inventory
+
+The following rows retain the scanner's finding IDs, package/version, severity and fix state in their original order. The raw JSON remains in the owner-private bundle.
+
+| Finding | Package | Version | Severity | Scanner fix state |
+| --- | --- | --- | --- | --- |
+| CVE-2026-95619 | gcc-14 | 14.2.0-19 | High | wont-fix |
+| CVE-2026-95619 | libatomic1 | 14.2.0-19 | High | wont-fix |
+| CVE-2026-95619 | libgcc-s1 | 14.2.0-19 | High | wont-fix |
+| CVE-2026-95619 | libstdc++6 | 14.2.0-19 | High | wont-fix |
+| CVE-2026-114691 | gcc-14 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-114691 | libatomic1 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-114691 | libgcc-s1 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-114691 | libstdc++6 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-121481 | libssl3t64 | 3.5.10-1~deb13u1 | Medium | wont-fix |
+| CVE-2026-102010 | gcc-14 | 14.2.0-19 | High | wont-fix |
+| CVE-2026-102010 | libatomic1 | 14.2.0-19 | High | wont-fix |
+| CVE-2026-102010 | libgcc-s1 | 14.2.0-19 | High | wont-fix |
+| CVE-2026-102010 | libstdc++6 | 14.2.0-19 | High | wont-fix |
+| CVE-2018-20796 | libc6 | 2.41-12+deb13u6 | Negligible | not-fixed |
+| CVE-2026-146837 | libc6 | 2.41-12+deb13u6 | High | wont-fix |
+| CVE-2026-115456 | gcc-14 | 14.2.0-19 | Low | wont-fix |
+| CVE-2026-115456 | libatomic1 | 14.2.0-19 | Low | wont-fix |
+| CVE-2026-115456 | libgcc-s1 | 14.2.0-19 | Low | wont-fix |
+| CVE-2026-115456 | libstdc++6 | 14.2.0-19 | Low | wont-fix |
+| CVE-2019-1010022 | libc6 | 2.41-12+deb13u6 | Negligible | not-fixed |
+| CVE-2019-1010024 | libc6 | 2.41-12+deb13u6 | Negligible | not-fixed |
+| CVE-2019-1010023 | libc6 | 2.41-12+deb13u6 | Negligible | not-fixed |
+| CVE-2026-146838 | libc6 | 2.41-12+deb13u6 | High | wont-fix |
+| CVE-2026-95690 | libssl3t64 | 3.5.10-1~deb13u1 | Medium | wont-fix |
+| CVE-2010-4756 | libc6 | 2.41-12+deb13u6 | Negligible | not-fixed |
+| CVE-2026-145112 | libc6 | 2.41-12+deb13u6 | Low | wont-fix |
+| CVE-2026-125709 | gcc-14 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-125709 | libatomic1 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-125709 | libgcc-s1 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-125709 | libstdc++6 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2019-1010025 | libc6 | 2.41-12+deb13u6 | Negligible | not-fixed |
+| CVE-2019-9192 | libc6 | 2.41-12+deb13u6 | Negligible | not-fixed |
+| CVE-2026-114690 | gcc-14 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-114690 | libatomic1 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-114690 | libgcc-s1 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-114690 | libstdc++6 | 14.2.0-19 | Medium | wont-fix |
+| CVE-2026-115455 | gcc-14 | 14.2.0-19 | Negligible | wont-fix |
+| CVE-2026-115455 | libatomic1 | 14.2.0-19 | Negligible | wont-fix |
+| CVE-2026-115455 | libgcc-s1 | 14.2.0-19 | Negligible | wont-fix |
+| CVE-2026-115455 | libstdc++6 | 14.2.0-19 | Negligible | wont-fix |
+
+
 ## 10 Dec 2026 — Step05 immutable runtime reconciliation and corrected scan
 
 The owner verified provenance, manifest/config and materials, ELF, nonroot runtime and positive/negative TLS. The original Grype run found zero matches on three Syft entries and stopped at `RUNTIME_FILE_SET` before either PAB read. Preserve the original collection and local digest recovery directories and all raw files. [Owner recovery checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7588723435)

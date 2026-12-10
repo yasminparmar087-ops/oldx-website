@@ -1,8 +1,411 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — configuration and IAM dependency closure after owner readback
+
+**Risk evidence PASS. Operational execution HOLD. Product and Production OFF.** Both malformed risk pins in the prior handoff are corrected to `def1ea036c27ca8c5c2f2dc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1`. Approval `7596508030`, original start and scope, and exclusive expiry `2026-12-11T14:34:35Z` remain in force. Owner-local receipt `7596871421` verified the corrected bytes, four image bindings, admission and custody drafts, authenticated identities, authorization, isolation review, retained Storage evidence, and both before-ETag hashes. Preserve all completed receipts. The earlier input command is consumed for diagnostic purposes. [Hash correction](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7596809264) · [Actual owner readback](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7596871421)
+
+The 18 labels collapse into three dependency groups.
+
+| Dependency | Offline action and remaining gate |
+| --- | --- |
+| Exact Storage delta and operators | The prior wrapper suppressed the renderer error. Earlier owner receipt `7528252483` indicates the reserved paths and pinned identity/authorization receipts were located. The raw private draft remains inaccessible here, so the renderer's first failing field or invariant is still unobserved. The continuation below reports the runner's own exact error, separately lists field-level blockers from the same retained inputs, and distinguishes a structural render from a role-backed projection. The configured writer must have retained effective `storage.buckets.setIamPolicy` evidence for both exact buckets. Config/Trust writers need retained `secretmanager.versions.add` evidence on both exact existing secrets. Find authority by exact principal, permission, resource and verified outcome. Empty optional slots or absent names supply no denial evidence. |
+| Custody, control records and configuration | The existing identity and authorization path/hash pairs carry forward. The command searches only known retained roots and supplied exact paths by their content. It prepares private candidate audit, durable stop and cleanup bindings using the frozen controls, approved risk, exact paths and role identities. Review the candidate records before attaching them to `custody-draft.json`. They describe controls and keep live observations pending. Use the same batch to locate existing signing custody, actual Config/Trust and release payloads, the already reviewed fixture scan plus any upload receipt, Publisher plan and rollback baseline. Keep unknown numeric versions, fixture/activation generations and signature envelopes pending their actual authority and readbacks. |
+| Future authorization and execution | The positive Publisher permission/ETag readback still belongs to its separately approved window. Final Storage apply and rollback digests depend on that readback and complete custody. Signed Config/Trust, four candidate attachments, activation/lifecycle and the bounded rehearsal need their separately approved actions. The asset scan and identity checks already completed stay frozen. |
+
+### One owner-local evidence and binding continuation
+
+Run from this checkout against the original absolute `STEP05_DRAFT_DIR`. Optional `STEP05_RETAINED_PATHS` is a Bash array of existing absolute files or directories from an earlier receipt. Use it for known locations outside the recorded draft directory, runner state and its adjacent named Step05 records. No optional filename is required. The command inventories only bounded root-private JSON and custody references, identifies known structures, and prints findings and SHA-256s. If a record is found by schema, its contents and authority still need review. It writes one exclusive private candidate packet under the existing draft directory, preserving original bytes. It does no risk extraction, Cloud call, gcloud invocation, signing, role creation or apply/rollback. Return the sanitized JSON only.
+
+```bash
+sudo -- /usr/bin/python3 -IB - "$PWD" "${STEP05_DRAFT_DIR:?}" "${STEP05_RETAINED_PATHS[@]}" <<'PY'
+import hashlib,json,os,re,stat,subprocess,sys
+from datetime import datetime,timezone
+from pathlib import Path
+
+assert os.geteuid()==0 and __debug__
+os.umask(0o077)
+repo,drafts=map(Path,sys.argv[1:3])
+assert drafts.is_absolute() and drafts.name=='bajuto-step05-admission-7527923608-5vio7dul'
+sha=lambda value:hashlib.sha256(value).hexdigest()
+encode=lambda value:(json.dumps(value,sort_keys=True,separators=(',',':'))+'\n').encode()
+pin='def1ea036c27ca8c5c2f2dc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1'
+expiry='2026-12-11T14:34:35Z'
+base=Path('/root/.local/state')
+runner=(repo/'scripts/step05-storage-iam-owner.py').read_bytes()
+assert sha(runner)=='217074e51cad36ffaa9bfb32b6560e6e053aef0c5dfb421b60483e94e8b37821'
+r={'__name__':'offline_gap_closure'}
+exec(compile(runner,'step05-storage-iam-owner.py','exec'),r)
+report={'checkpoint':'7596871421','riskApproval':'7596508030','riskSha256':pin,'expiresAt':expiry,
+        'riskWindowCurrent':datetime.now(timezone.utc)<datetime.fromisoformat(expiry.replace('Z','+00:00')),
+        'storage':{},'privateCandidateHashes':{},'remaining':{}}
+
+def pairs(items):
+    dst=dict(items)
+    if len(dst)!=len(items):
+        raise ValueError('DUPLICATE_JSON_KEY')
+    return dst
+
+def decode(raw):
+    return json.loads(raw,object_pairs_hook=pairs)
+
+def read(path):
+    if not path.is_absolute():
+        raise ValueError('ABSOLUTE_PRIVATE_PATH_REQUIRED')
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
+        info=os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=0 or info.st_mode&0o077:
+            raise ValueError('ROOT_PRIVATE_FILE_REQUIRED')
+        if not 0<info.st_size<=4*1024*1024:
+            raise ValueError('PRIVATE_FILE_SIZE_OUT_OF_SCOPE')
+        raw=stream.read(info.st_size+1)
+        if len(raw)!=info.st_size:
+            raise ValueError('PRIVATE_FILE_CHANGED')
+    return raw
+
+def frozen(path,pin):
+    raw=read(path)
+    if sha(raw)!=pin:
+        raise ValueError('OWNER_CHECKPOINT_HASH_CHANGED')
+    return decode(raw)
+
+def exact(operation,field):
+    try:
+        return operation()
+    except r['Hold'] as error:
+        report['storage'][field]=str(error)
+    except KeyError as error:
+        key=error.args[0]
+        public={'paths','role','roleMode','publisherUniqueId','publisher_records','ACTIVATION','FIXTURE',
+                'resourceId','etag','bindings','condition','title'}
+        report['storage'][field]='MISSING_FIELD_'+str(key) if key in public else 'MISSING_REQUIRED_FIELD'
+    except OSError as error:
+        report['storage'][field]={2:'RETAINED_FILE_NOT_FOUND',13:'RETAINED_FILE_ACCESS_DENIED',
+                                  40:'RETAINED_FILE_SYMLINK_REJECTED'}.get(error.errno,'RETAINED_FILE_READ_ERROR')
+    except (TypeError,AttributeError,ValueError) as error:
+        known={'ABSOLUTE_PRIVATE_PATH_REQUIRED','ROOT_PRIVATE_FILE_REQUIRED','PRIVATE_FILE_SIZE_OUT_OF_SCOPE',
+               'PRIVATE_FILE_CHANGED','OWNER_CHECKPOINT_HASH_CHANGED','DUPLICATE_JSON_KEY'}
+        report['storage'][field]=str(error) if str(error) in known else 'INVALID_INPUT_'+type(error).__name__
+
+admission_pin='b59f0780456e48ea5cbd0db8854259d20547c499611cff85b822c4c0e9f75876'
+custody_pin='eed4f05949b5b698d80535629054967fa951ce2e4e0a9a97873ddf4d348d385b'
+storage_pin='45779c24cc5fbc8936102e01644819d61ae71356aa7eb48c0c519c5d394a6e86'
+isolation_pin='eedec83f80cef2f605956d053a97c0f2a03f951709f09af76b8e5305329a27ed'
+inputs={
+ 'admission':(drafts/'admission-draft.json',admission_pin),
+ 'custody':(drafts/'custody-draft.json',custody_pin),
+ 'evidence':(r['EVIDENCE'],storage_pin),
+ 'isolation':(drafts/'storage-isolation-review.json',isolation_pin),
+}
+original={key:exact(lambda path=path,digest=digest:frozen(path,digest),key)
+          for key,(path,digest) in inputs.items()}
+if any(value is None for value in original.values()):
+    print(json.dumps(report,sort_keys=True))
+    raise SystemExit(1)
+admission,custody,evidence=(original[key] for key in ('admission','custody','evidence'))
+assert all(isinstance(value,dict) for value in (admission,custody,evidence))
+baseline=dict(admission)
+exact(lambda:r['render'](evidence,baseline),'originalRender')
+report['storage'].setdefault('originalRender','RENDERED_OFFLINE')
+
+records={}
+def register(path):
+    if path in records:
+        return
+    if len(records)>=160:
+        raise ValueError('DISCOVERY_FILE_BUDGET_EXCEEDED')
+    try:
+        raw=read(path)
+        if len(raw)<=80 and re.fullmatch(rb'[a-f0-9]{64}\s*',raw):
+            records[path]=(sha(raw),{'spkiText':raw.decode('ascii').strip()})
+        else:
+            records[path]=(sha(raw),decode(raw))
+    except (OSError,ValueError,UnicodeError):
+        return
+
+def tree(root,depth):
+    if not root.is_absolute() or not root.exists():
+        return
+    info=root.lstat()
+    if info.st_uid!=0 or info.st_mode&0o022:
+        return
+    if stat.S_ISREG(info.st_mode):
+        register(root)
+    elif stat.S_ISDIR(info.st_mode):
+        for number,entry in enumerate(os.scandir(root)):
+            if number>=192:
+                raise ValueError('DISCOVERY_DIRECTORY_BUDGET_EXCEEDED')
+            if entry.is_file(follow_symlinks=False) and entry.name.endswith(('.json','.sha256')):
+                register(Path(entry.path))
+            elif depth and entry.is_dir(follow_symlinks=False):
+                tree(Path(entry.path),depth-1)
+
+tree(drafts,1)
+tree(r['STATE'],1)
+for number,entry in enumerate(os.scandir(base)):
+    if number>=4096:
+        raise ValueError('STATE_DIRECTORY_BUDGET_EXCEEDED')
+    if entry.name.startswith(('bajuto-step05-','bajuto-codex-storage-','oldx-step05-v2-scaffold-')):
+        path=Path(entry.path)
+        if path not in (drafts,r['STATE']):
+            tree(path,1)
+for source in sys.argv[4:]:
+    tree(Path(source),1)
+for reference in custody.get('evidenceFiles',{}).values():
+    if isinstance(reference,str) and reference.startswith('/'):
+        register(Path(reference))
+
+def objects(value):
+    if isinstance(value,dict):
+        yield value
+        for item in value.values():
+            yield from objects(item)
+    elif isinstance(value,list):
+        for item in value:
+            yield from objects(item)
+
+seen={}
+inventory={}
+roles={}
+support=[]
+for path,(digest,document) in records.items():
+    for row in objects(document):
+        observed=row.get('returnedTuple') or row.get('accessTuple')
+        expected=row.get('expectedTuple')
+        if (row.get('overallAccessState')=='CAN_ACCESS' and isinstance(observed,dict)
+                and (expected is None or expected==observed)):
+            key=tuple(observed.get(field) for field in ('principal','fullResourceName','permission'))
+            if all(isinstance(part,str) for part in key):
+                actor,resource,permission=key
+                actor=actor.removeprefix('user:').removeprefix('serviceAccount:')
+                if re.fullmatch(r'[^@\s]+@[^@\s]+',actor):
+                    seen.setdefault((actor,resource,permission),set()).add(digest)
+        role=row.get('name','')
+        if (isinstance(role,str) and re.fullmatch(r'projects/oldx-staging/roles/[A-Za-z0-9_.]{3,64}',role)
+                and isinstance(row.get('includedPermissions'),list)):
+            roles.setdefault(role,[]).append((row,digest))
+        if (row.get('name')=='storage.objects.create'
+                and row.get('customRolesSupportLevel','SUPPORTED')=='SUPPORTED'):
+            support.append(digest)
+    if isinstance(document,dict) and isinstance(document.get('roles'),list) and not document.get('nextPageToken'):
+        names=[row.get('name','') for row in document['roles'] if isinstance(row,dict)]
+        if len(names)==len(document['roles']) and names and all(
+                re.fullmatch(r'projects/oldx-staging/roles/[A-Za-z0-9_.]{3,64}',name) for name in names):
+            inventory[digest]=list(document['roles'])
+
+def effective(resources,permission,preferred=None):
+    candidates={}
+    for actor,resource,actual in seen:
+        if actual==permission:
+            candidates[actor]=set().union(*(seen.get((actor,item,permission),set()) for item in resources))
+    eligible=sorted(actor for actor in candidates
+        if all((actor,item,permission) in seen for item in resources))
+    chosen=preferred if preferred in eligible else eligible[0] if not preferred and len(eligible)==1 else None
+    return chosen,(sorted(candidates[chosen]) if chosen else []),len(eligible)
+
+buckets=['//storage.googleapis.com/projects/_/buckets/'+target[0] for target in r['TARGETS'].values()]
+iam_hint=admission.get('iamActor')
+iam_hint=iam_hint if isinstance(iam_hint,str) and re.fullmatch(r'[^@\s]+@[^@\s]+',iam_hint) else None
+writer,writer_hashes,iam_count=effective(buckets,'storage.buckets.setIamPolicy',iam_hint)
+version_resources=['//secretmanager.googleapis.com/projects/'+project+'/secrets/oldx-step05-v2-'+name
+                   for project in ('38472235077','oldx-staging') for name in ('config','trust')]
+version_writer=None
+version_hashes=[]
+version_candidates=set()
+for actor,_,permission in seen:
+    if permission!='secretmanager.versions.add':
+        continue
+    evidence_sets=[set().union(*(seen.get((actor,item,permission),set()) for item in version_resources
+                                if item.endswith('-'+name))) for name in ('config','trust')]
+    if all(evidence_sets):
+        version_candidates.add(actor)
+        if len(version_candidates)==1:
+            version_writer,version_hashes=actor,sorted(set.union(*evidence_sets))
+if len(version_candidates)!=1:
+    version_writer,version_hashes=None,[]
+report['storage'].update({'exactIamWriterCandidates':iam_count,'exactVersionWriterCandidates':len(version_candidates),
+                          'retainedRoleRecords':len(roles),'roleInventoryCandidates':len(inventory)})
+if writer is None:
+    report['remaining']['iamWriter']='SELECT_OR_PROVE_EXACT_TWO_BUCKET_SET_IAM_AUTHORITY'
+if version_writer is None:
+    report['remaining']['versionWriter']='SELECT_OR_PROVE_EXACT_CONFIG_AND_TRUST_VERSION_ADD_AUTHORITY'
+
+eligible={name for name,rows in roles.items() if rows and all(
+    row['includedPermissions']==['storage.objects.create'] and not row.get('deleted') and row.get('stage')!='DISABLED'
+    for row,_ in rows)}
+candidate=dict(admission)
+if candidate.get('role') in eligible:
+    candidate['roleMode']='reuse'
+elif len(eligible)==1 and not re.fullmatch(r'projects/oldx-staging/roles/[A-Za-z0-9_.]{3,64}',str(candidate.get('role',''))):
+    candidate['role'],candidate['roleMode']=next(iter(eligible)),'reuse'
+else:
+    report['remaining']['minimumRole']='REVIEW_RETAINED_ROLE_AND_INVENTORY_OR_APPROVE_EXACT_CREATE_SCOPE'
+    report['storage']['createPermissionSupportEvidenceCount']=len(set(support))
+for label,digest in (('evidenceSha256',storage_pin),('storageIsolationSha256',isolation_pin)):
+    if candidate.get(label) in (None,'',digest) or str(candidate.get(label)).startswith(('PENDING','UNKNOWN')):
+        candidate[label]=digest
+    else:
+        report['storage'][label]='PIN_CONFLICT'
+if writer:
+    candidate['iamActor']=writer
+candidate_paths={}
+for key,(bucket,path_hash,_) in r['TARGETS'].items():
+    values=[x.get('paths',{}).get(key) for x in (admission,custody) if isinstance(x.get('paths'),dict)]
+    matched={value for value in values if isinstance(value,str) and sha(value.encode())==path_hash}
+    if len(matched)!=1:
+        report['storage'][key]='RESERVED_PATH_HASH_MISMATCH'
+    else:
+        path,=matched
+        candidate_paths[key]=path
+        before=evidence.get(key,{})
+        if before.get('resourceId')!='projects/_/buckets/'+bucket or not before.get('etag'):
+            report['storage'][key]='BUCKET_OR_ETAG_BINDING_MISMATCH'
+        else:
+            report['storage'][key+'BeforeEtagSha256']=sha(before['etag'].encode())
+if len(candidate_paths)==2:
+    candidate['paths']=candidate_paths
+publisher=evidence.get('publisher_records')
+identity=evidence.get('publisher_authority',{}).get('IDENTITY',{})
+if (publisher==[{'email':r['email'](r['PUBLISHER']),'uniqueId':identity.get('uniqueId')}]
+        and identity.get('email')==r['email'](r['PUBLISHER']) and not identity.get('disabled',False)
+        and re.fullmatch(r'\d{21}',str(identity.get('uniqueId','')))):
+    if candidate.get('publisherUniqueId') not in (None,'',identity['uniqueId']) and not str(
+            candidate.get('publisherUniqueId')).startswith(('PENDING','UNKNOWN')):
+        report['storage']['publisherIdentity']='DRAFT_PUBLISHER_IDENTITY_CONFLICT'
+    else:
+        candidate['publisherUniqueId']=identity['uniqueId']
+else:
+    report['storage']['publisherIdentity']='PUBLISHER_IDENTITY_MISMATCH'
+policies=exact(lambda:r['render'](evidence,candidate),'preparedRender')
+report['storage'].setdefault('preparedRender','RENDERED_OFFLINE')
+if policies is not None and candidate.get('role') not in eligible:
+    report['storage']['preparedRender']='STRUCTURE_ONLY_ROLE_AUTHORITY_PENDING'
+
+shape={
+ 'configPayload':lambda x:'configuration' in x and 'envelope' in x and 'controllerPublicKeyPem' in x,
+ 'releaseContract':lambda x:x.get('purpose')=='oldx.c2.enabled-product.synthetic.v1',
+ 'fixtureReceipt':lambda x:x.get('sha256')==r['FIXTURE_SHA256'] and
+      any(key in x for key in ('generation','contentScanned','allowed')),
+ 'publisherPlan':lambda x:x.get('permissions')==['iam.serviceAccounts.getAccessToken'] and
+      any(key in x for key in ('beforeEtag','etag')),
+ 'roleBaseline':lambda x:isinstance(x.get('roles'),dict) and set(x['roles'])=={'mediator','gateway','backend','reader'}
+      and all(isinstance(value,dict) and 'oldRevision' in value for value in x['roles'].values()),
+ 'rollbackReceipt':lambda x:'settlementSha256' in x and 'roles' in x and 'ledger' in x,
+ 'auditReceipt':lambda x:all(key in x for key in ('runId','limits','accountableOperator')),
+ 'durableStopReceipt':lambda x:x.get('purpose')=='oldx.h2ah.private-rehearsal.stop.v1',
+ 'cleanupReceipt':lambda x:all(key in x for key in ('ledger','activation','fixture','roles','product','settlementSha256')),
+ 'signingCustody':lambda x:{'controller','observer','lifecycle'}<=set(x) and
+      all(isinstance(x[key],dict) for key in ('controller','observer','lifecycle')),
+}
+located={key:sorted({digest for digest,doc in records.values() if any(
+    match(obj) for obj in objects(doc))}) for key,match in shape.items()}
+controller_pins=set()
+public_keys={item['controllerPublicKeyPem'] for _,document in records.values() for item in objects(document)
+             if isinstance(item.get('controllerPublicKeyPem'),str)
+             and item['controllerPublicKeyPem'].startswith('-----BEGIN PUBLIC KEY-----')
+             and len(item['controllerPublicKeyPem'])<=8192}
+if len(public_keys)>8:
+    report['remaining']['trustDiscovery']='NARROW_TO_EXACT_EXISTING_CONTROLLER_RECORD'
+else:
+    for pem in sorted(public_keys):
+        try:
+            result=subprocess.run(['/usr/bin/openssl','pkey','-pubin','-outform','DER'],
+                                  input=pem.encode(),capture_output=True,timeout=10,
+                                  env={'PATH':'/usr/bin:/bin','OPENSSL_CONF':'/dev/null','LC_ALL':'C'})
+            if result.returncode==0 and 0<len(result.stdout)<=8192:
+                controller_pins.add(sha(result.stdout))
+        except (OSError,subprocess.TimeoutExpired):
+            report['remaining']['trustDiscovery']='LOCAL_PUBLIC_KEY_PARSE_UNAVAILABLE'
+located['trustPayload']=sorted({digest for digest,doc in records.values() if isinstance(doc,dict)
+                               and doc.get('spkiText') in controller_pins})
+report['retainedSchemaMatches']={key:len(values) for key,values in located.items()}
+report['examinedPrivateJson']=len(records)+len(inputs)
+for key,values in located.items():
+    report['remaining'][key]='REVIEW_LOCATED_CANDIDATES' if values else 'NO_MATCH_IN_INSPECTED_SCOPE_OR_FUTURE_READBACK'
+for label in ('publisherGrantReadback','approvedUtcWindow','mutationApproval','numericVersionReadbacks',
+              'candidateReadbacks','activationGeneration','lifecycleAdmission','settlementRollbackReadbacks'):
+    report['remaining'][label]='EXACT_SEPARATE_APPROVAL_OR_OBSERVED_VALUE_PENDING'
+
+target=drafts/'offline-candidates-7596871421'
+if os.path.lexists(target):
+    report['remaining']['candidatePacket']='EXISTING_PRIVATE_CANDIDATES_PRESERVED'
+elif len(candidate_paths)==2:
+    target.mkdir(mode=0o700)
+    def save(name,value):
+        raw=encode(value)
+        with (target/name).open('xb') as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        report['privateCandidateHashes'][name]=sha(raw)
+        return sha(raw)
+    common={'checkpoint':'7596871421','project':'oldx-staging','accountableOwner':'Yasmin Parmar',
+            'riskSha256':pin,'notAfter':expiry,'paths':candidate_paths,'state':'PREPARED_FOR_OWNER_REVIEW',
+            'observationsPending':True}
+    limits={'products':1,'photos':1,'signAttempts':6,'statusReads':24,'requests':20,'windowMs':1200000}
+    controls={
+      'audit':{**common,'limits':limits,'custodyDraftSha256':custody_pin,'storageEvidenceSha256':storage_pin,
+               'authorizationSha256':custody.get('evidenceSha256',{}).get('authorization'),
+               'requiredReadbacks':['approvedActorsAndUtc','candidateIamAndTraffic','counterAndLedger','storageIntentsAndEtags']},
+      'durableStop':{**common,'route':'/internal/rehearsal-stop','ledger':'existing permanent Backend ledger',
+               'signedFields':['declarationSha256','lifecycleSha256','activationGeneration','runId','expiresAtMs'],
+               'requireTerminalSettlementAndInFlightOutcome':True},
+      'cleanup':{**common,'order':['stop','settle','reconcileExactObjectsAndSyntheticProduct',
+                                 'restoreAttemptOwnedTrafficTagsAndIam'],
+                 'requiredReadbacks':['exactGenerationAbsence','syntheticProductAbsence','candidateTagAbsence',
+                                      'baselineIamRestored','oldTraffic100','candidateTraffic0'],
+                 'rollbackPreconditions':['exactResourceUid','matchingPostWriteEtag','exactGeneration']},
+    }
+    attachments={'evidenceFiles':{},'evidenceSha256':{},'state':'ATTACH_ONLY_AFTER_REVIEW'}
+    for label,record in controls.items():
+        filename=label+'-control.candidate.json'
+        attachments['evidenceFiles'][label]=str(target/filename)
+        attachments['evidenceSha256'][label]=save(filename,record)
+    save('custody-bindings.candidate.json',attachments)
+    image_names={'mediator':'oldx-c2-mediator-h2ah','gateway':'oldx-c2-gateway-h2ah',
+                 'backend':'oldx-c2-backend-h2ah','reader':'oldx-c2-kms-reader'}
+    image_digests=dict(zip(image_names,(
+        'f5eb64df488e4238220f4ab0935e49461223cfa79153239560a8f7fa6b29808d',
+        'd879d2f090df76ad6bf4ca910f447c2a991065fb7d1881033f782567a1fca08c',
+        '3a25e51de5e148308996a3fd215c16361b58638a87e5d6e3f2061737ce72efc4',
+        '4f66f2373e879754b32c149eaf7ac7d6e37a113e8326ace5f36e4518f0842cad',
+    )))
+    images={key:'asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/'+name+'@sha256:'+image_digests[key]
+            for key,name in image_names.items()}
+    save('release-bindings.candidate.json',{**common,'sourceRevision':'617bd70c5bba7253b76be041b27f18e31686d76c',
+         'fourRoleImages':images,'productReleaseImages':{key:images[key] for key in ('mediator','gateway','backend')},
+         'fixtureSha256':r['FIXTURE_SHA256'],'fixtureScanReceiptSha256':r['SCAN_RECEIPT_SHA256'],
+         'fixtureGeneration':None,'configVersion':None,'trustVersion':None,'backendCursorVersion':1,
+         'activationGeneration':None})
+    for field in ('cloudMutationApprovalComment','custodyReceipt','custodySha256'):
+        candidate.pop(field,None)
+    save('admission-fields.candidate.json',candidate)
+    save('retained-evidence-index.candidate.json',{'roles':roles,'inventories':inventory,
+         'schemaCandidates':located,'iamWriterEvidence':writer_hashes,'versionWriter':version_writer,
+         'versionWriterEvidence':version_hashes,'fileHashes':{str(path):digest for path,(digest,_) in records.items()}})
+    if policies is not None:
+        save('storage-delta.candidate.json',policies)
+    for directory in (target,drafts):
+        fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+print(json.dumps(report,sort_keys=True))
+PY
+```
+
+The candidate control records and projected Storage delta are offline inputs to review. They confer no cloud authority and must never be substituted for observed Publisher, effective access, stop or cleanup evidence. An already used candidate directory is preserved. If a discovery bound is met, narrow to the retained receipt's existing paths instead of broadening the search or rerunning old diagnostics.
+
+### Minimal operational decisions after the private projection
+
+1. **Resolve owner evidence and review the candidate controls.** Select the proven existing two-bucket IAM writer and Config/Trust version writer. Reuse one proven active custom create-only role. Use the existing exact role-creation proposal only if complete reviewed inventory rules out reuse and current permission support is established. Attach the reviewed control path/hash pairs in the existing custody contract. Confirm effective isolation of the reserved objects and their adjacent paths with retained evidence. Any unresolved tuple remains HOLD.
+2. **Approve Publisher, then exact two-bucket apply and rollback.** Pin caller, account, minimal permission, UTC window, previous Publisher ETag and rollback scope separately. The actual positive authority result and post-grant ETag enter custody before the exact final apply digest is approved. Scope rollback separately to verified writes and post-write ETags. Preserve exact draft/renderer output hashes and actual readbacks.
+3. **Approve fixture/configuration and private attachments in dependency order.** Use the reviewed fixture bytes and exact reserved path. Bind the observed fixture generation before the signed rehearsal declaration. Separately authorize signing/payloads and Config/Trust version adds, then all four exact private attachments, with unchanged baseline traffic, env and mount limits. The signed observer readback, activation generation and lifecycle proof follow actual attachment observation.
+4. **Approve one bounded rehearsal and exact cleanup.** Keep the existing two actors, one product/photo, six sign attempts, 24 status reads, 20 requests and 20-minute maximum. Preserve stop, settlement, guarded object/record/tag cleanup, IAM restoration, baseline traffic and G2/G4/G8 disposition. All authority stays inside the approved evidence window. [Existing separate approval boundaries](#separate-approval-packets-in-execution-order)
+
 ## 10 Dec 2026 — accepted four-image risk disposition and final configuration/IAM admission
 
-**Image risk disposition accepted for the exact scope. Configuration and rehearsal HOLD. Product and Production OFF.** Yasmin Parmar approved `def1ea036c27ca8c5c2fdc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1` for Build `307d4787-218f-48cf-98bc-7ff693b52c44`, source `617bd70c5bba7253b76be041b27f18e31686d76c`, from `2026-12-10T18:38:03Z` through `2026-12-11T14:34:35Z` exclusive. It covers these exact images for private default-OFF release preparation and separately approved rehearsal only. Preserve the completed verification, provenance, inventory, SBOM and Grype evidence. Apply the earlier of that expiry and any applicable evidence expiry. [Owner decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7596508030) · [Accepted image evidence](#10-dec-2026--four-image-verification-complete-exact-residual-disposition-pending)
+**Image risk disposition accepted for the exact scope. Configuration and rehearsal HOLD. Product and Production OFF.** Yasmin Parmar approved `def1ea036c27ca8c5c2f2dc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1` for Build `307d4787-218f-48cf-98bc-7ff693b52c44`, source `617bd70c5bba7253b76be041b27f18e31686d76c`, from `2026-12-10T18:38:03Z` through `2026-12-11T14:34:35Z` exclusive. It covers these exact images for private default-OFF release preparation and separately approved rehearsal only. Preserve the completed verification, provenance, inventory, SBOM and Grype evidence. Apply the earlier of that expiry and any applicable evidence expiry. [Owner decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7596508030) · [Accepted image evidence](#10-dec-2026--four-image-verification-complete-exact-residual-disposition-pending)
 
 ### Fixed release and custody bindings
 
@@ -39,7 +442,7 @@ canonical=lambda obj:json.dumps(obj,sort_keys=True,separators=(',',':')).encode(
 hex64=lambda value:isinstance(value,str) and re.fullmatch(r'[a-f0-9]{64}',value) is not None
 source='617bd70c5bba7253b76be041b27f18e31686d76c'
 job='307d4787-218f-48cf-98bc-7ff693b52c44'
-risk_pin='def1ea036c27ca8c5c2fdc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1'
+risk_pin='def1ea036c27ca8c5c2f2dc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1'
 deadline=datetime.fromisoformat('2026-12-11T14:34:35+00:00')
 start=datetime.fromisoformat('2026-12-10T18:38:03+00:00')
 now=datetime.now(timezone.utc)

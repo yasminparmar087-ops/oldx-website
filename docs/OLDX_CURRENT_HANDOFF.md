@@ -1,5 +1,44 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — final-base PAB attribution evidence limitation
+
+**Both action attributions remain HOLD. Product and Production OFF.** The two authorized reads under `7586962862` are consumed. The retained `token-audit.json` and `occurrence-audit.json` each contain an empty array. Both exact byte hashes are `37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570`. No attribution JSON was generated. Preserve these exports, their collection marker, and the underlying evidence without replay. [Owner result](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7589731627)
+
+| Evidence reviewed offline | What it establishes |
+| --- | --- |
+| Admission `08a6a056f9125950a36a597c3e35f96db0b593a93abc5e71bc2427cf7c4f31fd` | Five builder decisions were `CAN_ACCESS`. The two exact Cloud Build service-agent tuples returned Allow `GRANTED`, Deny `NOT_DENIED`, PAB `UNKNOWN_INFO` and overall `UNKNOWN_INFO`. The journal explicitly had `actionAttributionVerified=false`. It supplies scoped pre-admission policy evidence. Neither effective permission denial nor exact successful use is established. |
+| Terminal Build `a1406947a79877d208cdec7d3da2656f2d3ff0e22940992910aecbeb42fa47f7` | Build `9731857c-c455-4fd8-8cd6-f850bc0ae081` reached `SUCCESS` in `oldx-staging/asia-south1`, with the configured `oldx-step04-build` service account and exact output digest `sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3`. The Build result identifies the service account used by the recipe. It supplies no token-mint audit record or occurrence-create caller. |
+| Provenance `f79e5856cc06ba6651acc8d3b6f095ed637a3b7c7727ec9be15c84c1a655165c` | The Google DSSE signature and exact invocation/source/recipe/subject verified offline. Signed parameters confirm the configured builder service account. The surrounding retained Artifact Analysis response contains two BUILD occurrences joined to this Build ID and immutable digest and records their creation times. The envelope proves Google builder provenance. The occurrence wrappers prove the observed objects exist. Neither contains a principal or authorization outcome for the two required API actions. |
+| Existing audit configuration evidence | The historical owner report `7458634126` described disabled relevant Data Access logging in an earlier Firebase Admin SDK credential investigation. That report cannot establish effective service-specific or inherited settings, exemptions, reader visibility, routing or retention at this Build's execution time. None of the available Build, IAM admission or provenance records carries those settings. The private owner-root policy records were inaccessible here. [Historical owner evidence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7458634126) |
+
+Both reads ended at the retained Build finish time, `2026-12-10T12:28:32.726523Z`. The two retained occurrence wrappers report creation at `12:28:44.171831Z` and `12:28:49.886501Z`, about 11.4 and 17.2 seconds after the cutoff. This is a concrete limit of the occurrence search window. The wrapper creation times do not establish the corresponding audit event times or creator. The token query also required the exact principal, permission, method and builder account name, and the occurrence query required the exact actor, method, permission and digest URI fields. Filter representation and visibility can limit either result. A successful empty query means no rows were returned for that scope. It provides no proof of denial, nonoccurrence, log configuration, or attribution. Google documents `DATA_READ` for `GenerateAccessToken` and `DATA_WRITE` for the Grafeas create-occurrence methods. [Credential audit logging](https://docs.cloud.google.com/iam/docs/audit-logging/audit-logging-iamcreds) · [Artifact Analysis audit logging](https://docs.cloud.google.com/artifact-analysis/docs/artifact-analysis-audit-logging) · [Data Access configuration and visibility](https://docs.cloud.google.com/logging/docs/audit/configure-data-access) · [Google build provenance](https://docs.cloud.google.com/build/docs/securing-builds/generate-validate-build-provenance)
+
+### Shortest remaining decision
+
+The existing evidence verifies the artifact and confirms publication of provenance for this build. **It cannot attribute either action to the deferred service agent.** Retained policy or logging configuration could explain the empty results, and only an existing exact event with the expected actor, successful permission exercise, target and build correlation could close attribution. No such record is available in the reviewed bundle. Given the consumed reads and the no-repeat direction, recommend one explicit, time-limited evidence-limitation decision for this build and digest. Keep both actions `UNATTRIBUTED`. The decision may accept the evidence limitation for exact private default-OFF evidence and downstream source/build-packet preparation only, with no change to actual authorization or any broader security gate.
+
+For owner review, use the following exact scope and explicitly select a UTC start and expiry no later than the existing risk approval expiry (`2026-12-11T14:34:35Z`). Approval of the CVE disposition alone supplies no PAB exception.
+
+```text
+APPROVE STEP05 EXACT PRIVATE OFF PAB EVIDENCE LIMITATION
+buildId=9731857c-c455-4fd8-8cd6-f850bc0ae081
+childDigest=sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3
+admissionSha256=08a6a056f9125950a36a597c3e35f96db0b593a93abc5e71bc2427cf7c4f31fd
+buildSha256=a1406947a79877d208cdec7d3da2656f2d3ff0e22940992910aecbeb42fa47f7
+provenanceSha256=f79e5856cc06ba6651acc8d3b6f095ed637a3b7c7727ec9be15c84c1a655165c
+tokenAuditSha256=37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570
+occurrenceAuditSha256=37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570
+tokenAttribution=UNATTRIBUTED
+occurrenceAttribution=UNATTRIBUTED
+scope=private-default-off-base-evidence-and-source-build-packet-preparation-only
+approvedAt=<UTC start>
+expiresAt=<UTC expiry no later than 2026-12-11T14:34:35Z>
+acceptEvidenceLimitationWithoutAttribution=true
+```
+
+The service-agent scope remains exactly `service-38472235077@gcp-sa-cloudbuild.iam.gserviceaccount.com` for `iam.serviceAccounts.getAccessToken` on `oldx-step04-build@oldx-staging.iam.gserviceaccount.com` and `containeranalysis.occurrences.create` on `projects/oldx-staging`. If approved, review one digest-bound verifier branch that emits a separate evidence-limitation disposition, carries both `UNATTRIBUTED` results and enforces the exact evidence pins and window. Preserve the ordinary action-attribution gate and the separate CVE, receipt-signing, derivative build and deployment approvals. If the owner declines or the window expires, retain HOLD. No audit query, Cloud change, rebuild, rescan, IAM grant, logging change or signing ran in this review.
+
+
 ## 10 Dec 2026 — approved exact private OFF base risk disposition
 
 Owner approval `7589462843` accepts the ten exact High rows for Build `9731857c-c455-4fd8-8cd6-f850bc0ae081` and digest `sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3` from **2026-12-10 14:34:35 UTC** up to **2026-12-11 14:34:35 UTC**, exclusive at expiry. The scope is private default-OFF staging evidence acceptance and downstream source/build-packet preparation only. Derivative execution, signing, deployment, public ingress, Product and Production remain outside this approval. Stop on a known applicable fix, new finding, or changed source/runtime, environment, mount or native-module inventory. Actual derivative inventory, configuration, ingress and rollback remain separately gated. [Exact owner decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7589462843) · [Reviewed disposition and all 40 findings](#10-dec-2026--exact-base-candidate-high-findings-disposition)
@@ -14,7 +53,7 @@ The existing nonroot verifier's explicit candidate mode binds the fixed staging 
 | Ten complete High rows, canonical ordered JSON array | `d0970ff3c4b68aee725bbe033710bc8781ded6250cbc6d090e6f7edf077e89ea` |
 | Verifier | `1f498b35d0dc84d6cf707e5148a9222721e69755f9d755b8c97e9891b2e0bf4d` |
 
-The remaining owner sequence is to run only the [two approved unconsumed PAB reads](#only-the-two-unconsumed-pab-reads), review the exact action correlation, and attach only the verified audit and attribution records to the owner evidence bundle. Keep the raw scans, findings, and markers intact. Resolve any pending audit or technical review before a separate owner approval of the exact final record hash and signing invocation. The signed receipt for this scope must add the following field alongside the existing owner receipt fields. Its `checkedAt` must fall within the approved window.
+Both approved PAB reads are now consumed. See the [current evidence-limitation review](#10-dec-2026--final-base-pab-attribution-evidence-limitation) for the remaining decision. Keep the raw scans, findings, and markers intact. Resolve any pending audit or technical review before a separate owner approval of the exact final record hash and signing invocation. The signed receipt for this scope must add the following field alongside the existing owner receipt fields. Its `checkedAt` must fall within the approved window.
 
 ```json
 "candidateRiskDisposition": {
@@ -93,9 +132,9 @@ acceptResidualRiskUnderRecordedControls=true
 
 At this review checkpoint the existing verifier rejected High findings. The subsequent owner decision and exact verifier handling are recorded above. Keep PAB and separate signing requirements in place.
 
-### Only the two unconsumed PAB reads
+### Historical PAB read command — both reads consumed
 
-No Cloud calls were made in this review. For the existing approved owner SDK access under `7586962862`, the command below uses the retained Build window `2026-12-10T10:25:53.712545848Z` to `2026-12-10T12:28:32.726523Z`. It reuses the pinned collector's two exact audit filters and its correlation check. It permits only a bounded read per action: the Cloud Build service agent's credential mint on the exact builder account and the Artifact Analysis occurrence creation tied to the exact digest and build. A matching timestamp alone, missing logs, or missing build correlation leaves HOLD. The command makes no other Cloud request. After owner review, run from this packet checkout on the same protected Ubuntu host. Preserve the three existing evidence directories and return only the sanitized terminal JSON. [Read approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7586962862)
+The historical command below was consumed and is retained for evidence. Existing owner SDK access under `7586962862`, the command below uses the retained Build window `2026-12-10T10:25:53.712545848Z` to `2026-12-10T12:28:32.726523Z`. It reuses the pinned collector's two exact audit filters and its correlation check. It permits only a bounded read per action: the Cloud Build service agent's credential mint on the exact builder account and the Artifact Analysis occurrence creation tied to the exact digest and build. A matching timestamp alone, missing logs, or missing build correlation leaves HOLD. The command makes no other Cloud request. After owner review, run from this packet checkout on the same protected Ubuntu host. Preserve the three existing evidence directories and return only the sanitized terminal JSON. [Read approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7586962862)
 
 ```bash
 (

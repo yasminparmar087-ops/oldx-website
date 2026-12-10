@@ -1,5 +1,32 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — approved final base digest evidence collection
+
+Issue #17 comment `7586962862` authorizes one digest-specific verification/scan, two bounded existing Data Access reads and the exact owner public PEM for the private staging model. The owner reports **SUCCESS** for Build `9731857c-c455-4fd8-8cd6-f850bc0ae081`. The approved reference is `asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-step05-v2-custom-base@sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3`. The ACK SHA-256 is `c4ffdc49d994d3282a699a1205090a939c3769dcb4caa1f2759aa38561707663`. The PEM SHA-256 is `d8a71d95c776028a1377ce6bb8bd5b0fbcc0e8c6c74ae1692557e4753b6df5d4`. The source verifier stays pinned to checkpoint `630fb659867e6e26c84d9555545d2d3eed40f394`. [Exact collection approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7586962862)
+
+This workspace cannot access the owner-root journals or SDK and lacks Docker socket access. Actual digest verification, scanning and both audit attributions are pending owner-side evidence. The collector passed focused offline checks for exact build correlation, denial and wrong-digest rejection, and file-to-SBOM matching. No live evidence was collected here.
+
+Run the single block from this packet checkout on the existing Ubuntu host. Set `OWNER_VERIFY_USER` to the already approved local nonroot account with existing Docker access and a valid Grype DB at most 48 hours old. Set `OWNER_PUBLIC_PEM` to the absolute path to the approved **public** PEM. The exact owner SDK, private SDK configuration, pinned scanner binaries, existing Docker daemon and `readelf`/`dpkg-deb`/`openssl` are required. The root portion reads the retained journal and uses the existing scoped SDK profile. Docker and scanners run as the named nonroot account. Keep the prior three build journals in place.
+
+```bash
+(
+  set -eu
+  printf '%s  %s\n' \
+    ea365baeeed5b0c0103bb83bf52fcb462e742162cb9818549afb722bc0f970a9 \
+    scripts/step05-v2-collect-final-base.py | sha256sum --check --strict -
+  sudo -- /usr/bin/python3 -B "$PWD/scripts/step05-v2-collect-final-base.py" \
+    --user "${OWNER_VERIFY_USER:?existing approved nonroot account required}" \
+    --pem "${OWNER_PUBLIC_PEM:?exact approved public PEM path required}"
+)
+```
+
+The batch binds the exact positive terminal Build, immutable tag, Google-signed provenance, raw registry manifest/config and locked materials to the acknowledged request. The local checks use the same digest and inspect the final Node ELF and actual loaded libraries, nonroot smoke and TLS. Positive TLS is one handshake to `deb.debian.org:443` with default chain and hostname validation. The negative uses a one-day ephemeral self-signed fixture inside a network-none container and requires the exact untrusted-chain rejection. No receipt key is read or generated. Syft uses the squashed exact image with all-file SHA-256 collection. Grype consumes the exact Syft file using the existing valid DB. Reconciliation compares image bytes and links with the authenticated runtime packages and assembled files. A runtime package with incomplete scanner coverage remains HOLD. [Syft file selection](https://oss.anchore.com/docs/guides/sbom/file-selection/)
+
+The collector performs at most one bounded existing Data Access read per deferred action after the image checks pass. Both use the exact build interval, Cloud Build service agent, permission and target, with a ten-row acceptance limit. It requires successful permission evidence and an exact Build ID or full Build resource in provider correlation fields. If unavailable, redacted, ambiguous, truncated or missing, retain the raw result privately and report HOLD for the exact action. No broader search, policy replay, log configuration or IAM change is authorized. The conservative matcher can hold a differently structured provider event for review of the already collected bytes.
+
+Private files are created once under `/var/tmp/oldx-final-base-verification-5e85291d27f349c6` and handed to the existing nonroot account. An existing directory stops a repeat. On failure preserve the partial bundle and the sanitized terminal JSON. Share only that JSON and, for ChatGPT review, a redacted view of any relevant findings or attribution with exact build/digest, method, target, outcome and artifact hashes. Do not post the private journal, raw audit exports, credentials or raw working files to GitHub. **The collector never signs the verification receipt.** After review of actual evidence, the owner must approve the exact final approval-record hash and signature invocation separately. Product and Production OFF.
+
+
 ## 10 Dec 2026 — Step05 single-owner automated base verification
 
 The owner approved ChatGPT technical review plus automated cryptographic verification for the exact Step05 private staging base. The owner retains custody of a dedicated receipt key and accepts the residual common-owner control risk. The approved model is owner-controlled. It supplies no independent third-party verification or production security acceptance. This policy amendment covers source preparation. Build `9731857c-c455-4fd8-8cd6-f850bc0ae081`, its request and all three journals remain untouched. [Owner approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7583358762)

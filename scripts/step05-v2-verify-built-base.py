@@ -2,6 +2,7 @@
 """Offline acceptance checks for a separately approved one-shot custom base build."""
 import argparse
 import base64
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import gzip
 import hashlib
@@ -38,6 +39,26 @@ OWNER_EVIDENCE={
 }
 SERVICE_AGENT='service-38472235077@gcp-sa-cloudbuild.iam.gserviceaccount.com'
 GRYPE_SHA='322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b'
+
+
+RISK_COMMENT='7589462843'
+RISK_SCOPE='private-default-off-base-evidence-and-source-build-packet-preparation-only'
+RISK_REVIEW_COMMIT='2297f985f62f45fa3962fd5cafc0b16c5f02c884'
+RISK_START='2026-12-10T14:34:35Z'
+RISK_END='2026-12-11T14:34:35Z'
+RISK_IMAGE='asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-step05-v2-custom-base@sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3'
+RISK_CONFIG='ae42088a109cae993713a5fe4f264a1433fbc83f6ddedb9e1ec37b5ffaba15df'
+RISK_SBOM='9e21aa7fcb13d3daa696a7f1490790962e0185857aef96377ba6841f23ec0fbd'
+RISK_SCAN='ce237ec08adb6bc6e6a365529de13e1c65948212c56cbfbd79fee306ffd33a57'
+RISK_HIGH='d0970ff3c4b68aee725bbe033710bc8781ded6250cbc6d090e6f7edf077e89ea'
+RISK_TOTALS={'High':10,'Medium':14,'Low':5,'Negligible':11}
+RISK_HIGH_ROWS=(
+    *((cve,package,'14.2.0-19')
+      for cve in ('CVE-2026-95619','CVE-2026-102010')
+      for package in ('gcc-14','libatomic1','libgcc-s1','libstdc++6')),
+    ('CVE-2026-146837','libc6','2.41-12+deb13u6'),
+    ('CVE-2026-146838','libc6','2.41-12+deb13u6'),
+)
 
 
 def require(ok,label):
@@ -190,7 +211,28 @@ def archive_scan_input(policy,sbom_raw,reference,config_id,record,archive_sha):
 
 
 
-def verify_scans(policy,sbom_raw,grype_raw,reference,config_id,now,*,archive_record=None,archive_sha=None):
+def candidate_risk_disposition(policy,*,scope,build_id,reference,config_id,sbom_raw,grype_raw,now):
+    require(scope==RISK_SCOPE and build_id==OWNER_BUILD,'RISK_APPROVAL_SCOPE')
+    start,end=(datetime.fromisoformat(value.replace('Z','+00:00')) for value in (RISK_START,RISK_END))
+    require(now.tzinfo is not None and start<=now<end,'RISK_APPROVAL_WINDOW')
+    require(reference==RISK_IMAGE and config_id==RISK_CONFIG,'RISK_CANDIDATE_IDENTITY')
+    digest=policy['digest']
+    require(digest(sbom_raw)==RISK_SBOM and digest(grype_raw)==RISK_SCAN,'RISK_SCAN_BYTES')
+    matches=policy['decode'](grype_raw)['matches']
+    require(isinstance(matches,list) and len(matches)==40
+            and Counter(row['vulnerability']['severity'] for row in matches)==RISK_TOTALS,'RISK_FINDING_COUNTS')
+    high=[row for row in matches if row['vulnerability']['severity']=='High']
+    rows=tuple((row['vulnerability']['id'],row['artifact']['name'],row['artifact']['version']) for row in high)
+    canonical=json.dumps(high,sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()
+    require(rows==RISK_HIGH_ROWS and digest(canonical)==RISK_HIGH,'RISK_EXACT_HIGH_ROWS')
+    return {'ownerApprovalComment':RISK_COMMENT,'accountableOwner':'Yasmin Parmar','scope':RISK_SCOPE,
+            'reviewCommit':RISK_REVIEW_COMMIT,'approvedAt':RISK_START,'expiresAt':RISK_END,
+            'highRowsSha256':RISK_HIGH,'findingCounts':dict(RISK_TOTALS)}
+
+
+
+def verify_scans(policy,sbom_raw,grype_raw,reference,config_id,now,*,archive_record=None,archive_sha=None,
+                 candidate_risk_scope=None,build_id=None):
     require(policy['digest'](SCANNER_CUSTODY.read_bytes())==SCANNER_CUSTODY_PIN,'SCANNER_CUSTODY_PIN')
     scanner=runpy.run_path(str(SCANNER_CUSTODY))
     require(scanner['SYFT_SHA']==SYFT_SHA and scanner['GRYPE_SHA']==GRYPE_SHA,'SCANNER_TOOL_PIN')
@@ -205,6 +247,10 @@ def verify_scans(policy,sbom_raw,grype_raw,reference,config_id,now,*,archive_rec
             and db['valid'] is True and isinstance(grype['matches'],list),'SCANNER_OR_DB_CUSTODY')
     built,_=scanner['db_metadata'](db,now)
     require(now-built<=timedelta(hours=48),'SCAN_DB_AGE_UNVERIFIED')
+    if candidate_risk_scope is not None:
+        require(archive_record is not None,'RISK_ARCHIVE_CUSTODY')
+        return candidate_risk_disposition(policy,scope=candidate_risk_scope,build_id=build_id,
+                     reference=reference,config_id=config_id,sbom_raw=sbom_raw,grype_raw=grype_raw,now=now)
     require(all(m['vulnerability']['severity'] in ('Medium','Low','Negligible') for m in grype['matches']),
             'UNRESOLVED_FINDING')
 
@@ -303,11 +349,15 @@ def main():
     parser.add_argument('--approved-verifier-key-sha256',required=True)
     parser.add_argument('--approved-build-ack-sha256',required=True)
     parser.add_argument('--owner-approval-sha256',help='Exact approved staging-only owner verification record digest')
+    parser.add_argument('--candidate-risk-scope',choices=[RISK_SCOPE],
+                        help='Apply the exact time-limited private OFF disposition in Issue #17')
     args=parser.parse_args()
     phase='VERIFIER'
     try:
         import hashlib
         require(os.geteuid()!=0,'NONROOT_VERIFIER_REQUIRED')
+        require(args.candidate_risk_scope is None or args.owner_approval_sha256 is not None,
+                'RISK_REQUIRES_OWNER_CONTROLLED_VERIFICATION')
         sha=lambda raw:hashlib.sha256(raw).hexdigest()
         require(sha(REUSE.read_bytes())==REUSE_PIN,'VERIFIER_PIN')
         policy=runpy.run_path(str(REUSE))
@@ -419,19 +469,30 @@ def main():
         require(material_data=={'packetSha256':base['PACKET'],'materials':expected},'MATERIALS_SET')
         now=datetime.now(timezone.utc)
         observed=datetime.fromisoformat(signed['checkedAt'].replace('Z','+00:00'))
-        require(signed=={**owner_fields,'schema':schema,'checkedAt':signed['checkedAt'],
+        phase='SCAN_AND_RISK_DISPOSITION'
+        risk=verify_scans(policy,scan_sbom,grype,reference,config_id,now,archive_record=archive_record,
+                          archive_sha=archive_sha,candidate_risk_scope=args.candidate_risk_scope,build_id=build['id'])
+        risk_fields={'candidateRiskDisposition':risk} if risk is not None else {}
+        if risk is not None:
+            start=datetime.fromisoformat(RISK_START.replace('Z','+00:00'))
+            require(start<=observed,'RISK_RECEIPT_PREDATES_APPROVAL')
+        phase='VERIFICATION_RECEIPT'
+        require(signed=={**owner_fields,**risk_fields,'schema':schema,'checkedAt':signed['checkedAt'],
                          'buildId':build['id'],'child':reference,'configSha256':config_id,
                          'requestSha256':sha(request_raw),'materialsSha256':sha(materials),
                          'sbomSha256':sha(sbom),'grypeInputSbomSha256':sha(scan_sbom),'grypeSha256':sha(grype),'syftToolSha256':SYFT_SHA,
                          'grypeToolSha256':GRYPE_SHA,'downloadedDigestVerified':True,'runtimeLinkageVerified':True,
                          'tlsPositiveAndNegativeVerified':True,'fileOwnershipAndSbomReconciled':True}
                 and timedelta(0)<=now-observed<=timedelta(hours=24),'VERIFICATION_RECEIPT_SCOPE')
-        verify_scans(policy,scan_sbom,grype,reference,config_id,now,
-                     archive_record=archive_record,archive_sha=archive_sha)
+        if risk is not None:
+            require(datetime.now(timezone.utc)<datetime.fromisoformat(RISK_END.replace('Z','+00:00')),
+                    'RISK_APPROVAL_WINDOW')
     except Exception:
         print('V2_BASE_VERIFICATION_HOLD_PHASE='+phase)
         return 1
-    if args.owner_approval_sha256 is not None:
+    if args.candidate_risk_scope is not None:
+        print('V2_BASE_EXACT_RISK_DISPOSITION_VERIFIED_PRIVATE_OFF_EVIDENCE_AND_PACKET_PREPARATION_ONLY_PRODUCT_PRODUCTION_OFF')
+    elif args.owner_approval_sha256 is not None:
         print('V2_BASE_OWNER_CONTROLLED_AUTOMATED_VERIFICATION_PASS_PRIVATE_STAGING_ONLY_PRODUCT_PRODUCTION_OFF')
     else:
         print('V2_BASE_VERIFIED_SOURCE_MATERIALS_PROVENANCE_SECURITY_REVIEW_REQUIRED')

@@ -343,6 +343,51 @@ class PostBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SUPPLEMENT_PACKAGE_PIN"):
             verifier["supplemented_scan_sbom"](policy, raw, record, closure)
 
+    def test_candidate_risk_accepts_only_exact_scope_window_and_finding_rows(self):
+        verifier = runpy.run_path(str(ROOT / "step05-v2-verify-built-base.py"))
+        policy = runpy.run_path(str(ROOT / "step05-a3v-managed-provenance.py"))
+        check = verifier["candidate_risk_disposition"]
+        digest = policy["digest"]
+        high = [{"vulnerability": {"id": cve, "severity": "High"},
+                 "artifact": {"name": name, "version": version}}
+                for cve, name, version in verifier["RISK_HIGH_ROWS"]]
+        other = [{"vulnerability": {"severity": severity}}
+                 for severity, count in verifier["RISK_TOTALS"].items() if severity != "High"
+                 for _ in range(count)]
+        encode = lambda obj: json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
+        sbom, scan = b"synthetic test SBOM", encode({"matches": high + other})
+        begin = datetime.fromisoformat(verifier["RISK_START"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(verifier["RISK_END"].replace("Z", "+00:00"))
+        base = dict(scope=verifier["RISK_SCOPE"], build_id=verifier["OWNER_BUILD"],
+                    reference=verifier["RISK_IMAGE"], config_id=verifier["RISK_CONFIG"],
+                    sbom_raw=sbom, grype_raw=scan, now=begin)
+
+        with patch.dict(check.__globals__, RISK_SBOM=digest(sbom), RISK_SCAN=digest(scan),
+                        RISK_HIGH=digest(encode(high))):
+            result = check(policy, **base)
+            self.assertEqual(result["ownerApprovalComment"], "7589462843")
+            self.assertEqual(result["findingCounts"]["High"], 10)
+            for override, reason in (
+                ({"scope": "private-enabled-staging"}, "RISK_APPROVAL_SCOPE"),
+                ({"build_id": "different-build"}, "RISK_APPROVAL_SCOPE"),
+                ({"now": end}, "RISK_APPROVAL_WINDOW"),
+                ({"now": begin - timedelta(seconds=1)}, "RISK_APPROVAL_WINDOW"),
+                ({"reference": base["reference"] + "0"}, "RISK_CANDIDATE_IDENTITY"),
+                ({"config_id": "0" * 64}, "RISK_CANDIDATE_IDENTITY"),
+                ({"sbom_raw": sbom + b"!"}, "RISK_SCAN_BYTES"),
+                ({"grype_raw": scan + b" "}, "RISK_SCAN_BYTES"),
+            ):
+                with self.subTest(override=override), self.assertRaisesRegex(ValueError, reason):
+                    check(policy, **{**base, **override})
+            wrong_file = {**high[0], "artifact": {**high[0]["artifact"], "locations": [{"path": "/different"}]}}
+            altered_rows = encode({"matches": [wrong_file, *high[1:], *other]})
+            critical = {"vulnerability": {"severity": "Critical"}}
+            altered_severity = encode({"matches": [*high, critical, *other[1:]]})
+            for wrong, reason in ((altered_rows, "RISK_EXACT_HIGH_ROWS"),
+                                  (altered_severity, "RISK_FINDING_COUNTS")):
+                with patch.dict(check.__globals__, RISK_SCAN=digest(wrong)), self.assertRaisesRegex(ValueError, reason):
+                    check(policy, **{**base, "grype_raw": wrong})
+
     def test_automatic_reporting_uses_existing_outbox_and_rejects_raw_payload(self):
         ns = REPORT["load_reporter"](RUNNER["BASE_REPORTER"].read_bytes())
         validate = REPORT["validate"]

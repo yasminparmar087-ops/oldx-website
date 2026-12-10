@@ -1,5 +1,52 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — approved exact private OFF base risk disposition
+
+Owner approval `7589462843` accepts the ten exact High rows for Build `9731857c-c455-4fd8-8cd6-f850bc0ae081` and digest `sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3` from **2026-12-10 14:34:35 UTC** up to **2026-12-11 14:34:35 UTC**, exclusive at expiry. The scope is private default-OFF staging evidence acceptance and downstream source/build-packet preparation only. Derivative execution, signing, deployment, public ingress, Product and Production remain outside this approval. Stop on a known applicable fix, new finding, or changed source/runtime, environment, mount or native-module inventory. Actual derivative inventory, configuration, ingress and rollback remain separately gated. [Exact owner decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7589462843) · [Reviewed disposition and all 40 findings](#10-dec-2026--exact-base-candidate-high-findings-disposition)
+
+The existing nonroot verifier's explicit candidate mode binds the fixed staging project and Build, digest reference, actual verified manifest/config, corrected SBOM and exact raw Grype SHA-256. It checks the unchanged 40-row totals and the ten exact CVE/binary/version rows, plus a canonical hash of the complete High rows (including locations, namespace and fix metadata). Normal scan checks for custody, pinned tools and a valid DB no more than 48 hours old still apply. Unscoped verification retains the original severity gate. The unsigned retained-evidence precheck and one focused regression passed. Final receipt verification still requires both PAB action attributions, existing independent Google provenance and cryptographic checks, the owner-approved public PEM and a valid signature under separate signing authority.
+
+| Approved binding | SHA-256 |
+| --- | --- |
+| Reviewed config | `ae42088a109cae993713a5fe4f264a1433fbc83f6ddedb9e1ec37b5ffaba15df` |
+| Corrected SBOM | `9e21aa7fcb13d3daa696a7f1490790962e0185857aef96377ba6841f23ec0fbd` |
+| Corrected Grype output | `ce237ec08adb6bc6e6a365529de13e1c65948212c56cbfbd79fee306ffd33a57` |
+| Ten complete High rows, canonical ordered JSON array | `d0970ff3c4b68aee725bbe033710bc8781ded6250cbc6d090e6f7edf077e89ea` |
+| Verifier | `1f498b35d0dc84d6cf707e5148a9222721e69755f9d755b8c97e9891b2e0bf4d` |
+
+The remaining owner sequence is to run only the [two approved unconsumed PAB reads](#only-the-two-unconsumed-pab-reads), review the exact action correlation, and attach only the verified audit and attribution records to the owner evidence bundle. Keep the raw scans, findings, and markers intact. Resolve any pending audit or technical review before a separate owner approval of the exact final record hash and signing invocation. The signed receipt for this scope must add the following field alongside the existing owner receipt fields. Its `checkedAt` must fall within the approved window.
+
+```json
+"candidateRiskDisposition": {
+  "ownerApprovalComment": "7589462843",
+  "accountableOwner": "Yasmin Parmar",
+  "scope": "private-default-off-base-evidence-and-source-build-packet-preparation-only",
+  "reviewCommit": "2297f985f62f45fa3962fd5cafc0b16c5f02c884",
+  "approvedAt": "2026-12-10T14:34:35Z",
+  "expiresAt": "2026-12-11T14:34:35Z",
+  "highRowsSha256": "d0970ff3c4b68aee725bbe033710bc8781ded6250cbc6d090e6f7edf077e89ea",
+  "findingCounts": {"High": 10, "Medium": 14, "Low": 5, "Negligible": 11}
+}
+```
+
+Once the receipt has been separately approved and signed, run the following **verification-only** command as the existing nonroot verifier with its complete private `EVIDENCE` directory and the separately approved `APPROVED_OWNER_RECORD_SHA256`. This invocation does not sign. A successful result applies only to the exact private OFF evidence and packet-preparation scope above.
+
+```bash
+(
+  set -eu
+  printf '%s  %s\n' 1f498b35d0dc84d6cf707e5148a9222721e69755f9d755b8c97e9891b2e0bf4d \
+    scripts/step05-v2-verify-built-base.py | sha256sum --check --strict -
+  python3 -B scripts/step05-v2-verify-built-base.py --private-evidence-dir "${EVIDENCE:?}" \
+    --approved-verifier-key-sha256 d8a71d95c776028a1377ce6bb8bd5b0fbcc0e8c6c74ae1692557e4753b6df5d4 \
+    --approved-build-ack-sha256 c4ffdc49d994d3282a699a1205090a939c3769dcb4caa1f2759aa38561707663 \
+    --owner-approval-sha256 "${APPROVED_OWNER_RECORD_SHA256:?}" \
+    --candidate-risk-scope private-default-off-base-evidence-and-source-build-packet-preparation-only
+)
+```
+
+There is no full verifier PASS for this build yet. No PAB read, scan, build, IAM change, deployment or signing ran in this source batch. Product and Production OFF.
+
+
 ## 10 Dec 2026 — exact base candidate High findings disposition
 
 **G2 HOLD. Private staging review only. Product and Production OFF.** This is a ChatGPT source and retained-artifact technical review for Build `9731857c-c455-4fd8-8cd6-f850bc0ae081` and `asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-step05-v2-custom-base@sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3`. The owner reported 40 corrected matches, including 10 High across four CVEs, zero Critical, 14 Medium, five Low and 11 Negligible. The raw matches and severities are retained. The four Debian tracker entries still describe Trixie as vulnerable with minor/no-DSA status. This disposition leaves those package findings in place. [Owner checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7589166830)
@@ -44,7 +91,7 @@ expiresAt=<UTC expiry>
 acceptResidualRiskUnderRecordedControls=true
 ```
 
-The existing verifier still rejects High findings. An owner disposition is a separate security decision and does not turn its output into PASS. A narrowly scoped acceptance mechanism needs separate review and authorization before receipt signing, completed base acceptance or any derivative build. No verifier, dependency or runtime-policy code was changed in this review.
+At this review checkpoint the existing verifier rejected High findings. The subsequent owner decision and exact verifier handling are recorded above. Keep PAB and separate signing requirements in place.
 
 ### Only the two unconsumed PAB reads
 
@@ -54,7 +101,7 @@ No Cloud calls were made in this review. For the existing approved owner SDK acc
 (
   set -eu
   printf '%s  %s\n' \
-    e875b982dab9cd1cd81be603dcccbd9015a8d4e0dcdfbf329698221d191e9897 \
+    1f3b1ea3d796ff91f956eef3158cc932665aba739a1ab40a7845bd5526e55f65 \
     scripts/step05-v2-collect-final-base.py | sha256sum --check --strict -
   sudo -- /usr/bin/python3 -IB - "$PWD/scripts/step05-v2-collect-final-base.py" <<'PY'
 import hashlib, json, os, pwd, runpy, stat, sys
@@ -174,7 +221,7 @@ Run the one hash-verified command from the packet checkout on the existing autho
 (
   set -eu
   printf '%s  %s\n' \
-    96f20056cd536691672c79d144c5247c4a0699f54817c7337a2b9219b73bbff9 \
+    2f2339e2fb2739ba38b73e872a54cd3fdbac3031894533c7489772ff2553bc8d \
     scripts/step05-v2-reconcile-final-base.py | sha256sum --check --strict -
   sudo -- /usr/bin/python3 -B "$PWD/scripts/step05-v2-reconcile-final-base.py"
 )
@@ -307,7 +354,7 @@ The consolidated local signing and verification command below is for the designa
   esac
   test "$(head -n 1 -- "$OWNER_KEY_DIR/receipt-key.pem")" = '-----BEGIN ENCRYPTED PRIVATE KEY-----'
   printf '%s  %s\n' \
-    f84f76ba5d927043958d41ba569e3330e9e4b2d62b25b2bf066c980f59f5c268 scripts/step05-v2-verify-built-base.py \
+    1f498b35d0dc84d6cf707e5148a9222721e69755f9d755b8c97e9891b2e0bf4d scripts/step05-v2-verify-built-base.py \
     "${APPROVED_PEM_SHA256:?}" "$EVIDENCE/owner-verifier.pem" \
     "${APPROVED_OWNER_RECORD_SHA256:?}" "$EVIDENCE/owner-verification-approval.json" \
     "${APPROVED_BUILD_ACK_SHA256:?}" "$EVIDENCE/004-BUILD_ACCEPTED.json" |

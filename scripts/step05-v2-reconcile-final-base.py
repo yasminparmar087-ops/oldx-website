@@ -17,8 +17,8 @@ import tarfile
 import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
-COLLECTOR_PIN='e875b982dab9cd1cd81be603dcccbd9015a8d4e0dcdfbf329698221d191e9897'
-VERIFIER_PIN='f84f76ba5d927043958d41ba569e3330e9e4b2d62b25b2bf066c980f59f5c268'
+COLLECTOR_PIN='1f3b1ea3d796ff91f956eef3158cc932665aba739a1ab40a7845bd5526e55f65'
+VERIFIER_PIN='1f498b35d0dc84d6cf707e5148a9222721e69755f9d755b8c97e9891b2e0bf4d'
 CHECKPOINT=Path('/var/tmp/oldx-final-base-verification-5e85291d27f349c6/local-digest-custody-recovery-7588355841')
 NEXT='runtime-file-set-recovery-7588723435'
 PACKAGE_CACHE=Path('/tmp/oldx-reconciliation-debian-7588723435')

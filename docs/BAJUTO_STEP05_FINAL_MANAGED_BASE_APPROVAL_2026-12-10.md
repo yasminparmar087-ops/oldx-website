@@ -40,7 +40,7 @@ At execution, the launcher authenticates the current InRelease with both pinned 
 | Debian security freshness helper SHA-256 | `ef73cf254e7f91f346382d2263cc11e827ce2661e45477466220ddf05473cd20` |
 | Node freshness and PAB helper SHA-256 | `a5990d89a63c6737628d22e4a759cd857327a32f086219694dbc9e059b05bb30` |
 | Owner launcher SHA-256 | `64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67` |
-| Offline verifier SHA-256 | `f84f76ba5d927043958d41ba569e3330e9e4b2d62b25b2bf066c980f59f5c268` |
+| Offline verifier SHA-256 | `1f498b35d0dc84d6cf707e5148a9222721e69755f9d755b8c97e9891b2e0bf4d` |
 
 The offline Docker and smoke step has 65m23s beyond the observed compile instruction. The two step limits sum to 10,740s, leaving 60s beyond the combined limits within the overall bound. Google documents a 24-hour maximum. The worker has 8 GB advertised memory, below the GitHub validation runner's measured available memory. Its full build time and peak memory remain unmeasured. At Google's published Mumbai regional rate of US$0.016224/minute, 180 minutes is about US$2.92 in worker charges, before any logging, registry, scan, network charges or tax. The 100 GB build disk is within the listed included amount. [Cloud Build schema](https://docs.cloud.google.com/build/docs/build-config-file-schema) · [Regional pricing](https://cloud.google.com/build/pricing-update) · [Worker specs and disk pricing](https://cloud.google.com/build/pricing)
 

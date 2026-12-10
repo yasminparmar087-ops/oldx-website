@@ -284,7 +284,7 @@ def audit(build,summary,decode,evidence,put,sdk,sdk_env):
 
 def collect(args, summary, resources):
     verifier = pinned('scripts/step05-v2-verify-built-base.py',
-                      'f84f76ba5d927043958d41ba569e3330e9e4b2d62b25b2bf066c980f59f5c268')
+                      '1f498b35d0dc84d6cf707e5148a9222721e69755f9d755b8c97e9891b2e0bf4d')
     helper = pinned('scripts/step05-a3v-post-build.py', verifier['SCANNER_CUSTODY_PIN'])
     policy = pinned('scripts/step05-a3v-managed-provenance.py', verifier['REUSE_PIN'])
     launcher = pinned('scripts/step05-v2-base-final-once.py', verifier['BUILD_LAUNCHER_PIN'])

@@ -1,5 +1,287 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — final missing-only Storage and Config/Trust authority batch
+
+**Operational execution HOLD. Product and Production OFF.** The owner confirmed the offline renderer stopped at `MISSING_FIELD_role`. Preserve the 54 reviewed private JSON records and the seven candidates under `offline-candidates-7596871421` with both original drafts. The historical inventory SHA-256 `859207fb96bad02cbdbfe793eebd2160aafd7ffdd9e4bc9bd77beb3d539c2357` contains only `oldxProductReadAuth`, `oldxProductReadFirestore` and `oldxServiceAccountAccessTokenCreator`. None has exactly `storage.objects.create`. Current inventory is the only role discovery still needed. The four-image risk scope remains under 7596508030 and its corrected evidence pin, expiring `2026-12-11T14:34:35Z` exclusive or earlier applicable evidence expiry. [Owner result](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7597223459)
+
+### Exact owner read approval and one command
+
+Post a separate owner comment approving **one missing-only read batch for checkpoint 7597223459**, using the current protected staging SDK identity `yasminparmar087@gmail.com`. Scope: current FULL project custom-role inventory including deleted roles, four exact permission evaluations below, and only when the current complete inventory shows no eligible reuse role and the proposed name is free, one project-scoped create-authority evaluation and a bounded project testable-permission lookup. The offline render covers only the retained buckets, original ETags and reserved path hashes. This approval gives no mutation authority. Use the following owner comment, then set `STEP05_AUTHORITY_APPROVAL_COMMENT_ID` to that exact new comment and `STEP05_DRAFT_DIR` to the same absolute private draft directory used for the prior continuation. From the checkout, run the command once. It records the supplied local approval ID and requires the owner to check the exact comment before invoking it.
+
+```text
+APPROVE STEP05 ONE MISSING-ONLY STAGING AUTHORITY READ BATCH
+checkpoint=7597223459
+project=oldx-staging
+operator=yasminparmar087@gmail.com
+scope=current-full-role-inventory-four-exact-operator-tuples-and-conditional-minimum-role-support
+reuseSevenPrivateCandidates=true
+noCloudMutation=true
+```
+
+| Exact authority row | Resource and permission |
+| --- | --- |
+| Activation IAM writer | Existing `oldx-staging-step05-v2-38472235077` bucket, `storage.buckets.setIamPolicy` |
+| Fixture IAM writer | Existing `oldx-staging-step05-fixtures-38472235077` bucket, `storage.buckets.setIamPolicy` |
+| Config version writer | Existing `projects/38472235077/secrets/oldx-step05-v2-config`, `secretmanager.versions.add` |
+| Trust version writer | Existing `projects/38472235077/secrets/oldx-step05-v2-trust`, `secretmanager.versions.add` |
+| Conditional create authority | Project `oldx-staging`, `iam.roles.create`, only when no eligible reuse role exists and `projects/oldx-staging/roles/bajutoStep05ObjectCreate` is free. IAM evaluates creation at the project. The existing later apply runner and exact approval restrict the proposed operation to this name and one permission. |
+
+The existing Troubleshooter transport uses the staging quota project and verifies the exact returned access tuple. Positive evidence needs visible Allow granted, Deny not denied, PAB allowed or not enforced, and overall `CAN_ACCESS`. A 403, unsupported resource, inconclusive state or unseen policy stays HOLD. There is no retry, grant, direct permission-test fallback or outcome coercion. Each row is a distinct current operator tuple. No historical legacy Builder or object checks are reissued. Current role inventory follows at most four pages. The conditional permission lookup follows at most 24 pages, stopping at the exact match, under one two-minute API budget with a 12-second cap per call. Public Google documentation identifies the bucket name format and the permission for adding a secret version. [Resource names](https://cloud.google.com/iam/docs/full-resource-names) · [Secret version permission](https://cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets/addVersion) · [Troubleshooter visibility](https://cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot) · [Custom-role permission support](https://cloud.google.com/iam/docs/custom-roles-permissions-support)
+
+```bash
+sudo -- /usr/bin/python3 -IB - "$PWD" "${STEP05_DRAFT_DIR:?}" "${STEP05_AUTHORITY_APPROVAL_COMMENT_ID:?}" <<'PY'
+import hashlib,json,os,re,stat,sys,time
+from datetime import datetime,timezone
+from pathlib import Path
+from urllib.parse import urlencode
+
+assert os.geteuid()==0 and __debug__
+os.umask(0o077)
+repo,drafts=map(Path,sys.argv[1:3])
+approval=sys.argv[3]
+assert re.fullmatch(r'[0-9]{10,16}',approval) and int(approval)>7597223459
+assert drafts.is_absolute() and drafts.name=='bajuto-step05-admission-7527923608-5vio7dul'
+now=lambda:datetime.now(timezone.utc)
+expiry=datetime.fromisoformat('2026-12-11T14:34:35+00:00')
+assert now()<expiry
+sha=lambda raw:hashlib.sha256(raw).hexdigest()
+encoded=lambda obj:(json.dumps(obj,sort_keys=True,separators=(',',':'))+'\n').encode()
+def unique(fields):
+    dst=dict(fields)
+    assert len(dst)==len(fields)
+    return dst
+def decode(raw):
+    return json.loads(raw,object_pairs_hook=unique)
+def pinned(name,pin):
+    path=repo/'scripts'/name
+    raw=path.read_bytes()
+    assert sha(raw)==pin
+    ns={'__name__':'step05_exact_authority','__file__':str(path)}
+    exec(compile(raw,str(path),'exec'),ns)
+    return ns
+def private(path):
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as f:
+        info=os.fstat(f.fileno())
+        assert stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o077
+        assert 0<info.st_size<=4*1024*1024
+        raw=f.read(info.st_size+1)
+        assert len(raw)==info.st_size
+        return raw
+def frozen(path,pin):
+    raw=private(path)
+    assert sha(raw)==pin
+    return decode(raw)
+
+r=pinned('step05-storage-iam-owner.py','217074e51cad36ffaa9bfb32b6560e6e053aef0c5dfb421b60483e94e8b37821')
+b=pinned('step05-v2-base-build-once.py','1e5cca40e64deef9c923154c6b237b6fa0a03648ea0f30a1bbaf016cb81bc769')
+a=pinned('step05-v2-base-final-admission.py','a5990d89a63c6737628d22e4a759cd857327a32f086219694dbc9e059b05bb30')
+_,http,scoped,helper,_=b['load']()
+owner='yasminparmar087@gmail.com'
+assert helper['OWNER']==owner
+source=drafts/'offline-candidates-7596871421'
+for folder in (drafts,source):
+    st=folder.lstat()
+    assert stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o077
+files=('audit-control.candidate.json','durableStop-control.candidate.json','cleanup-control.candidate.json',
+       'custody-bindings.candidate.json','release-bindings.candidate.json','admission-fields.candidate.json',
+       'retained-evidence-index.candidate.json')
+records={name:private(source/name) for name in files}
+prior=decode(records['custody-bindings.candidate.json'])
+for label in ('audit','durableStop','cleanup'):
+    name=label+'-control.candidate.json'
+    assert prior['evidenceFiles'][label]==str(source/name) and prior['evidenceSha256'][label]==sha(records[name])
+risk='def1ea036c27ca8c5c2f2dc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1'
+assert decode(records['release-bindings.candidate.json'])['riskSha256']==risk
+draft=frozen(drafts/'admission-draft.json','b59f0780456e48ea5cbd0db8854259d20547c499611cff85b822c4c0e9f75876')
+frozen(drafts/'custody-draft.json','eed4f05949b5b698d80535629054967fa951ce2e4e0a9a97873ddf4d348d385b')
+isolation_pin='eedec83f80cef2f605956d053a97c0f2a03f951709f09af76b8e5305329a27ed'
+frozen(drafts/'storage-isolation-review.json',isolation_pin)
+evidence_pin='45779c24cc5fbc8936102e01644819d61ae71356aa7eb48c0c519c5d394a6e86'
+evidence=frozen(r['EVIDENCE'],evidence_pin)
+candidate=decode(records['admission-fields.candidate.json'])
+assert candidate['paths']==draft['paths']
+assert candidate['evidenceSha256']==evidence_pin and candidate['storageIsolationSha256']==isolation_pin
+for label,(bucket,expected,_) in r['TARGETS'].items():
+    assert sha(candidate['paths'][label].encode())==expected
+    assert evidence[label]['resourceId']=='projects/_/buckets/'+bucket and evidence[label]['etag']
+assert not candidate.get('iamActor') or candidate['iamActor'] in (owner,draft.get('iamActor')) or str(
+    candidate['iamActor']).startswith(('UNKNOWN','PENDING'))
+out=drafts/'authority-read-7597223459'
+assert not os.path.lexists(out)
+token=helper['access_token']()
+api=http['HTTP'](token)
+scoped['transport'].__globals__['POLICY_PATH']=a['POLICY_PATH']
+troubleshoot=scoped['transport'](helper,token)
+out.mkdir(mode=0o700)
+save=lambda name,obj:http['save'](out/name,encoded(obj))
+save('read-claim.json',{'checkpoint':'7597223459','ownerApprovalComment':approval,'riskSha256':risk,
+    'priorCandidateHashes':{key:sha(raw) for key,raw in records.items()},'startedAt':now().isoformat(),'stagingOnly':True})
+end=time.monotonic()+120
+report={'roleInventory':'HOLD','authority':{},'readOnly':True,'roleSelection':'HOLD',
+        'storageIsolation':'RETAINED_REVIEW_REUSED_NO_ISOLATION_REPLAY'}
+project='//cloudresourcemanager.googleapis.com/projects/oldx-staging'
+pem='storage.objects.create'
+proposed=r['NEW_ROLE']
+
+def timeout():
+    available=min(12,end-time.monotonic(),(expiry-now()).total_seconds())
+    if available<=0:
+        raise TimeoutError
+    return available
+
+def list_roles():
+    roles=[]
+    cursor=''
+    visited=set()
+    for _ in range(4):
+        query={'pageSize':'100','showDeleted':'true','view':'FULL'}
+        if cursor:
+            query['pageToken']=cursor
+        status,value=api.json('GET','iam.googleapis.com',
+                              '/v1/projects/oldx-staging/roles?'+urlencode(query),timeout=timeout(),cap=1024*1024)
+        if status!=200:
+            report['roleInventory']='HOLD_HTTP_'+str(status)
+            return None
+        page=value.get('roles',[])
+        assert isinstance(page,list) and len(page)<=100
+        roles.extend(page)
+        cursor=value.get('nextPageToken','')
+        if not cursor:
+            names=[row['name'] for row in roles]
+            assert len(set(names))==len(names) and all(re.fullmatch(r'projects/oldx-staging/roles/[A-Za-z0-9_.]{3,64}',name)
+                                                       for name in names)
+            return roles
+        assert isinstance(cursor,str) and len(cursor)<=4096 and cursor not in visited
+        visited.add(cursor)
+    report['roleInventory']='HOLD_PAGE_CAP'
+    return None
+
+def permission_support():
+    cursor=''
+    visited=set()
+    for _ in range(24):
+        query={'fullResourceName':project,'pageSize':1000}
+        if cursor:
+            query['pageToken']=cursor
+        status,value=api.json('POST','iam.googleapis.com','/v1/permissions:queryTestablePermissions',
+                              query,timeout=timeout(),cap=1024*1024)
+        if status!=200:
+            return {'state':'HOLD_HTTP_'+str(status)}
+        page=value.get('permissions',[])
+        assert isinstance(page,list) and len(page)<=1000
+        exact=[row for row in page if row.get('name')==pem]
+        if exact:
+            item,=exact
+            return {'state':'SUPPORTED' if item.get('customRolesSupportLevel','SUPPORTED')=='SUPPORTED'
+                    else 'HOLD_PERMISSION_SUPPORT','permission':item}
+        cursor=value.get('nextPageToken','')
+        if not cursor:
+            return {'state':'HOLD_PERMISSION_UNLISTED'}
+        assert isinstance(cursor,str) and len(cursor)<=4096 and cursor not in visited
+        visited.add(cursor)
+    return {'state':'HOLD_PAGE_CAP'}
+
+def inspect(label,resource,permission):
+    expected={'principal':owner,'fullResourceName':resource,'permission':permission}
+    row={'expectedTuple':expected,'state':'HOLD_TRANSPORT_OR_BUDGET'}
+    try:
+        status,result=troubleshoot('POST',a['POLICY'],a['POLICY_PATH'],{'accessTuple':expected},timeout())
+        row['http']=status
+        if status!=200:
+            row['state']='HOLD_TROUBLESHOOTER_VISIBILITY_OR_CALLER_ACCESS' if status==403 else 'HOLD_HTTP_'+str(status)
+        elif not b['policy_tuple_matches'](expected,result.get('accessTuple')):
+            row['state']='HOLD_TUPLE_MISMATCH'
+        else:
+            row['returnedTuple']=result['accessTuple']
+            states={'overall':result.get('overallAccessState'),
+                    'allow':result.get('allowPolicyExplanation',{}).get('allowAccessState'),
+                    'deny':result.get('denyPolicyExplanation',{}).get('denyAccessState'),
+                    'pab':result.get('pabPolicyExplanation',{}).get('principalAccessBoundaryAccessState')}
+            row['providerStates']=states
+            if (states['overall']=='CAN_ACCESS' and states['allow']=='ALLOW_ACCESS_STATE_GRANTED'
+                    and states['deny']=='DENY_ACCESS_STATE_NOT_DENIED'
+                    and states['pab'] in ('PAB_ACCESS_STATE_ALLOWED','PAB_ACCESS_STATE_NOT_ENFORCED')):
+                row['state']='EXACT_EFFECTIVE_ACCESS'
+            elif states['overall']=='CANNOT_ACCESS':
+                row['state']='HOLD_EFFECTIVE_DENIAL'
+            else:
+                row['state']='HOLD_INCONCLUSIVE_POLICY'
+    except Exception:
+        pass
+    save(label+'.json',row)
+    report['authority'][label]=row['state']
+    return row['state']=='EXACT_EFFECTIVE_ACCESS'
+
+selected=None
+create_path=False
+try:
+    roles=list_roles()
+    if roles is not None:
+        report['roleInventory']='COMPLETE'
+        report['roleCount']=len(roles)
+        save('current-role-inventory.json',{'roles':roles,'complete':True,'project':'oldx-staging'})
+        eligible=sorted(row['name'] for row in roles if not row.get('deleted') and row.get('stage')!='DISABLED'
+                        and row.get('includedPermissions')==[pem])
+        if eligible:
+            selected=(candidate['role'] if candidate.get('role') in eligible else eligible[0],'reuse')
+        elif not any(row['name']==proposed for row in roles):
+            create_path=True
+        else:
+            report['roleSelection']='HOLD_PROPOSED_NAME_OCCUPIED'
+except Exception:
+    report['roleInventory']='HOLD_RESPONSE_OR_DEADLINE'
+
+bucket_checks=[inspect('bucket_'+label.lower(),'//storage.googleapis.com/projects/_/buckets/'+target[0],
+                       'storage.buckets.setIamPolicy') for label,target in r['TARGETS'].items()]
+secret_checks=[inspect('secret_'+name,'//secretmanager.googleapis.com/projects/38472235077/secrets/oldx-step05-v2-'+name,
+                       'secretmanager.versions.add') for name in ('config','trust')]
+report['twoBucketWriterPolicyEvidence']=all(bucket_checks)
+report['twoSecretVersionWriterPolicyEvidence']=all(secret_checks)
+if create_path:
+    can_create=inspect('proposed_role_create',project,'iam.roles.create')
+    try:
+        supported=permission_support()
+    except Exception:
+        supported={'state':'HOLD_RESPONSE_OR_DEADLINE'}
+    save('create-permission-support.json',supported)
+    report['createPermissionSupport']=supported['state']
+    if can_create and supported['state']=='SUPPORTED':
+        selected=(proposed,'create')
+if selected:
+    role,mode=selected
+    prepared={**candidate,'role':role,'roleMode':mode}
+    if all(bucket_checks):
+        prepared['iamActor']=owner
+    else:
+        prepared.pop('iamActor',None)
+    try:
+        policies=r['render'](evidence,prepared)
+    except r['Hold'] as error:
+        report['offlineRender']=str(error)
+    except (KeyError,TypeError,AttributeError,ValueError):
+        report['offlineRender']='HOLD_PRIVATE_INPUT_SHAPE'
+    else:
+        save('storage-delta.candidate.json',policies)
+        save('admission-fields.candidate.json',prepared)
+        report.update({'offlineRender':'PROJECTED_ONLY','projectedDeltaSha256':sha(encoded(policies))})
+    report['roleSelection']={'mode':mode,'name':role}
+report['effectiveIsolationStillRequiresReview']=True
+report['riskWindowCurrentAtCompletion']=now()<expiry
+report['completedAt']=now().isoformat()
+report['productEnabled']=report['productionEnabled']=False
+save('authority-summary.json',report)
+print(json.dumps(report,sort_keys=True))
+PY
+```
+
+If more than one current role qualifies, prefer the retained role if it qualifies, otherwise the lexicographically first eligible role for the offline proposal. The owner still approves the exact named role before any write. The create branch sends no create request and no project grant. A successful render is a proposed policy diff against the retained pre-images.
+
+### Isolation and approvals that remain
+
+- Carry forward the existing effective isolation review and recorded residual administrative paths without turning its hash into proof of exclusive isolation. The last named unresolved legacy Builder rows are bucket-level `storage.objects.list` for each of the two buckets (conditional/PAB unknown) and exact reserved activation and fixture object `get/create/update/delete` (eight invalid resource requests). Retain those results. The relevant acceptance boundary also needs the intended create-only Publisher and exact GET principals, and negative adjacent-path/list/update/delete scope under the final effective policies. Use existing approved evidence for each supported claim. Leave unsupported claims explicit for the already-authorized reviewer. This operating-authority batch supplies no object isolation result. [Retained Storage findings](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7464060851)
+- Review the seven existing candidates and the new authority/projection receipt together. Finalize the exact IAM writer, minimal role, complete Storage/effective isolation evidence, Config/Trust writer and control attachments before any material approval. Separate the one-account temporary Publisher grant/readback and rollback from the two-bucket apply/reverse approvals. Include the exact create-only role proposal only when that conditional branch closes, and separately scope role deletion if this attempt creates it.
+- Keep signing and exact payload/version addition, fixture generation, private candidate attachments, observed activation and lifecycle, and the bounded rehearsal/cleanup on their existing distinct approval boundaries. Reuse all completed image evidence and Backend cursor version 1. Keep old shared traffic at 100% and candidate shared traffic at 0%. Stop on drift, inconclusive policy, missing effective isolation or expiry. [Existing configuration and execution sequence](#separate-approval-packets-in-execution-order)
+
 ## 10 Dec 2026 — configuration and IAM dependency closure after owner readback
 
 **Risk evidence PASS. Operational execution HOLD. Product and Production OFF.** Both malformed risk pins in the prior handoff are corrected to `def1ea036c27ca8c5c2f2dc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1`. Approval `7596508030`, original start and scope, and exclusive expiry `2026-12-11T14:34:35Z` remain in force. Owner-local receipt `7596871421` verified the corrected bytes, four image bindings, admission and custody drafts, authenticated identities, authorization, isolation review, retained Storage evidence, and both before-ETag hashes. Preserve all completed receipts. The earlier input command is consumed for diagnostic purposes. [Hash correction](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7596809264) · [Actual owner readback](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7596871421)

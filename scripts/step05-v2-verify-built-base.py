@@ -2,11 +2,16 @@
 """Offline acceptance checks for a separately approved one-shot custom base build."""
 import argparse
 from datetime import datetime, timedelta, timezone
+import gzip
+import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import runpy
+import stat
 import subprocess
+import tarfile
 
 ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/'deployment/four-role'
@@ -73,12 +78,76 @@ def verify_artifact(policy,statement,request,build,manifest_raw,config_raw):
     return digest,config_sha
 
 
-def verify_scans(policy,sbom_raw,grype_raw,reference,config_id,now):
+ARCHIVE_LIMIT=768*1024*1024
+
+
+def archive_custody(path,config_id,decode,*,private=True):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as raw:
+        info=os.fstat(raw.fileno())
+        require(stat.S_ISREG(info.st_mode) and 0<info.st_size<=ARCHIVE_LIMIT
+                and (not private or info.st_uid==os.geteuid() and stat.S_IMODE(info.st_mode)==0o600),
+                'SCAN_ARCHIVE_FILE_SCOPE')
+        digest=hashlib.file_digest(raw,'sha256').hexdigest()
+        raw.seek(0)
+        with tarfile.open(fileobj=raw,mode='r:') as archive:
+            members={}
+            for item in archive:
+                require(item.name not in members and len(members)<4096,'SCAN_ARCHIVE_MEMBER_SET')
+                members[item.name]=item
+
+            def open_member(name, limit):
+                filename=PurePosixPath(name)
+                require(not filename.is_absolute() and '..' not in filename.parts and name==str(filename),
+                        'SCAN_ARCHIVE_MEMBER_PATH')
+                item=members[name]
+                require(item.isfile() and 0<item.size<=limit,'SCAN_ARCHIVE_MEMBER_SCOPE')
+                return archive.extractfile(item)
+
+            with open_member('manifest.json',256*1024) as file:
+                image,=decode(file.read())
+            with open_member(image['Config'],256*1024) as file:
+                config_raw=file.read()
+            require(hashlib.sha256(config_raw).hexdigest()==config_id,'SCAN_ARCHIVE_CONFIG')
+            config=decode(config_raw)
+            diffids=config['rootfs']['diff_ids']
+            layers=image['Layers']
+            require(len(diffids)==len(layers)>0 and len(set(layers))==len(layers),'SCAN_ARCHIVE_LAYER_COUNT')
+            expanded=0
+            for name,diffid in zip(layers,diffids):
+                with open_member(name,ARCHIVE_LIMIT) as layer:
+                    compressed=layer.read(2)==b'\x1f\x8b'
+                    layer.seek(0)
+                    with (gzip.GzipFile(fileobj=layer) if compressed else layer) as contents:
+                        layer_hash=hashlib.sha256()
+                        while chunk:=contents.read(1024*1024):
+                            expanded+=len(chunk)
+                            require(expanded<=ARCHIVE_LIMIT,'SCAN_ARCHIVE_EXPANDED_LIMIT')
+                            layer_hash.update(chunk)
+                require('sha256:'+layer_hash.hexdigest()==diffid,'SCAN_ARCHIVE_LAYER_DIFFID')
+    return config_raw,digest
+
+
+def archive_scan_input(policy,sbom_raw,reference,config_id,record,archive_sha):
+    sbom=policy['decode'](sbom_raw)
+    source=sbom['source']['metadata']['userInput']
+    path=record['sourcePath']
+    require(re.fullmatch(r'/var/tmp/oldx-pinned-scan-[A-Za-z0-9_]+/image.tar',path)
+            and source in (path,'docker-archive:'+path),'SBOM_ARCHIVE_INPUT')
+    require(record=={'child':reference,'configSha256':config_id,'archiveSha256':archive_sha,
+                     'sourcePath':path,'sbomSha256':policy['digest'](sbom_raw)},'SBOM_ARCHIVE_CUSTODY')
+    return source
+
+
+
+def verify_scans(policy,sbom_raw,grype_raw,reference,config_id,now,*,archive_record=None,archive_sha=None):
     require(policy['digest'](SCANNER_CUSTODY.read_bytes())==SCANNER_CUSTODY_PIN,'SCANNER_CUSTODY_PIN')
     scanner=runpy.run_path(str(SCANNER_CUSTODY))
     require(scanner['SYFT_SHA']==SYFT_SHA and scanner['GRYPE_SHA']==GRYPE_SHA,'SCANNER_TOOL_PIN')
     require(policy['decode'](sbom_raw)['descriptor']['name']=='syft','SCANNER_OR_DB_CUSTODY')
-    scanner['verify_sbom'](sbom_raw,reference,'sha256:'+config_id)
+    scan_input=reference if archive_record is None else archive_scan_input(
+        policy,sbom_raw,reference,config_id,archive_record,archive_sha)
+    scanner['verify_sbom'](sbom_raw,scan_input,'sha256:'+config_id)
     grype=policy['decode'](grype_raw)
     descriptor=grype['descriptor']
     db=descriptor['db']['status']
@@ -228,7 +297,12 @@ def main():
                          'grypeToolSha256':GRYPE_SHA,'downloadedDigestVerified':True,'runtimeLinkageVerified':True,
                          'tlsPositiveAndNegativeVerified':True,'fileOwnershipAndSbomReconciled':True}
                 and timedelta(0)<=now-observed<=timedelta(hours=24),'VERIFICATION_RECEIPT_SCOPE')
-        verify_scans(policy,sbom,grype,reference,config_id,now)
+        archive_record,archive_sha=None,None
+        archive_path=args.private_evidence_dir/'image.tar'
+        if os.path.lexists(archive_path) or os.path.lexists(args.private_evidence_dir/'scanner-archive.json'):
+            _,archive_sha=archive_custody(archive_path,config_id,decode)
+            archive_record=decode(load('scanner-archive.json',16384))
+        verify_scans(policy,sbom,grype,reference,config_id,now,archive_record=archive_record,archive_sha=archive_sha)
     except Exception:
         print('V2_BASE_VERIFICATION_HOLD_PHASE='+phase)
         return 1

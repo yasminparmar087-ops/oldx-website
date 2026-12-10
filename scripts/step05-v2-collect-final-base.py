@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -11,6 +12,7 @@ import posixpath
 from pathlib import Path
 import pwd
 import re
+import shutil
 import runpy
 import stat
 import subprocess
@@ -202,9 +204,9 @@ process.stdout.write(positive?'POSITIVE_CHAIN_HOSTNAME_PASS':'NEGATIVE_UNTRUSTED
 """
 
 
-def collect(args, summary):
+def collect(args, summary, resources):
     verifier = pinned('scripts/step05-v2-verify-built-base.py',
-                      'c1a774493ee1032c1222fd1f858f5b061e18ae8a81459e2bf5a746b4730195f8')
+                      '873cb5739b0d0e59e4fa9dede8a374e7efe8dc800b6336f2f082d8c1ecf9d3cb')
     helper = pinned('scripts/step05-a3v-post-build.py', verifier['SCANNER_CUSTODY_PIN'])
     policy = pinned('scripts/step05-a3v-managed-provenance.py', verifier['REUSE_PIN'])
     launcher = pinned('scripts/step05-v2-base-final-once.py', verifier['BUILD_LAUNCHER_PIN'])
@@ -246,18 +248,41 @@ def collect(args, summary):
     require(helper['CONFIG'].is_dir() and not helper['CONFIG'].stat().st_mode & 0o077,'PRIVATE_SDK_CONFIG')
     syft = helper['pinned'](helper['SYFT'], verifier['SYFT_SHA'], 128 * 1024 * 1024)
     grype = helper['pinned'](helper['GRYPE'], verifier['GRYPE_SHA'], 128 * 1024 * 1024)
-    sdk_env, local = helper['environment'](helper['CONFIG'])
-    local.update(HOME=str(script_home), SYFT_FILE_METADATA_SELECTION='all', SYFT_FILE_METADATA_DIGESTS='sha256')
+    sdk_env, _ = helper['environment'](helper['CONFIG'])
+    scanner_env={'HOME':str(script_home),'PATH':'/usr/bin:/bin','LC_ALL':'C',
+                 'SYFT_CHECK_FOR_APP_UPDATE':'false','SYFT_FILE_METADATA_SELECTION':'all',
+                 'SYFT_FILE_METADATA_DIGESTS':'sha256','GRYPE_CHECK_FOR_APP_UPDATE':'false',
+                 'GRYPE_DB_AUTO_UPDATE':'false'}
     sdk = [str(helper['SDK']), '--quiet', '--account=' + helper['OWNER'], '--project=oldx-staging']
-    docker = ownerward + ['/usr/bin/docker']
-    capture = helper['capture']
-    require(capture(docker + ['version','--format','{{.Server.Os}}/{{.Server.Arch}}'],local,12).strip()
-            == b'linux/amd64', 'EXISTING_NONROOT_DOCKER_REQUIRED')
-    # A fixed exclusive collection directory prevents a blind repeat of reads/scans.
     parent = LOCAL_PARENT
     parent_info = parent.lstat()
     require(parent.resolve(strict=True) == parent and parent_info.st_uid == 0
             and stat.S_ISDIR(parent_info.st_mode) and parent_info.st_mode & stat.S_ISVTX,'EVIDENCE_PARENT')
+    docker_config=resources.enter_context(tempfile.TemporaryDirectory(prefix='oldx-docker-local-',dir=parent))
+    docker=['/usr/bin/docker','--host=unix:///var/run/docker.sock']
+    docker_env={'HOME':'/root','PATH':'/usr/bin:/bin','LC_ALL':'C','DOCKER_CONFIG':docker_config}
+    capture=helper['capture']
+    require(capture(docker+['version','--format','{{.Server.Os}}/{{.Server.Arch}}'],docker_env,12).strip()
+            == b'linux/amd64','OWNER_ROOT_DOCKER_PLATFORM')
+    summary['docker']='OWNER_ROOT_LINUX_AMD64'
+    summary['phase']='NONROOT_SCANNER_PREFLIGHT'
+    scratch=Path(resources.enter_context(tempfile.TemporaryDirectory(prefix='oldx-pinned-scan-',dir=parent)))
+    for name,data in (('syft',syft),('grype',grype)):
+        tool=scratch/name
+        with tool.open('xb') as file:
+            file.write(data)
+            os.fchown(file.fileno(),0,user.pw_gid)
+            os.fchmod(file.fileno(),0o550)
+    os.chown(scratch,0,user.pw_gid)
+    scratch.chmod(0o710)
+    for tool in ('syft','grype'):
+        capture(ownerward+[str(scratch/tool),'version'],scanner_env,15)
+    db=decode(capture(ownerward+[str(scratch/'grype'),'db','status','-o','json'],scanner_env,30))
+    now=datetime.now(timezone.utc)
+    built,schema=helper['db_metadata'](db,now)
+    require(db['valid'] is True and (now-built).total_seconds()<=172800,'GRYPE_DB_HOLD')
+    summary['scannerPreflight']={'syft':'1.57.1','grype':'0.122.1','dbBuilt':built.isoformat(),'dbSchema':schema}
+    # Do not consume the collection marker on a local preflight failure.
     work = parent / ('oldx-final-base-verification-' + ATTEMPT)
     work.mkdir(mode=0o700)
     summary['phase'] = 'BUILD_AND_PROVENANCE'
@@ -331,21 +356,19 @@ def collect(args, summary):
             configfile = auth/'config.json'
             save(configfile,json.dumps({'auths':{REGISTRY:{'auth':base64.b64encode(
                 ('oauth2accesstoken:'+token).encode()).decode()}}}).encode())
-            os.chown(configfile,user.pw_uid,user.pw_gid)
-            os.chown(auth,user.pw_uid,user.pw_gid)
             del token,api
-            capture(docker+['pull','--platform=linux/amd64',REFERENCE],{**local,'DOCKER_CONFIG':str(auth)},300)
-        images = decode(capture(docker+['image','inspect',REFERENCE],local))
+            capture(docker+['pull','--platform=linux/amd64',REFERENCE],{**docker_env,'DOCKER_CONFIG':str(auth)},300)
+        images = decode(capture(docker+['image','inspect',REFERENCE],docker_env))
         require(len(images)==1 and images[0]['Id']==descriptor['digest']
                 and REFERENCE in images[0]['RepoDigests']
                 and (images[0]['Os'],images[0]['Architecture'])==('linux','amd64'),'LOCAL_DIGEST_CUSTODY')
-        with tempfile.TemporaryFile(dir=work) as archive:
-            result = subprocess.run(docker+['image','save',descriptor['digest']],env=local,
+        archive_path=work/'image.tar'
+        with archive_path.open('xb') as archive:
+            result=subprocess.run(docker+['image','save',descriptor['digest']],env=docker_env,
                        stdin=subprocess.DEVNULL,stdout=archive,stderr=subprocess.DEVNULL,timeout=300,
                        preexec_fn=helper['limit_archive'])
             require(result.returncode==0 and 0<archive.tell()<=helper['ARCHIVE_LIMIT'],'CONFIG_ARCHIVE')
-            archive.seek(0)
-            config = helper['archive_config'](archive,descriptor['digest'])
+        config,archive_sha=verifier['archive_custody'](archive_path,descriptor['digest'].removeprefix('sha256:'),decode)
         put('config.json',config)
         _, config_id = verifier['verify_artifact'](policy,statement,request,build,manifest,config)
         labels = decode(config)['config']['Labels']
@@ -361,8 +384,8 @@ def collect(args, summary):
                        provenanceSha256=sha(provenance), tagSha256=sha(raw), terminalStatus='SUCCESS')
         summary['phase']='SCANS_AND_RUNTIME'
         try:
-            run_local(user,ownerward,local,docker,work,summary,helper,policy,verifier,
-                      closure,config_id,put,syft,grype)
+            run_local(user,ownerward,scanner_env,docker,docker_env,work,summary,helper,policy,verifier,
+                      closure,config_id,put,scratch,db,(built,schema),archive_path,archive_sha)
         except Exception as error:
             summary['localHold']=reason(error)
         if 'localHold' not in summary:
@@ -444,15 +467,15 @@ def helper_no_redirect():
     return NoRedirect()
 
 
-def run_local(user, ownerward, env, docker, work, summary, helper, policy, verifier, closure,
-              config_id, put, syft_bytes, grype_bytes):
+def run_local(user,ownerward,env,docker,docker_env,work,summary,helper,policy,verifier,closure,
+              config_id,put,scratch,db,db_identity,archive_path,archive_sha):
     capture = helper['capture']
     decode = policy['decode']
     bound = docker+['run','--rm','-i','--pull=never','--read-only','--cap-drop=ALL',
-                    '--security-opt=no-new-privileges','--pids-limit=64','--memory=256m','--cpus=1']
+                    '--user=65532:65532','--security-opt=no-new-privileges','--pids-limit=64','--memory=256m','--cpus=1']
 
     def run_image(options, source, argument):
-        result = subprocess.run(bound+options+[REFERENCE,'--input-type=module','-',argument],env=env,
+        result = subprocess.run(bound+options+[REFERENCE,'--input-type=module','-',argument],env=docker_env,
                                 input=source,capture_output=True,timeout=40,check=False)
         require(result.returncode==0 and len(result.stdout)<4096 and not result.stderr.strip(),
                 'NONROOT_RUNTIME_OR_TLS_FAILED')
@@ -482,11 +505,11 @@ def run_local(user, ownerward, env, docker, work, summary, helper, policy, verif
                                          'negativeFixture':'isolated loopback self-signed test certificate'})
         summary['tls']='PASS'
 
-    cid = capture(docker+['create','--pull=never','--network=none','--read-only',REFERENCE],env,30).decode().strip()
+    cid = capture(docker+['create','--pull=never','--network=none','--read-only','--user=65532:65532',REFERENCE],docker_env,30).decode().strip()
     require(re.fullmatch(r'[0-9a-f]{64}',cid),'EXACT_LOCAL_CONTAINER_ID')
     try:
         with tempfile.TemporaryFile(dir=work) as rootfs:
-            result = subprocess.run(docker+['export',cid],env=env,stdout=rootfs,stderr=subprocess.DEVNULL,
+            result = subprocess.run(docker+['export',cid],env=docker_env,stdout=rootfs,stderr=subprocess.DEVNULL,
                                     timeout=120,preexec_fn=helper['limit_archive'],check=False)
             require(result.returncode==0 and 0<rootfs.tell()<=helper['ARCHIVE_LIMIT'],'ROOTFS_EXPORT')
             rootfs.seek(0)
@@ -495,12 +518,11 @@ def run_local(user, ownerward, env, docker, work, summary, helper, policy, verif
                 member = next(item for item in archive.getmembers() if item.isreg() and safe_path(item.name)=='nodejs/bin/node')
                 require(member.isreg() and 0<member.size<=256*1024*1024,'NODE_ELF_FILE')
                 with archive.extractfile(member) as source, tempfile.NamedTemporaryFile(dir=work) as node:
-                    import shutil
                     shutil.copyfileobj(source,node)
                     node.flush()
                     elf=capture(['/usr/bin/readelf','-d',node.name],env,15).decode()
     finally:
-        capture(docker+['container','rm',cid],env,30)
+        capture(docker+['container','rm',cid],docker_env,30)
     needed = re.findall(r'\(NEEDED\).*?\[([^]]+)\]',elf)
     require({'libssl.so.3','libcrypto.so.3','libzstd.so.1'}<=set(needed)
             and not re.search(r'\((?:RPATH|RUNPATH)\)',elf),'ELF_LINKAGE')
@@ -509,44 +531,47 @@ def run_local(user, ownerward, env, docker, work, summary, helper, policy, verif
                                 'rpathOrRunpath':False,'nodeSha256':files['nodejs/bin/node'][1]})
     summary['elf']='PASS'
 
-    with tempfile.TemporaryDirectory(prefix='oldx-pinned-scan-',dir=LOCAL_PARENT) as temp:
-        scratch=Path(temp)
-        for name,data in (('syft',syft_bytes),('grype',grype_bytes)):
-            tool=scratch/name
-            tool.write_bytes(data)
-            tool.chmod(0o500)
-            os.chown(tool,user.pw_uid,user.pw_gid)
-        os.chown(scratch,user.pw_uid,user.pw_gid)
-        db=decode(capture(ownerward+[str(scratch/'grype'),'db','status','-o','json'],env,30))
-        built,schema=helper['db_metadata'](db,datetime.now(timezone.utc))
-        require(db['valid'] is True and (datetime.now(timezone.utc)-built).total_seconds()<=172800,'GRYPE_DB_HOLD')
-        put('grype-db.json',db)
-        sbom=helper['evidence_call'](ownerward+[str(scratch/'syft'),'scan','docker:'+REFERENCE,
-                         '--scope','squashed','-o','syft-json'],env,work/'syft.json',600)
-        require(len(sbom)<=LIMIT,'SBOM_SIZE')
-        helper['verify_sbom'](sbom,REFERENCE,'sha256:'+config_id)
-        local_sbom=scratch/'syft.json'
-        fd=os.open(local_sbom,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
-        with os.fdopen(fd,'wb') as destination:
-            destination.write(sbom)
-            os.fchown(destination.fileno(),user.pw_uid,user.pw_gid)
-        grype=helper['evidence_call'](ownerward+[str(scratch/'grype'),'sbom:'+str(local_sbom),'-o','json'],
-                                    env,work/'grype.json',600)
-        require(len(grype)<=LIMIT and local_sbom.read_bytes()==sbom,'GRYPE_INPUT')
-        scan=helper['scan_summary'](sbom,grype,REFERENCE,'sha256:'+config_id,(built,schema))
-        summary['scan']={**scan,'grypeInputSbomSha256':sha(sbom)}
-        if any(scan['severity'].get(value,0) for value in ('High','Critical','Unknown')):
-            findings=[]
-            for match in decode(grype)['matches']:
-                vuln=match['vulnerability']
-                if vuln.get('severity') not in ('Medium','Low','Negligible'):
-                    item=match.get('artifact',{})
-                    findings.append({key:safe_label(value) for key,value in {
-                        'id':vuln.get('id'),'severity':vuln.get('severity'),'package':item.get('name'),
-                        'version':item.get('version')}.items()})
-            summary['reviewFindings']=findings[:50]
-            raise ValueError('SCAN_FINDINGS_REQUIRE_DISPOSITION')
-        verifier['verify_scans'](policy,sbom,grype,REFERENCE,config_id,datetime.now(timezone.utc))
+    put('grype-db.json',db)
+    scan_archive=scratch/'image.tar'
+    fd=os.open(scan_archive,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
+    with archive_path.open('rb') as source, os.fdopen(fd,'wb') as target:
+        shutil.copyfileobj(source,target)
+        os.fchown(target.fileno(),0,user.pw_gid)
+        os.fchmod(target.fileno(),0o440)
+    with scan_archive.open('rb') as file:
+        require(hashlib.file_digest(file,'sha256').hexdigest()==archive_sha,'SCANNER_ARCHIVE_TRANSFER')
+    sbom=helper['evidence_call'](ownerward+[str(scratch/'syft'),'scan','--from','docker-archive',str(scan_archive),
+                     '--scope','squashed','-o','syft-json'],env,work/'syft.json',600)
+    require(len(sbom)<=LIMIT,'SBOM_SIZE')
+    archive_record={'child':REFERENCE,'configSha256':config_id,'archiveSha256':archive_sha,
+                    'sourcePath':str(scan_archive),'sbomSha256':sha(sbom)}
+    scan_input=verifier['archive_scan_input'](policy,sbom,REFERENCE,config_id,archive_record,archive_sha)
+    helper['verify_sbom'](sbom,scan_input,'sha256:'+config_id)
+    put('scanner-archive.json',archive_record)
+    local_sbom=scratch/'syft.json'
+    fd=os.open(local_sbom,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
+    with os.fdopen(fd,'wb') as destination:
+        destination.write(sbom)
+        os.fchown(destination.fileno(),0,user.pw_gid)
+        os.fchmod(destination.fileno(),0o440)
+    grype=helper['evidence_call'](ownerward+[str(scratch/'grype'),'sbom:'+str(local_sbom),'-o','json'],
+                                env,work/'grype.json',600)
+    require(len(grype)<=LIMIT and local_sbom.read_bytes()==sbom,'GRYPE_INPUT')
+    scan=helper['scan_summary'](sbom,grype,scan_input,'sha256:'+config_id,db_identity)
+    summary['scan']={**scan,'grypeInputSbomSha256':sha(sbom)}
+    if any(scan['severity'].get(value,0) for value in ('High','Critical','Unknown')):
+        findings=[]
+        for match in decode(grype)['matches']:
+            vuln=match['vulnerability']
+            if vuln.get('severity') not in ('Medium','Low','Negligible'):
+                item=match.get('artifact',{})
+                findings.append({key:safe_label(value) for key,value in {
+                    'id':vuln.get('id'),'severity':vuln.get('severity'),'package':item.get('name'),
+                    'version':item.get('version')}.items()})
+        summary['reviewFindings']=findings[:50]
+        raise ValueError('SCAN_FINDINGS_REQUIRE_DISPOSITION')
+    verifier['verify_scans'](policy,sbom,grype,REFERENCE,config_id,datetime.now(timezone.utc),
+                             archive_record=archive_record,archive_sha=archive_sha)
     packages=package_files(closure,files,helper,env,work)
     sbom_data=decode(sbom)
     rows=reconcile(files,packages,sbom_data)
@@ -578,7 +603,8 @@ def main():
              'publicPemSha256':PEM,'audit':{},'phase':'LOCAL_BINDINGS','result':'HOLD',
              'receiptSigned':False,'productEnabled':False,'productionEnabled':False}
     try:
-        collect(args,summary)
+        with ExitStack() as resources:
+            collect(args,summary,resources)
         if 'localHold' not in summary and all(summary['audit'].get(kind,{}).get('disposition')=='ATTRIBUTED_PENDING_AI_REVIEW'
                                               for kind in METHODS):
             summary['result']='COLLECTED_PENDING_CHATGPT_REVIEW'

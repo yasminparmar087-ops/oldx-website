@@ -1,5 +1,6 @@
 """Offline regressions for the consumed-job continuation."""
 import base64
+import gzip
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -203,6 +204,62 @@ class PostBuildTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "OWNER_EVIDENCE_REVIEW_BINDING|OWNER_PAB_ACTION_ATTRIBUTION"):
                 verify()
             records[name] = original
+
+    def test_archive_scan_checks_config_ordered_layers_and_truthful_source(self):
+        verifier = runpy.run_path(str(ROOT / "step05-v2-verify-built-base.py"))
+        policy = runpy.run_path(str(ROOT / "step05-a3v-managed-provenance.py"))
+        sha = policy["digest"]
+        raw_layers = [b"first test layer", b"second test layer"]
+        config = json.dumps({"rootfs": {"diff_ids": ["sha256:" + sha(raw) for raw in raw_layers]}}).encode()
+        config_id = sha(config)
+        reference = "asia-south1-docker.pkg.dev/oldx-staging/example/base@sha256:" + "a" * 64
+
+        def write_archive(path, *, layers=None, config_data=config, order=None):
+            paths = ["blob-1.tar", "blob-2.tar"]
+            manifest = [{"Config": "config.json", "Layers": order or paths}]
+            with tarfile.open(path, "w") as archive:
+                for name, raw in zip(["manifest.json", "config.json", *paths],
+                                     [json.dumps(manifest).encode(), config_data,
+                                      *(layers or [raw_layers[0], gzip.compress(raw_layers[1])])]):
+                    item = tarfile.TarInfo(name)
+                    item.size = len(raw)
+                    archive.addfile(item, io.BytesIO(raw))
+            path.chmod(0o600)
+
+        with tempfile.TemporaryDirectory() as work:
+            archive = Path(work) / "image.tar"
+            write_archive(archive)
+            self.assertEqual(verifier["archive_custody"](archive, config_id, policy["decode"]),
+                             (config, sha(archive.read_bytes())))
+            archive_sha = sha(archive.read_bytes())
+            for changes, reason in (({"config_data": b"{}"}, "SCAN_ARCHIVE_CONFIG"),
+                                    ({"layers": [b"tampered", raw_layers[1]]}, "SCAN_ARCHIVE_LAYER_DIFFID"),
+                                    ({"order": ["blob-2.tar", "blob-1.tar"]}, "SCAN_ARCHIVE_LAYER_DIFFID")):
+                with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, reason):
+                    write_archive(archive, **changes)
+                    verifier["archive_custody"](archive, config_id, policy["decode"])
+
+        path = "/var/tmp/oldx-pinned-scan-approved/image.tar"
+        metadata = {"userInput": path, "imageID": "sha256:" + config_id, "os": "linux",
+                    "architecture": "amd64", "config": base64.b64encode(config).decode()}
+        sbom = {"artifacts": [{}], "descriptor": {"name": "syft", "version": "1.57.1"},
+                "source": {"metadata": metadata}}
+        raw = json.dumps(sbom).encode()
+        now = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+        grype = json.dumps({"matches": [], "descriptor": {"name": "grype", "version": "0.122.1",
+                           "db": {"status": {"valid": True, "built": now.isoformat(), "schemaVersion": "v6.1.3"}}}}).encode()
+        record = {"child": reference, "configSha256": config_id, "archiveSha256": archive_sha,
+                  "sourcePath": path, "sbomSha256": sha(raw)}
+        verifier["verify_scans"](policy, raw, grype, reference, config_id, now,
+                                 archive_record=record, archive_sha=archive_sha)
+        with self.assertRaisesRegex(ValueError, "SBOM_ARCHIVE_CUSTODY"):
+            verifier["verify_scans"](policy, raw, grype, reference, config_id, now,
+                                     archive_record=record, archive_sha="0" * 64)
+        metadata["userInput"] = "docker:" + reference
+        forged = json.dumps(sbom).encode()
+        with self.assertRaisesRegex(ValueError, "SBOM_ARCHIVE_INPUT"):
+            verifier["verify_scans"](policy, forged, grype, reference, config_id, now,
+                                     archive_record={**record, "sbomSha256": sha(forged)}, archive_sha=archive_sha)
 
     def test_automatic_reporting_uses_existing_outbox_and_rejects_raw_payload(self):
         ns = REPORT["load_reporter"](RUNNER["BASE_REPORTER"].read_bytes())

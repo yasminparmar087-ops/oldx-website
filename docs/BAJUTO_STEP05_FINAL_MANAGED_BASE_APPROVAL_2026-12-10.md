@@ -27,9 +27,9 @@ The focused offline test extracted the locked Debian CA package after verifying 
 | Signed input lock SHA-256 | `3d6e02ef96b619524828ba3d8b75eff855063ed189a22e035ef1ab7ede2e3158` |
 | Expected new materials receipt SHA-256 | `a9253db623e0e56457abbb922aefbf967a420cf9e55a80d1f8e9681979d18680` |
 | Recipe renderer SHA-256 | `912363039711e0e653f849e4168d59f297f6720ddaf76625d110e3c1d475ff7c` |
-| Freshness and PAB helper SHA-256 | `c4f278d56ad56fd4b115b05f286415af7976f551a7ccc6603ca1c115d6886b31` |
-| Owner launcher SHA-256 | `be81b7c34e83761946dd99c17cf82d9cd3c98f1974647f45e4427f4e474a97e6` |
-| Independent verifier SHA-256 | `f09ab93a6762683afa1018c4cffe87e9c4be8dc0693234d9fcacfd63d25a01ff` |
+| Freshness and PAB helper SHA-256 | `a5990d89a63c6737628d22e4a759cd857327a32f086219694dbc9e059b05bb30` |
+| Owner launcher SHA-256 | `5cba832246e25ab1706dda6cdb552823b7a4e94fb77ce06c4946cf9ef77a25a0` |
+| Independent verifier SHA-256 | `923b280cbb9d7c6eb63b12aa309331c8c924ab78dfc25b69514312d8a7dda08a` |
 
 The offline Docker and smoke step has 65m23s beyond the observed compile instruction. The two step limits sum to 10,740s, leaving 60s beyond the combined limits within the overall bound. Google documents a 24-hour maximum. The worker has 8 GB advertised memory, below the GitHub validation runner's measured available memory. Its full build time and peak memory remain unmeasured. At Google's published Mumbai regional rate of US$0.016224/minute, 180 minutes is about US$2.92 in worker charges, before any logging, registry, scan, network charges or tax. The 100 GB build disk is within the listed included amount. [Cloud Build schema](https://docs.cloud.google.com/build/docs/build-config-file-schema) · [Regional pricing](https://cloud.google.com/build/pricing-update) · [Worker specs and disk pricing](https://cloud.google.com/build/pricing)
 
@@ -50,11 +50,13 @@ The launcher reuses the bounded PAB alternative for the existing Cloud Build ser
 
 ## Approval and one-shot submission
 
+The owner-reported `MATERIAL_FRESHNESS / NameError` occurred while decoding the Node release index, before credential lookup or journal claim. The corrected admission helper imports `json`. Use the corrected launcher hash below and a fresh approval comment. The request, GitSource, attempt, and both consumed journals retain their existing bindings. The launcher checks for the new attempt directory and stops if it already exists.
+
 Review the packet and mechanism together. Fresh owner approval must be an exact plain-text Issue #17 comment from `yasminparmar087-ops`, using an open UTC interval of at most 20 minutes.
 
 ```text
 APPROVE STEP05 FINAL BASE BUILD
-mechanismSha256=be81b7c34e83761946dd99c17cf82d9cd3c98f1974647f45e4427f4e474a97e6
+mechanismSha256=5cba832246e25ab1706dda6cdb552823b7a4e94fb77ce06c4946cf9ef77a25a0
 requestSha256=b6ca7e3dcd02b2f589fcf59bf1f40fe159207f9012c69e78815d40cde99a501a
 priorBuildIds=6d0d10f6-8dfe-4634-80d7-ffa89ab00c86,d75888c8-d6f8-44cb-b8db-497c6b8314f3
 deferOnlyTwoPabUnknownInfo=true
@@ -66,10 +68,10 @@ acknowledgedCost=true
 After approval, run from the owner-root checkout of the **packet** branch `step05-v2-base-hosted-validation` inside that window. Replace `OWNER_COMMENT_ID` with the new approval comment ID.
 
 ```bash
-printf '%s  %s\n' be81b7c34e83761946dd99c17cf82d9cd3c98f1974647f45e4427f4e474a97e6 scripts/step05-v2-base-final-once.py |
+printf '%s  %s\n' 5cba832246e25ab1706dda6cdb552823b7a4e94fb77ce06c4946cf9ef77a25a0 scripts/step05-v2-base-final-once.py |
   sha256sum --check --strict - &&
   python3 scripts/step05-v2-base-final-once.py \
-    --reviewed-sha256=be81b7c34e83761946dd99c17cf82d9cd3c98f1974647f45e4427f4e474a97e6 \
+    --reviewed-sha256=5cba832246e25ab1706dda6cdb552823b7a4e94fb77ce06c4946cf9ef77a25a0 \
     --approval-comment=OWNER_COMMENT_ID
 ```
 

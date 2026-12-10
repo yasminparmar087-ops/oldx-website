@@ -2,6 +2,7 @@
 """Retained Step05 path-recovery freshness and bounded PAB checks."""
 
 import hashlib
+import json
 import os
 from pathlib import Path
 import re

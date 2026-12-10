@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).with_name('step05-v2-base-final-once.py')
 ROOT = SCRIPT.resolve().parents[1]
-MOMENT = datetime(2026, 12, 10, 1, tzinfo=timezone.utc)
+MOMENT = datetime(2026, 12, 10, 10, 15, tzinfo=timezone.utc)
 COMMENT_ID = '7999999999'
 
 
@@ -41,8 +41,8 @@ class FinalBaseFreshnessTest(unittest.TestCase):
         self.public.raw.side_effect = lambda method, host, path, **kw: (200, self.responses[path])
         packet = (ROOT / 'docs/BAJUTO_STEP05_FINAL_MANAGED_BASE_APPROVAL_2026-12-10.md').read_text()
         text = packet.split('```text\n')[1].split('\n```')[0]
-        text = text.replace('approvedAt=YYYY-MM-DDTHH:MM:SSZ', 'approvedAt=2026-12-10T00:55:00Z')
-        text = text.replace('expiresAt=YYYY-MM-DDTHH:MM:SSZ', 'expiresAt=2026-12-10T01:10:00Z')
+        text = text.replace('approvedAt=YYYY-MM-DDTHH:MM:SSZ', 'approvedAt=2026-12-10T10:10:00Z')
+        text = text.replace('expiresAt=YYYY-MM-DDTHH:MM:SSZ', 'expiresAt=2026-12-10T10:25:00Z')
         self.public.json.return_value = (200, {
             'id': int(COMMENT_ID), 'issue_url': 'https://api.github.com' + base['GIT_API'] + '/issues/17',
             'user': {'login': 'yasminparmar087-ops'}, 'body': text,
@@ -53,7 +53,7 @@ class FinalBaseFreshnessTest(unittest.TestCase):
         self.authority = Mock(return_value=[])
         self.old_journal = Mock()
         second_journal = Mock()
-        debian_security = Mock()
+        debian_security = Mock(return_value={'validUntil': '2026-12-17T09:44:06+00:00'})
         self.debian_security = debian_security
         sha = self.launcher['sha']
         closure['node']['checksumManifestSha256'] = sha(manifest)
@@ -62,14 +62,18 @@ class FinalBaseFreshnessTest(unittest.TestCase):
         }))
         self.enterContext(patch.dict(common['fresh'].__globals__, {'now': lambda: MOMENT}))
         patched_request = (
-            {**base, 'STATE': Path(work), 'debian_security': debian_security},
+            {**base, 'STATE': Path(work)},
             {**common, 'now': lambda: MOMENT, 'journal': self.claim},
             {**a3v, 'HTTP': lambda token: fake_api if token else self.public},
             {'transport': lambda helper, token: Mock()},
             {**helper, 'access_token': self.token}, files, closure, request, raw,
         )
         self.enterContext(patch.dict(self.main.__globals__, {
-            'pinned': lambda *_: {**admission, 'bind_prior': self.old_journal, 'preflight': self.authority},
+            'pinned': lambda name, pin: {
+                'step05-v2-debian-security-freshness.py': {'fresh': debian_security},
+                'step05-v2-base-final-admission.py': {**admission, 'bind_prior': self.old_journal,
+                                                    'preflight': self.authority},
+            }[name],
             'exact_request': lambda: patched_request,
             'bind_second': second_journal,
         }))
@@ -104,6 +108,12 @@ class FinalBaseFreshnessTest(unittest.TestCase):
     def test_changed_signed_manifest_stops_before_credentials_or_claim(self):
         self.responses['/dist/v24.24.0/SHASUMS256.txt.asc'] = b'changed'
         self.run_launcher('phase=MATERIAL_FRESHNESS reason=NODE_SIGNED_MANIFEST_CHANGED')
+        self.token.assert_not_called()
+        self.claim.assert_not_called()
+
+    def test_applicable_debian_update_stops_before_credentials_or_claim(self):
+        self.debian_security.side_effect = ValueError('DEBIAN_SECURITY_MATERIAL_CHANGED_LINUX_LIBC_DEV')
+        self.run_launcher('phase=MATERIAL_FRESHNESS reason=DEBIAN_SECURITY_MATERIAL_CHANGED_LINUX_LIBC_DEV')
         self.token.assert_not_called()
         self.claim.assert_not_called()
 

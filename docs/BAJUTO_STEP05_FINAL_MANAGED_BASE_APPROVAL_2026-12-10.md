@@ -6,30 +6,41 @@
 
 GitHub run 48386488314, job 148598302513, completed at source `8b52f88693ec9c9aae6a4fe1ce247c8b981091de`. With four CPUs, 15,602,905,088 available memory bytes and 94,456,160,256 available Docker disk bytes, it completed the network-disabled Docker build and Node link, all in-recipe ELF checks and the read-only, network-none linux/amd64 UID/GID 65532:65532 Node v24.24.0 smoke. The compile instruction took 6276.8 seconds. The materials receipt is `02077afa4d6de575e89f4a4eb83ab847dea775b32de29013d827f5ef2362b2b0`. The local image config ID is `sha256:b66863259bf82af4238caddfafb24df2006cec716d79b4027d433722d6c139b5`. Managed publication and independent provenance are still pending. [Issue #17 validation receipt](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7573221385) · [GitHub job](https://github.com/yasminparmar087-ops/oldx-website/actions/runs/48386488314/job/148598302513)
 
-The scratch image assembles its bundle at `/etc/ssl/certs/ca-certificates.crt` and lacks the compiled default directory `/usr/lib/ssl/certs`. The final stage explicitly sets `SSL_CERT_DIR=/etc/ssl/certs`, and the smoke requires that setting, the existing bundle setting and directory accessibility. The unpack and compile instructions and all 125 Debian packages plus the Node source are byte-identical to the hosted validation.
+The scratch image assembles its bundle at `/etc/ssl/certs/ca-certificates.crt` and lacks the compiled default directory `/usr/lib/ssl/certs`. The final stage explicitly sets `SSL_CERT_DIR=/etc/ssl/certs`, and the smoke requires that setting, the existing bundle setting and directory accessibility. The unpack and compile instructions and Node source retain their validated bytes. The Debian refresh below changes one compiler package and preserves the other 124 package pins.
 
 The focused offline test extracted the locked Debian CA package after verifying its SHA-256 and recreated the bundle using the recipe's exact sort and PEM normalization. Bundle SHA-256 is `e9c7b63ee2623386e9b0a3ee32f499d01a8ea23dc83b8383ddff9f8e749543b7`. Host OpenSSL accepted bundled ISRG Root X1 and rejected an unrelated self-signed fixture with error 18 using the bundle as its only trust source. Host Node v24.22.3 with `--use-system-ca` loaded 148 distinct fingerprints in both cases, including ISRG Root X1 and excluding the fixture. A deliberately absent directory reproduced the warning. The corrected directory produced empty stderr. Full compilation was reused, and final-image smoke and independent TLS verification are still required on the managed candidate.
+
+## Debian security refresh and focused validation
+
+The official `trixie-security` InRelease dated **2026-12-10 09:44:06 UTC** is signed by both existing pinned Debian Security keys and valid until **2026-12-17 09:44:06 UTC**. Its SHA-256 is `1ae86abe6b5f32c593952a12bae0a5079dd625cdc8810a05946f03d0b0b1afc4`. The signed amd64 catalog is 328,432 bytes with SHA-256 `56563d7fefdd17952367350070b4b27381bd8a46d814182e38ffd582142a0855`. The index and the exact signed by-hash object matched. [Official InRelease](https://deb.debian.org/debian-security/dists/trixie-security/InRelease) · [Signed by-hash catalog](https://deb.debian.org/debian-security/dists/trixie-security/main/binary-amd64/by-hash/SHA256/56563d7fefdd17952367350070b4b27381bd8a46d814182e38ffd582142a0855)
+
+The comparison covered all 125 locked package names and both applicable binary architectures, amd64 and all. All 24 security rows matched the old lock, 101 stable package names had no row in the security catalog, and the 24 present names had one newer applicable version. The sole update was compiler-only `linux-libc-dev` from `6.12.118-1` to `6.12.121-1`. The new official package matched its signed 3,172,564-byte size and SHA-256 `7fbca56fa4db7ae4c5595b443eb3ff4dec98ab1294a79140d19e6dc9fb8c8904`. The refreshed closure matched all 125 pins against the same catalog with no newer applicable version or changed same-version material. The prior source checkpoint retains the old lock and evidence.
+
+Focused validation checked both package bytes and control metadata. The package has no Depends or Pre-Depends and is extracted only into the compiler root. The old and new packages each contained 1,974 headers with seven changed and none added or removed. A literal include search in the digest-verified Node source found references to the changed `linux/version.h` in bundled OpenSSL and ngtcp2's libev. The release uses shared OpenSSL, and both header versions satisfy the same version cutoff in libev. No additional full Docker run was performed. The retained run supports the existing toolchain recipe and runtime. The updated compiler closure still goes through the full compile, ELF checks and bounded nonroot smoke in the approved managed build before any publication.
+
+At execution, the launcher authenticates the current InRelease with both pinned signers, checks origin, suite identity, date, expiry and the reviewed minimum publication date, then fetches the size- and SHA-bound index by hash. It compares amd64 and all security rows to the entire closure using Debian version ordering. A newer applicable version, changed bytes at the locked version, or absence of a locked security row stops admission. Unrelated changes to a valid newer release or catalog can pass. The journal records the comparison, release and catalog digests, checked time and closure hash, and the independent verifier binds that receipt to the intent and acknowledgment. Ten focused tests passed. The retained official bytes passed the new check and gpgv rejected a modified copy of the official InRelease.
 
 ## Exact managed request
 
 | Binding | Value |
 | --- | --- |
-| Source branch and commit | `step05-v2-base-final-source` at `7475a9e6fbed8ea8206ec49c92166620ba3a261c` |
+| Source branch and commit | `step05-v2-base-final-source` at `79f6113dfb4490d4d08104f1ee2b24be062111fb` |
 | Attempt | `5e85291d27f349c6` |
 | Project and location | `oldx-staging`, `asia-south1` |
 | Worker | Default hosted pool, `E2_HIGHCPU_8`, 100 GB, four compile jobs |
 | Builder | `oldx-step04-build@oldx-staging.iam.gserviceaccount.com` |
 | Time limits | 540s acquisition, 10200s build and smoke, 10800s overall, 600s queue TTL |
-| Destination | `asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-step05-v2-custom-base:v2-base-7475a9e6fbed-5e85291d27f349c6` |
-| Exact request SHA-256 | `b6ca7e3dcd02b2f589fcf59bf1f40fe159207f9012c69e78815d40cde99a501a` |
-| Proposal SHA-256 | `03351af4a04763ee72c4126ea69249e25a6c214f8196e583484955fcdc5110c6` |
-| Closure SHA-256 | `196c1e9c4e964ba50e1c511f96a55e790a97cde3c9b201e332bd5ff870ba6b34` |
-| Signed input lock SHA-256 | `3d6e02ef96b619524828ba3d8b75eff855063ed189a22e035ef1ab7ede2e3158` |
-| Expected new materials receipt SHA-256 | `a9253db623e0e56457abbb922aefbf967a420cf9e55a80d1f8e9681979d18680` |
-| Recipe renderer SHA-256 | `912363039711e0e653f849e4168d59f297f6720ddaf76625d110e3c1d475ff7c` |
-| Freshness and PAB helper SHA-256 | `a5990d89a63c6737628d22e4a759cd857327a32f086219694dbc9e059b05bb30` |
-| Owner launcher SHA-256 | `5cba832246e25ab1706dda6cdb552823b7a4e94fb77ce06c4946cf9ef77a25a0` |
-| Independent verifier SHA-256 | `923b280cbb9d7c6eb63b12aa309331c8c924ab78dfc25b69514312d8a7dda08a` |
+| Destination | `asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-step05-v2-custom-base:v2-base-79f6113dfb44-5e85291d27f349c6` |
+| Exact request SHA-256 | `10e6cdeaffb7a7ec55b0583920a938ca7765da24c3bf8259490768e3f0c51ab3` |
+| Proposal SHA-256 | `dfafef9a1e5e6c4cc86474568168c81959b73e0bb95454c21b47872d8202dc22` |
+| Closure SHA-256 | `0e7b10801bda798e336ef9e82469caea1d5be4468624a075685d6cdbc20980f7` |
+| Signed input lock SHA-256 | `27f314cbd416b1cabc99d3a8a4b80e00c3dd3bb491ff166f9e23663a036393fb` |
+| Expected new materials receipt SHA-256 | `922e31fe673356b2c5070d3fc38e2e2610be5b251873c8e0a0266ba8636f1836` |
+| Recipe renderer SHA-256 | `1e5cca40e64deef9c923154c6b237b6fa0a03648ea0f30a1bbaf016cb81bc769` |
+| Debian security freshness helper SHA-256 | `ef73cf254e7f91f346382d2263cc11e827ce2661e45477466220ddf05473cd20` |
+| Node freshness and PAB helper SHA-256 | `a5990d89a63c6737628d22e4a759cd857327a32f086219694dbc9e059b05bb30` |
+| Owner launcher SHA-256 | `64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67` |
+| Independent verifier SHA-256 | `2635c5c1bf9b1f6e371faea5d2415b377d97cfa2e2ed1673160af61d7214b5ee` |
 
 The offline Docker and smoke step has 65m23s beyond the observed compile instruction. The two step limits sum to 10,740s, leaving 60s beyond the combined limits within the overall bound. Google documents a 24-hour maximum. The worker has 8 GB advertised memory, below the GitHub validation runner's measured available memory. Its full build time and peak memory remain unmeasured. At Google's published Mumbai regional rate of US$0.016224/minute, 180 minutes is about US$2.92 in worker charges, before any logging, registry, scan, network charges or tax. The 100 GB build disk is within the listed included amount. [Cloud Build schema](https://docs.cloud.google.com/build/docs/build-config-file-schema) · [Regional pricing](https://cloud.google.com/build/pricing-update) · [Worker specs and disk pricing](https://cloud.google.com/build/pricing)
 
@@ -50,14 +61,14 @@ The launcher reuses the bounded PAB alternative for the existing Cloud Build ser
 
 ## Approval and one-shot submission
 
-The owner-reported `MATERIAL_FRESHNESS / NameError` occurred while decoding the Node release index, before credential lookup or journal claim. The corrected admission helper imports `json`. Use the corrected launcher hash below and a fresh approval comment. The request, GitSource, attempt, and both consumed journals retain their existing bindings. The launcher checks for the new attempt directory and stops if it already exists.
+The prior `NameError` fix is retained. The subsequent `MATERIAL_FRESHNESS / DEBIAN_SECURITY_INDEX_CHANGED` occurred before credential lookup or a journal claim. The applicable header update changes the source, exact request and destination tag. The existing attempt ID and both consumed journal bindings are preserved. The launcher stops if the attempt directory already exists.
 
 Review the packet and mechanism together. Fresh owner approval must be an exact plain-text Issue #17 comment from `yasminparmar087-ops`, using an open UTC interval of at most 20 minutes.
 
 ```text
 APPROVE STEP05 FINAL BASE BUILD
-mechanismSha256=5cba832246e25ab1706dda6cdb552823b7a4e94fb77ce06c4946cf9ef77a25a0
-requestSha256=b6ca7e3dcd02b2f589fcf59bf1f40fe159207f9012c69e78815d40cde99a501a
+mechanismSha256=64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67
+requestSha256=10e6cdeaffb7a7ec55b0583920a938ca7765da24c3bf8259490768e3f0c51ab3
 priorBuildIds=6d0d10f6-8dfe-4634-80d7-ffa89ab00c86,d75888c8-d6f8-44cb-b8db-497c6b8314f3
 deferOnlyTwoPabUnknownInfo=true
 approvedAt=YYYY-MM-DDTHH:MM:SSZ
@@ -68,10 +79,10 @@ acknowledgedCost=true
 After approval, run from the owner-root checkout of the **packet** branch `step05-v2-base-hosted-validation` inside that window. Replace `OWNER_COMMENT_ID` with the new approval comment ID.
 
 ```bash
-printf '%s  %s\n' 5cba832246e25ab1706dda6cdb552823b7a4e94fb77ce06c4946cf9ef77a25a0 scripts/step05-v2-base-final-once.py |
+printf '%s  %s\n' 64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67 scripts/step05-v2-base-final-once.py |
   sha256sum --check --strict - &&
   python3 scripts/step05-v2-base-final-once.py \
-    --reviewed-sha256=5cba832246e25ab1706dda6cdb552823b7a4e94fb77ce06c4946cf9ef77a25a0 \
+    --reviewed-sha256=64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67 \
     --approval-comment=OWNER_COMMENT_ID
 ```
 

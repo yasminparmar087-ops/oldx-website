@@ -13,7 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/'deployment/four-role'
 REUSE=ROOT/'scripts/step05-a3v-managed-provenance.py'
 REUSE_PIN='8e039920ace1ad9a2adf3fb19e438f4531e2e7bc3adac1df4ee95de1bb012f6c'
-BUILD_LAUNCHER_PIN='5cba832246e25ab1706dda6cdb552823b7a4e94fb77ce06c4946cf9ef77a25a0'
+BUILD_LAUNCHER_PIN='64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67'
 SYFT_SHA='de3982edbbc250c4a40764c7b1f30bbf54b681f9b99391ee6b85bfdfa5d4dffe'
 GRYPE_SHA='322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b'
 
@@ -108,6 +108,15 @@ def main():
                 and ack['requestSha256']==intent['requestSha256']==launcher['REQUEST_SHA']
                 and ack['packetSha256']==intent['packetSha256']==base['PACKET']
                 and intent['approvalSha256']==ack['approvalSha256']==sha(approval_raw),'REQUEST_RECEIPT')
+        freshness=ack['debianSecurityFreshness']
+        started=datetime.fromisoformat(intent['at'].replace('Z','+00:00'))
+        require(freshness==intent['debianSecurityFreshness'] and freshness['changes']==[]
+                and freshness['lockedPackagesCompared']==len(closure['packages'])
+                and freshness['lockedSecurityRowsMatched']==sum(
+                    pkg['index']=='security' for pkg in closure['packages'].values())
+                and freshness['closureSha256']==sha((ASSETS/'v2-custom-base-closure.json').read_bytes())
+                and datetime.fromisoformat(freshness['checkedAt'])<=started
+                <datetime.fromisoformat(freshness['validUntil']),'DEBIAN_FRESHNESS_RECEIPT')
         source=launcher['SOURCE']
         phase='PROVENANCE'
         build=decode(load('build.json'))

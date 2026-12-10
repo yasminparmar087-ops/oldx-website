@@ -9,12 +9,13 @@ import runpy
 import stat
 import sys
 
-SOURCE = '7475a9e6fbed8ea8206ec49c92166620ba3a261c'
+SOURCE = '79f6113dfb4490d4d08104f1ee2b24be062111fb'
 BRANCH = 'step05-v2-base-final-source'
 ATTEMPT = '5e85291d27f349c6'
-REQUEST_SHA = 'b6ca7e3dcd02b2f589fcf59bf1f40fe159207f9012c69e78815d40cde99a501a'
-BASE_SHA = '912363039711e0e653f849e4168d59f297f6720ddaf76625d110e3c1d475ff7c'
+REQUEST_SHA = '10e6cdeaffb7a7ec55b0583920a938ca7765da24c3bf8259490768e3f0c51ab3'
+BASE_SHA = '1e5cca40e64deef9c923154c6b237b6fa0a03648ea0f30a1bbaf016cb81bc769'
 ADMISSION_SHA = 'a5990d89a63c6737628d22e4a759cd857327a32f086219694dbc9e059b05bb30'
+DEBIAN_FRESHNESS_SHA = 'ef73cf254e7f91f346382d2263cc11e827ce2661e45477466220ddf05473cd20'
 SECOND = {
     'buildId': 'd75888c8-d6f8-44cb-b8db-497c6b8314f3',
     'ackSha256': 'd39dfa4d70f4274a65712da11e1bd66ecdb3ebcae4b0c089387fe583f4bc66b4',
@@ -128,7 +129,11 @@ def main(args):
         approval_raw = helper['encode'](approved)
         phase = 'MATERIAL_FRESHNESS'
         admission['node_security'](base, common, public, closure)
-        base['debian_security'](common, public)
+        security = pinned('step05-v2-debian-security-freshness.py', DEBIAN_FRESHNESS_SHA)
+        debian_pin = helper['decode']((base['ASSETS'] / 'v2-custom-base-inputs.json').read_bytes())['debian']
+        closure_sha = sha((base['ASSETS'] / 'v2-custom-base-closure.json').read_bytes())
+        debian_receipt = security['fresh'](public, debian_pin, closure, closure_sha,
+                                           common['now'], common['instant'])
         phase = 'AUTHORITY'
         token = helper['access_token']()
         api = a3v['HTTP'](token)
@@ -136,13 +141,15 @@ def main(args):
         transport.__globals__['POLICY_PATH'] = admission['POLICY_PATH']
         decisions = admission['preflight'](base, a3v, api, transport(helper, token), request, BRANCH)
         common['fresh'](approved)
+        require(common['now']() < common['instant'](debian_receipt['validUntil']),
+                'DEBIAN_SECURITY_RELEASE_EXPIRED')
         phase = 'CLAIM_AND_SUBMIT'
         os.umask(0o077)
         write = common['journal'](directory, files, {
             'approvalSha256': sha(approval_raw), 'packetSha256': base['PACKET'],
             'requestSha256': REQUEST_SHA, 'mechanismSha256': mechanism_sha, 'attempt': ATTEMPT,
             'firstConsumedBuild': admission['EVIDENCE'], 'secondConsumedBuild': SECOND,
-            'hostedValidationComment': VALIDATION_COMMENT,
+            'hostedValidationComment': VALIDATION_COMMENT, 'debianSecurityFreshness': debian_receipt,
         })
         a3v['save'](directory / 'approval.json', approval_raw)
         a3v['save'](directory / 'exact-request.json', raw)

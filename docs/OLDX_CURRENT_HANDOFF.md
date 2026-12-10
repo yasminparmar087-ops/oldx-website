@@ -1,5 +1,188 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — four-image verification complete, exact residual disposition pending
+
+**Build `307d4787-218f-48cf-98bc-7ff693b52c44`. Product and Production OFF.** The owner reports completion under [approval 7595948924](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7595948924) and [verifier checkpoint 97eba43](https://github.com/yasminparmar087-ops/oldx-website/commit/97eba43a86156f7725c3868478d768c7a521c1ef). All four roles had empty preflight blockers, signed provenance PASS, default-OFF smoke PASS, complete inventory, SBOM and Grype evidence, matching retained Grype hashes and zero detected role-added native files. The owner reports identical finding multisets across the four images. Each image has 40 findings across 19 distinct CVEs, with 0 Critical, 10 High, 14 Medium, 5 Low and 11 Negligible. All counts and severities remain visible. The only reported image-acceptance blocker is `FINDINGS_REQUIRE_EXACT_DISPOSITION`. Preserve the completed journals and evidence.
+
+| Role | Exact child digest |
+| --- | --- |
+| Mediator | `sha256:f5eb64df488e4238220f4ab0935e49461223cfa79153239560a8f7fa6b29808d` |
+| Backend | `sha256:3a25e51de5e148308996a3fd215c16361b58638a87e5d6e3f2061737ce72efc4` |
+| Reader | `sha256:4f66f2373e879754b32c149eaf7ac7d6e37a113e8326ace5f36e4518f0842cad` |
+| Gateway | `sha256:d879d2f090df76ad6bf4ca910f447c2a991065fb7d1881033f782567a1fca08c` |
+
+### Candidate-specific technical review
+
+Debian's tracker still lists Trixie `gcc-14 14.2.0-19` and `glibc 2.41-12+deb13u6` as vulnerable to their respective findings. Trixie records list these issues as minor/no-DSA. The scanner High ratings and the installed package findings stand. The [Base technical review](#10-dec-2026--exact-base-candidate-high-findings-disposition) and [owner approval 7589462843](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7589462843) provide the reachability analysis and prior narrow decision. Their scope expires at `2026-12-11T14:34:35Z` exclusive. [CVE-2026-102010](https://security-tracker.debian.org/tracker/CVE-2026-102010) · [CVE-2026-95619](https://security-tracker.debian.org/tracker/CVE-2026-95619) · [CVE-2026-146837](https://security-tracker.debian.org/tracker/CVE-2026-146837) · [CVE-2026-146838](https://security-tracker.debian.org/tracker/CVE-2026-146838)
+
+| High finding per image | Carry-forward evidence and residual risk |
+| --- | --- |
+| CVE-2026-102010, four GCC rows | The affected PBDS binary-heap `erase_if` template requires compiled caller code. The Base review found no triggering instantiation in the locked Node source. The derivative verifier checks the exact inherited files, the role dependency tree and role-added native inventory. Zero detected native additions supports carrying the earlier review to these four immutable artifacts. An affected compiled caller, loadable library, dependency or runtime mount would reopen review. |
+| CVE-2026-95619, four GCC rows | The exact inherited aligned C++ allocation binary and Node call-site review showed the observed allocator path did not contain the vulnerable rounding/fallback branch. The derivative images preserve those bytes. No reviewed role input controls the V8 startup allocator parameters. Native interposition or changes to Node, libstdc++, startup flags or runtime environment would invalidate that conclusion. |
+| CVE-2026-146837, one libc6 row | The inherited libc exports `catopen`. The reviewed shipped callers supplied no matching import or request-to-catalog route. The residual condition is influence over the process locale and a reachable crafted message catalog. Verify that each retained inventory adds no libc catalog or locale data and restrict actual mounts and locale-related environment before any hosted action. |
+| CVE-2026-146838, one libc6 row | The inherited libc and libstdc++ conversion surface remains present. The reviewed Base lacks the relevant glibc locale data and conversion modules, and JavaScript ICU locale handling does not establish a changed glibc process locale. Reuse the pinned file equality checks and verify that neither the role additions nor permitted runtime attachments introduce `yi_US`, CP1255/CP1258 conversion support, locale overrides or native callers. |
+
+The role Dockerfiles preserve the Base trust environment and entrypoint, declare `NODE_ENV=production` and `OLDX_H2AH_ENABLED=false`, and the verifier rejects image volumes and unmatched environment. The immutable role inventory check does not establish what a later hosted revision mounts or injects. Pin actual runtime env, arguments and volumes to the reviewed deployment values. Reject unreviewed `LANG`, `LC_*`, `LANGUAGE`, `LOCPATH`, `NLSPATH`, `GCONV_PATH`, `LD_*`, `NODE_OPTIONS`, `NODE_PATH`, and extra executable, locale or catalog mounts. Require the existing fixed read-only Config/Trust paths and Backend cursor mount only. Keep internal/private ingress and 100% baseline shared traffic, with 0% shared candidate traffic. This derivation supports bounded risk review while preserving all findings. [Runtime declaration](../deployment/four-role/runtime-config.example.json) · [Runtime loader](../functions/staging-marketplace/four-role/bootstrap.mjs)
+
+### One read-only owner evidence extraction
+
+The derivative config, corrected SBOM and Grype hashes are in the root-private journal and were unavailable from this workspace. Run the following once on the same owner Ubuntu host. It reads only retained JSON, cross-checks their hashes and checked receipts, compares all findings with the frozen Base and across roles, and prints one sanitized evidence object and its exact SHA-256. The comparison preserves finding multiplicity, CVE, namespace, severity, package/version/PURL, locations, related-vulnerability identity, matcher details and fix disposition. A second comparison preserves complete scanner rows except the tool's internal artifact ID. A difference keeps the disposition pending until it is reviewed. The command performs no Docker, archive export, scan or Cloud operation.
+
+```bash
+sudo -- /usr/bin/python3 -IB - <<'PY'
+import collections, hashlib, json, os, re, stat
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+assert os.geteuid() == 0 and __debug__
+job = '307d4787-218f-48cf-98bc-7ff693b52c44'
+request = '71f90d95348c3a8602ecafc015fadd5c7c269965c21953ed787a170619987434'
+root = Path('/root/.local/state/oldx-step05-v2-617bd70c5bba-private-off-once/new-image-verification-307d4787')
+out = root/'consolidated-local-7595402632'
+base = Path('/var/tmp/oldx-final-base-verification-5e85291d27f349c6/local-digest-custody-recovery-7588355841/runtime-file-set-recovery-7588723435')
+digests = {
+ 'mediator':'sha256:f5eb64df488e4238220f4ab0935e49461223cfa79153239560a8f7fa6b29808d',
+ 'backend':'sha256:3a25e51de5e148308996a3fd215c16361b58638a87e5d6e3f2061737ce72efc4',
+ 'reader':'sha256:4f66f2373e879754b32c149eaf7ac7d6e37a113e8326ace5f36e4518f0842cad',
+ 'gateway':'sha256:d879d2f090df76ad6bf4ca910f447c2a991065fb7d1881033f782567a1fca08c',
+}
+sha = lambda b: hashlib.sha256(b).hexdigest()
+encode = lambda obj: json.dumps(obj,sort_keys=True,separators=(',',':')).encode()
+instant = lambda value: datetime.fromisoformat(value.replace('Z','+00:00'))
+def unique(pairs):
+    value = dict(pairs)
+    assert len(value) == len(pairs)
+    return value
+def read(path, owner=True):
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
+        info = os.fstat(stream.fileno())
+        assert stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode)==0o600
+        assert not owner or info.st_uid==0
+        assert 0 < info.st_size <= 32*1024*1024
+        raw = stream.read(info.st_size+1)
+        assert len(raw)==info.st_size
+    return sha(raw),json.loads(raw,object_pairs_hook=unique)
+def rows(scan, full=False):
+    result = []
+    for match in scan['matches']:
+        vuln,artifact = match['vulnerability'],match['artifact']
+        if full:
+            result.append(encode({**match,'artifact':{k:v for k,v in artifact.items() if k!='id'}}).decode())
+            continue
+        result.append(encode({
+          'vulnerability':{k:vuln[k] for k in ('id','namespace','severity','fix')},
+          'artifact':{k:artifact.get(k) for k in ('name','version','type','purl','upstreams')},
+          'locations':sorted(encode(item).decode() for item in artifact['locations']),
+          'related':sorted((r['id'],r['namespace'],r['severity']) for r in match['relatedVulnerabilities']),
+          'details':sorted(encode(item).decode() for item in match['matchDetails']),
+        }).decode())
+    return collections.Counter(result)
+def fingerprint(multiset):
+    return sha(encode(sorted(multiset.items())))
+def high_rows(scan):
+    return sorted((item['vulnerability']['id'],item['artifact']['name'],item['artifact']['version'])
+                  for item in scan['matches'] if item['vulnerability']['severity']=='High')
+
+base_sha,base_scan=read(base/'corrected-grype.json',owner=False)
+assert base_sha=='ce237ec08adb6bc6e6a365529de13e1c65948212c56cbfbd79fee306ffd33a57'
+base_config_sha,base_config=read(base/'config.json',owner=False)
+assert base_config_sha=='ae42088a109cae993713a5fe4f264a1433fbc83f6ddedb9e1ec37b5ffaba15df'
+assert len(base_scan['matches'])==40
+base_rows,base_full=rows(base_scan),rows(base_scan,full=True)
+assert len(high_rows(base_scan))==10
+bindings_sha,bindings=read(out/'retained-evidence-bindings.json')
+summary_sha,summary=read(out/'summary.json')
+db_sha,db=read(out/'grype-db.json')
+assert bindings['buildId']==summary['buildId']==job and bindings['requestSha256']==summary['requestSha256']==request
+assert bindings['recoveryApprovalComment']=='7595948924'
+assert bindings['mechanismSha256']=='b6261a7924b49d1c5368ac95fbe66cbb043a11d0e25c2cfa68e8a316504773d3'
+assert summary['productEnabled'] is summary['productionEnabled'] is False
+assert db['valid'] is True
+now=datetime.now(timezone.utc)
+assert instant(db['built'])<=now
+expiry=min(instant('2026-12-11T14:34:35Z'),instant(db['built'])+timedelta(hours=48))
+expected={'High':10,'Medium':14,'Low':5,'Negligible':11}
+output={'buildId':job,'requestSha256':request,'approvalComment':'7595948924','bindingsSha256':bindings_sha,
+        'summarySha256':summary_sha,'dbSha256':db_sha,'dbBuilt':db['built'],'baseFindingMultisetSha256':fingerprint(base_rows),
+        'notAfter':expiry.isoformat(),'unexpiredAtCollection':now<expiry,'roles':{}}
+projections,complete_rows=[],[]
+for role,digest in digests.items():
+    obs=summary['roles'][role]
+    assert obs['digest']==digest and obs['signedProvenance']==obs['workerDefaultOffSmoke']=='PASS'
+    assert obs['acceptanceBlockers']==['FINDINGS_REQUIRE_EXACT_DISPOSITION'] and obs['nativeFiles']==0
+    cfg_sha,cfg=read(root/role/'config.json')
+    inv_sha,inv=read(out/role/'file-inventory.json')
+    raw_sha,_=read(out/role/'syft.json')
+    sbom_sha,sbom=read(out/role/'grype-input.json')
+    scan_sha,scan=read(out/role/'grype.json')
+    custody_sha,custody=read(out/role/'scanner-custody.json')
+    receipt_sha,receipt=read(out/role/'grype-verified.json')
+    assert obs['configDigest']=='sha256:'+cfg_sha and bindings['roles'][role]['config.json']==cfg_sha
+    assert receipt=={'grypeSha256':scan_sha,'sbomSha256':sbom_sha,'dbSha256':db_sha}
+    assert obs['grypeSha256']==scan_sha and obs['sbomSha256']==sbom_sha
+    assert custody['sbomSha256']==raw_sha and custody['grypeInputSbomSha256']==sbom_sha
+    assert custody['configSha256']==cfg_sha and custody['archiveSha256']==inv['archiveSha256']
+    assert custody['child'].endswith('@'+digest) and scan['descriptor']['db']['status']==db
+    assert scan['source']['target']==sbom['source']['metadata'] and not scan.get('ignoredMatches')
+    findings=scan['matches']
+    totals=collections.Counter(row['vulnerability']['severity'] for row in findings)
+    assert totals==expected and len({row['vulnerability']['id'] for row in findings})==19
+    scanned=instant(scan['descriptor']['timestamp'])
+    assert instant(db['built'])<=scanned<=now
+    projection,complete=rows(scan),rows(scan,full=True)
+    projections.append(projection)
+    complete_rows.append(complete)
+    values=cfg['config']
+    assert (cfg['os'],cfg['architecture'],values['User'])==('linux','amd64','65532:65532')
+    sensitive=lambda name:re.search(r'(^|/)(gconv|locale-archive|locale\.alias|LC_[^/]+|yi_US)(/|$)|\.(mo|gmo)$',
+                                     name,re.IGNORECASE)
+    suspicious=sorted(path for path in inv['added'] if sensitive(path))
+    assert len(suspicious)<=32 and not inv['nativeOrWasm'] and inv['inheritedFiles']==30
+    output['roles'][role]={'image':custody['child'],'configSha256':cfg_sha,'inventorySha256':inv_sha,
+        'rawSyftSha256':raw_sha,'correctedSbomSha256':sbom_sha,'grypeSha256':scan_sha,
+        'custodySha256':custody_sha,'grypeReceiptSha256':receipt_sha,'scannedAt':scan['descriptor']['timestamp'],
+        'findingMultisetSha256':fingerprint(projection),'completeRowsSha256':fingerprint(complete),
+        'matchesBaseProjection':projection==base_rows,'matchesBaseCompleteRows':complete==base_full,
+        'matchesExactBaseHighPackageRows':high_rows(scan)==high_rows(base_scan),
+        'severity':dict(totals),'nativeAdded':0,'localeOrCatalogPaths':suspicious,
+        'environmentMatchesBasePlusRoleDefaults':sorted(values['Env'])==
+          sorted(base_config['config']['Env']+['NODE_ENV=production','OLDX_H2AH_ENABLED=false']),
+        'imageVolumesPresent':bool(values.get('Volumes')),
+    }
+output['fourFindingProjectionsIdentical']=all(row==projections[0] for row in projections)
+output['fourCompleteFindingMultisetsIdentical']=all(row==complete_rows[0] for row in complete_rows)
+print(encode(output).decode())
+print('fourImageRiskEvidenceSha256='+sha(encode(output)))
+PY
+```
+
+### One consolidated owner risk decision
+
+Review the extracted evidence and record **one** decision by accountable owner **Yasmin Parmar**. Pin the evidence SHA-256 and its four full image references and config, corrected SBOM, Grype, inventory and receipt hashes. Bind Build `307d4787-218f-48cf-98bc-7ff693b52c44`, source `617bd70c5bba7253b76be041b27f18e31686d76c`, the exact four CVE/package/version findings as listed above, all 40 unchanged findings per role, an explicit UTC start, and expiry at or before the earliest existing Base and scan freshness expiry printed by the extraction. Keep HOLD if a hash, scan freshness, relevant finding, image, scope or actual runtime restriction is unresolved. The extracted hashes and decision stay pending. An image security disposition is an input to the later approvals below.
+
+Use this exact decision shape once ChatGPT has reviewed the actual evidence object. The evidence SHA-256 binds all four per-role digest and hash rows in one decision. Enter exact UTC values and keep the evidence object alongside the decision.
+
+```text
+APPROVE STEP05 EXACT FOUR-IMAGE PRIVATE OFF RESIDUAL RISK
+buildId=307d4787-218f-48cf-98bc-7ff693b52c44
+sourceRevision=617bd70c5bba7253b76be041b27f18e31686d76c
+priorBaseRiskApproval=7589462843
+fourImageRiskEvidenceSha256=<reviewed exact SHA-256>
+accountableOwner=Yasmin Parmar
+approvedAt=<UTC start>
+expiresAt=<UTC expiry no later than evidence notAfter>
+scope=exact-four-images-private-default-off-release-preparation-and-separately-approved-rehearsal-only
+retainAllFindingsAndEnforceStopRollback=true
+```
+
+Permitted scope is review and preparation for the one bounded **private staging default-OFF** release and separately approved rehearsal using those exact artifacts. No public ingress, shared candidate traffic, Product or Production activation, broader vulnerability waiver, or automatic extension. Stop taking new work and reconcile the existing durable stop, settlement and rollback if an applicable fix or new finding appears, evidence expires, any artifact/env/mount/ingress/role drifts, or rollback or isolation cannot be verified. Keep the old OFF baseline receiving all shared traffic. The Base scope and evidence remain frozen. If that scope lapses, obtain an explicit fresh disposition for the affected scope before further use.
+
+### Remaining owner decisions and execution order
+
+1. **Exact image risk disposition.** Return the single sanitized JSON and hash above. After technical review, approve or decline that exact evidence and UTC scope. Owner terminal checks are retained and no scans are repeated.
+2. **Exact configuration, authority, custody and rollback package.** Reuse the seven resources, nine secret-access tuples, four runtime identities, Backend cursor v1, approved fixture scan, existing Storage review and the owner-private `custody-draft.json` and `admission-draft.json`. In place, attach `audit/durableStop/cleanup` path and SHA-256 pairs, bind the authorized IAM writer and eligible minimum create-only role against the two retained bucket ETags and exact reserved-path hashes, and render the existing Storage delta offline. Bind existing authorized Config/Trust writers and controller/observer/lifecycle custody to exact reviewed payload and SPKI hashes. After separate exact approval for each material operation, capture numeric Config/Trust versions, four private default-OFF candidate image/revision/UID and mount/env readbacks, and fixture/activation generations. Bind the scoped temporary Publisher grant and pre/post ETags to the same approved window, preserve effective isolation, and keep generation and ETag preconditions for stop and rollback. The actual private records, policy deltas, signed payloads and readbacks are owner-side dependencies. [Existing admission and rollback procedure](#bind-existing-evidence-offline)
+3. **One bounded rehearsal.** Separately approve the fully bound run ID, two existing synthetic seller/buyer identities, one product/photo, six sign attempts, 24 status reads, 20 requests and a 20-minute window. Reuse the existing runner and negative cases, durable signed stop, settlement and guarded cleanup. Record terminal ledger, absence of attempt-owned fixture/activation and synthetic data, private candidate tag cleanup, old baseline traffic and exact IAM restoration before G2/G4/G8 disposition. Preserve previously completed historical health and cleanup evidence.
+
 ## 10 Dec 2026 — consolidated four-role local recovery after the /etc mtime HOLD
 
 **Four-image acceptance HOLD. Product and Production OFF.** Approval `7595402632` and the continuation under source `12554414a2d65336c2d7c9908083521165c2397c` are consumed. The owner reported four `INHERITED_DIRECTORY_METADATA_CHANGED` outcomes for Build `307d4787-218f-48cf-98bc-7ff693b52c44`. No scans ran in that continuation. Preserve the original verification, whiteout recovery and layer-continuation directories.

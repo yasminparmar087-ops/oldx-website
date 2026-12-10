@@ -25,6 +25,18 @@ BASE = Path('/var/tmp/oldx-final-base-verification-5e85291d27f349c6'
 JOURNAL = Path('/root/.local/state/oldx-step05-v2-617bd70c5bba-private-off-once')
 OUT = JOURNAL / 'new-image-verification-307d4787'
 ORDER = ('mediator', 'backend', 'reader', 'gateway')
+# Ordered markers in the authenticated Base layer prefix, applied by image_files.
+BASE_WHITEOUTS = ('nodejs/.wh..wh..opq',)
+RECOVERY = 'whiteout-recovery-7594520112'
+ORIGINAL_VERIFIER = '8981ab0e8fee2f35f1f8aa9586f2808b0355a30f64a337a857b095b504dd5f14'
+RECOVERY_DIGESTS = dict(zip(ORDER, (
+    'sha256:f5eb64df488e4238220f4ab0935e49461223cfa79153239560a8f7fa6b29808d',
+    'sha256:3a25e51de5e148308996a3fd215c16361b58638a87e5d6e3f2061737ce72efc4',
+    'sha256:4f66f2373e879754b32c149eaf7ac7d6e37a113e8326ace5f36e4518f0842cad',
+    'sha256:d879d2f090df76ad6bf4ca910f447c2a991065fb7d1881033f782567a1fca08c',
+)))
+SIGNED_KEYS = ('SCHEMA','SUBJECT','BUILDER','JOB','MODE','CONFIG','STEPS','OPTIONS',
+               'RESOLVED','SOURCE','DEPENDENCIES')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
 LIMIT = 32 * 1024 * 1024
 PINS = {
@@ -98,9 +110,13 @@ def native_inventory(path, count, decode, safe_path, app_files):
                 with (gzip.GzipFile(fileobj=raw) if compressed else raw) as layer:
                     with tarfile.open(fileobj=layer, mode='r|') as members:
                         for member in members:
+                            path = safe_path(member.name)
+                            # Reject role-layer entries outside /app even if their final bytes match
+                            # inherited files. Such entries could change metadata or links.
+                            require(path.startswith('app/') or (path == 'app' and member.isdir()),
+                                    'ROLE_LAYER_PATH_SCOPE')
                             if not member.isfile():
                                 continue
-                            path = safe_path(member.name)
                             if path not in app_files:
                                 continue
                             with members.extractfile(member) as data:
@@ -116,9 +132,9 @@ def native_inventory(path, count, decode, safe_path, app_files):
 
 
 def collect_role(role, tag, digest, ctx, directory):
-    h, p, v, c, reconciler, signed = (ctx[k] for k in ('h', 'p', 'v', 'c', 'reconciler', 'signed'))
-    save, decode, capture = h['save'], p['decode'], h['capture']
-    run, sdk, sdk_env, env = (ctx[k] for k in ('run', 'sdk', 'sdk_env', 'env'))
+    h, p, signed = (ctx[k] for k in ('h', 'p', 'signed'))
+    save, decode = h['save'], p['decode']
+    sdk, sdk_env = ctx['sdk'], ctx['sdk_env']
     reference = tag.rsplit(':', 1)[0] + '@' + digest
     package, label = tag.rsplit('/', 1)[1].rsplit(':', 1)
     target = '/v1/projects/oldx-staging/locations/asia-south1/repositories/oldx-staging-images'
@@ -152,10 +168,26 @@ def collect_role(role, tag, digest, ctx, directory):
     save(directory/'signed-checks.json', encoded(checks))
 
     docker = [h['DOCKER']]
-    probe = subprocess.run(docker+['image','inspect',reference], env=env, stdout=subprocess.DEVNULL,
+    probe = subprocess.run(docker+['image','inspect',reference], env=ctx['env'], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=15)
     if probe.returncode:
-        capture(docker+['pull','--platform=linux/amd64',reference], ctx['pull_env'], 300)
+        h['capture'](docker+['pull','--platform=linux/amd64',reference], ctx['pull_env'], 300)
+    return inventory_and_scan(role, reference, digest, manifest_raw, ctx, directory)
+
+
+def inherited_inventory(files, whiteouts, base_files):
+    require(all(files.get(path) == entry for path, entry in base_files.items()), 'BASE_FILES_CHANGED')
+    # The raw layer descriptors and archive DiffIDs already authenticated this exact prefix.
+    require(tuple(whiteouts) == BASE_WHITEOUTS, 'UNEXPECTED_WHITEOUT_SEQUENCE')
+
+
+def inventory_and_scan(role, reference, digest, manifest_raw, ctx, directory, *, retained_config=None):
+    h, p, v, c, reconciler = (ctx[k] for k in ('h','p','v','c','reconciler'))
+    save, decode, capture = h['save'], p['decode'], h['capture']
+    run, env = ctx['run'], ctx['env']
+    docker = [h['DOCKER']]
+    manifest = decode(manifest_raw)
+    descriptor = manifest['config']
     identity = c['local_image_identity'](decode(capture(docker+['image','inspect',reference], env)),
                                          reference, manifest_raw, decode)
     with tempfile.TemporaryDirectory(prefix='oldx-pinned-scan-', dir='/var/tmp') as temp:
@@ -171,12 +203,14 @@ def collect_role(role, tag, digest, ctx, directory):
         require(archive.stat().st_size <= h['ARCHIVE_LIMIT'], 'DIGEST_ARCHIVE_SIZE')
         config_raw, archive_sha = v['archive_custody'](archive, descriptor['digest'][7:], decode)
         require(len(config_raw) == descriptor['size'], 'CONFIG_DESCRIPTOR_SIZE')
-        save(directory/'config.json', config_raw)
+        if retained_config is None:
+            save(directory/'config.json', config_raw)
+        else:
+            require(config_raw == retained_config, 'RETAINED_CONFIG_CHANGED')
         count = config_bindings(manifest, decode(config_raw), ctx['base_manifest'], ctx['base_config'], role)
         files, whiteouts = reconciler['image_files'](archive, decode, c['safe_path'])
         base_files = ctx['base_files']
-        require(all(files.get(path) == entry for path, entry in base_files.items())
-                and not whiteouts, 'BASE_FILES_CHANGED')
+        inherited_inventory(files, whiteouts, base_files)
         app = {path: entry for path, entry in files.items() if path not in base_files}
         require(app and all(path.startswith('app/') for path in app), 'ROLE_FILE_SCOPE')
         base_proof = ctx['base_proof']
@@ -189,7 +223,8 @@ def collect_role(role, tag, digest, ctx, directory):
         role_step = next(step for step in ctx['request']['steps'] if step['id'] == 'v2-prepare-'+role)
         context_sha, = re.findall(r"assert.equal\(hash\(bytes\),'([a-f0-9]{64})'\);", role_step['script'])
         require(app.get(context_path) == ('sha256', context_sha), 'PACKAGED_CONTEXT_PIN')
-        save(directory/'file-inventory.json', encoded({'inheritedFiles': len(base_files), 'added': app,
+        save(directory/'file-inventory.json', encoded({'inheritedFiles': len(base_files),
+                                                        'inheritedWhiteouts': whiteouts, 'added': app,
                                                         'nativeOrWasm': native, 'archiveSha256': archive_sha}))
         os.chown(archive, 0, user.pw_gid)
         archive.chmod(0o440)
@@ -236,14 +271,117 @@ def approval_body(mechanism):
             'oneExactBuildReadFourDigestEvidenceCollectionsAndScans=true')
 
 
+def scanner_context(stack, h, decode):
+    user = pwd.getpwnam('bajuto-dev')
+    run = ['/usr/sbin/runuser','-u',user.pw_name,'--']
+    save = h['save']
+    tools = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='oldx-v2-role-tools-',dir='/var/tmp')))
+    os.chown(tools,0,user.pw_gid)
+    tools.chmod(0o710)
+    for name, pin in (('syft', h['SYFT_SHA']), ('grype', h['GRYPE_SHA'])):
+        save(tools/name,h['pinned'](h[name.upper()],pin,128*1024*1024))
+        os.chown(tools/name,0,user.pw_gid)
+        (tools/name).chmod(0o550)
+    scan_env = {'HOME':user.pw_dir,'PATH':'/usr/bin:/bin','LC_ALL':'C',
+                'SYFT_CHECK_FOR_APP_UPDATE':'false','SYFT_FILE_METADATA_SELECTION':'all',
+                'SYFT_FILE_METADATA_DIGESTS':'sha256','GRYPE_CHECK_FOR_APP_UPDATE':'false',
+                'GRYPE_DB_AUTO_UPDATE':'false'}
+    capture = h['capture']
+    db = decode(capture(run+[str(tools/'grype'),'db','status','-o','json'],scan_env,30))
+    now = datetime.now(timezone.utc)
+    db_identity = h['db_metadata'](db,now)
+    require(db['valid'] is True and (now-db_identity[0]).total_seconds() <= 172800,'GRYPE_DB_HOLD')
+    return {'tools':tools,'scan_env':scan_env,'user':user,'run':run,'db':db,'db_identity':db_identity}
+
+
+def recovery_inputs(context, signed):
+    p, request = context['p'], context['request']
+    read, decode = p['bounded_read'], p['decode']
+
+    def retained(path, limit=LIMIT):
+        return read(OUT/path, limit, private=True)
+
+    require(decode(retained('approval.json')) == {
+        'commentId':'7591569521', 'verifierSha256':ORIGINAL_VERIFIER,
+        'body':approval_body(ORIGINAL_VERIFIER),
+    }, 'RETAINED_VERIFICATION_APPROVAL')
+    expected = {role:{'digest':digest,'hold':'BASE_FILES_CHANGED'} for role,digest in RECOVERY_DIGESTS.items()}
+    summary = decode(retained('summary.json'))
+    require(summary == {'buildId':JOB,'requestSha256':REQUEST,'roles':expected,
+                        'technicalReviewRequired':True,'productEnabled':False,'productionEnabled':False},
+            'EXACT_WHITEOUT_CHECKPOINT')
+    build_raw = retained('build.json')
+    outputs = terminal_outputs(decode(build_raw), request, signed)
+    bindings = {'buildSha256':sha(build_raw),'originalSummarySha256':sha(retained('summary.json')),'roles':{}}
+    rows = {}
+    for role, tag in zip(ORDER, request['images']):
+        digest = RECOVERY_DIGESTS[role]
+        require(outputs[tag] == digest and not any(os.path.lexists(OUT/role/file) for file in
+                ('file-inventory.json','syft.json','grype-input.json','grype.json')), 'RECOVERY_DIGEST_OR_SCAN_SCOPE')
+        files = {name:retained(Path(role)/name) for name in
+                 ('tag.json','manifest.json','config.json','provenance.json','signed-checks.json')}
+        checks = decode(files['signed-checks.json'])
+        descriptor = decode(files['manifest.json'])['config']
+        package = tag.rsplit('/',1)[1].split(':',1)[0]
+        require(set(checks) == set(SIGNED_KEYS) and all(value is True for value in checks.values())
+                and 'sha256:'+sha(files['manifest.json']) == digest
+                and descriptor['digest'] == 'sha256:'+sha(files['config.json'])
+                and descriptor['size'] == len(files['config.json'])
+                and unquote(decode(files['tag.json'])['version']).endswith(f'/packages/{package}/versions/{digest}'),
+                'RETAINED_ROLE_EVIDENCE_BINDING')
+        reference = tag.rsplit(':',1)[0]+'@'+digest
+        rows[role] = (reference,digest,files['manifest.json'],files['config.json'])
+        bindings['roles'][role] = {name:sha(raw) for name,raw in files.items()}
+    return rows,bindings
+
+
+def recover_local(context, signed):
+    h, decode = context['h'], context['p']['decode']
+    save = h['save']
+    target = OUT/RECOVERY
+    require(not os.path.lexists(target), 'WHITEOUT_RECOVERY_ALREADY_CLAIMED')
+    rows, bindings = recovery_inputs(context, signed)
+    with ExitStack() as stack:
+        scanning = scanner_context(stack,h,decode)
+        empty = stack.enter_context(tempfile.TemporaryDirectory(prefix='oldx-v2-role-local-',dir='/root'))
+        env = {'HOME':'/root','PATH':'/usr/bin:/bin','LC_ALL':'C',
+               'DOCKER_HOST':'unix:///var/run/docker.sock','DOCKER_CONFIG':empty}
+        context = {**scanning,**context,'env':env}
+        target.mkdir(mode=0o700)
+        save(target/'retained-evidence-bindings.json',encoded({'buildId':JOB,'requestSha256':REQUEST,
+             'checkpoint':'7594520112','mechanismSha256':sha(Path(__file__).read_bytes()),**bindings}))
+        parent = os.open(OUT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+        save(target/'grype-db.json',encoded(scanning['db']))
+        result = {}
+        for role in ORDER:
+            reference,digest,manifest,config = rows[role]
+            directory = target/role
+            directory.mkdir(mode=0o700)
+            try:
+                result[role] = inventory_and_scan(role,reference,digest,manifest,context,directory,
+                                                  retained_config=config)
+            except Exception as error:
+                label = str(error)
+                result[role] = {'digest':digest,'hold':label if re.fullmatch('[A-Z][A-Z0-9_]{2,99}',label)
+                                else 'LOCAL_EVIDENCE_UNAVAILABLE'}
+            print(json.dumps({'role':role,**result[role]},sort_keys=True),flush=True)
+        save(target/'summary.json',encoded({'buildId':JOB,'requestSha256':REQUEST,'roles':result,
+             'technicalReviewRequired':True,'productEnabled':False,'productionEnabled':False}))
+        return int(any('hold' in row or row.get('acceptanceBlockers') for row in result.values()))
+
+
 def main(args):
     mechanism = sha(Path(__file__).read_bytes())
     if args == ['--print-approval']:
         print(approval_body(mechanism))
         return 0
+    recovery = args == ['--recover-local-whiteout-7594520112']
     require(os.geteuid() == 0 and not sys.flags.optimize and len(args) == 1
-            and re.fullmatch(r'--approval-comment=[0-9]{10,16}', args[0]), 'OWNER_APPROVAL_REQUIRED')
-    comment_id = args[0].split('=',1)[1]
+            and (recovery or re.fullmatch(r'--approval-comment=[0-9]{10,16}', args[0])), 'OWNER_APPROVAL_REQUIRED')
     os.umask(0o077)
     # Bootstrap the same pinned execution-guard primitives, without invoking its submission path.
     path = ROOT/'scripts/step05-v2-four-role-build-once.py'
@@ -263,7 +401,6 @@ def main(args):
             and approval['commentId'] == ack['approvalComment'] and ack['requestSha256'] == sha(request_raw) == REQUEST
             and ack['mechanismSha256'] == PINS[path.name], 'CONSUMED_ATTEMPT_BINDING')
     request = decode(request_raw)
-    key = h['pinned'](h['KEY'], h['KEY_SHA'])
     manifest_raw, config_raw, proof_raw = [read(BASE/name, LIMIT) for name in
                                            ('manifest.json','config.json','sbom-reconciliation.json')]
     require('sha256:'+sha(manifest_raw) == guard['BASE']
@@ -277,7 +414,13 @@ def main(args):
     require(sha(admission_raw) == guard['FROZEN']['001-AUTHORITY_ADMISSION.json']
             and sha(closure_raw) == decode(admission_raw)['debianSecurityFreshness']['closureSha256'],
             'BASE_CLOSURE_PIN')
-    closure = decode(closure_raw)
+    context = {'h':h,'p':p,'v':v,'c':c,'reconciler':reconciler,'request':request,
+               'base_manifest':base_manifest,'base_config':base_config,'base_proof':base_proof,
+               'base_files':base_files,'closure':decode(closure_raw)}
+    if recovery:
+        return recover_local(context, signed)
+    comment_id = args[0].split('=',1)[1]
+    key = h['pinned'](h['KEY'], h['KEY_SHA'])
     require(not os.path.lexists(OUT), 'VERIFICATION_ALREADY_CLAIMED')
     bootstrap = guard['load']('step05-v2-base-build-once.py', guard['BASE_HELPERS'])
     _, a3v, _, _, _ = bootstrap['load']()
@@ -288,25 +431,9 @@ def main(args):
             and comment.get('user', {}).get('id') == 354381495
             and comment['user'].get('login') == guard['OWNER']
             and comment.get('body', '').strip() == approval_body(mechanism), 'EXACT_OWNER_APPROVAL_REQUIRED')
-    user = pwd.getpwnam('bajuto-dev')
-    run = ['/usr/sbin/runuser','-u',user.pw_name,'--']
     with ExitStack() as stack:
-        tools = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='oldx-v2-role-tools-',dir='/var/tmp')))
-        os.chown(tools,0,user.pw_gid)
-        tools.chmod(0o710)
-        for name, pin in (('syft', h['SYFT_SHA']), ('grype', h['GRYPE_SHA'])):
-            save(tools/name,h['pinned'](h[name.upper()],pin,128*1024*1024))
-            os.chown(tools/name,0,user.pw_gid)
-            (tools/name).chmod(0o550)
-        scan_env = {'HOME':user.pw_dir,'PATH':'/usr/bin:/bin','LC_ALL':'C',
-                    'SYFT_CHECK_FOR_APP_UPDATE':'false','SYFT_FILE_METADATA_SELECTION':'all',
-                    'SYFT_FILE_METADATA_DIGESTS':'sha256','GRYPE_CHECK_FOR_APP_UPDATE':'false',
-                    'GRYPE_DB_AUTO_UPDATE':'false'}
+        scanning = scanner_context(stack, h, decode)
         capture = h['capture']
-        db = decode(capture(run+[str(tools/'grype'),'db','status','-o','json'],scan_env,30))
-        now = datetime.now(timezone.utc)
-        db_identity = h['db_metadata'](db,now)
-        require(db['valid'] is True and (now-db_identity[0]).total_seconds() <= 172800,'GRYPE_DB_HOLD')
         sdk,sdk_env,env,token = h['owner_tools'](lambda _:None)
         empty = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='oldx-v2-role-empty-',dir='/root')))
         credentials = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='oldx-v2-role-auth-',dir='/root')))
@@ -328,13 +455,10 @@ def main(args):
         finally:
             os.close(parent)
         save(OUT/'build.json',build_raw)
-        save(OUT/'grype-db.json',encoded(db))
+        save(OUT/'grype-db.json',encoded(scanning['db']))
         save(OUT/'approval.json',encoded({'commentId':comment_id,'verifierSha256':mechanism,'body':approval_body(mechanism)}))
-        ctx = {'h':h,'p':p,'v':v,'c':c,'reconciler':reconciler,'signed':signed,'run':run,'sdk':sdk,
-               'sdk_env':sdk_env,'env':env,'api':api,'key':key,'build':build,'request':request,
-               'pull_env':pull_env,'user':user,'base_manifest':base_manifest,'base_config':base_config,
-               'base_proof':base_proof,'base_files':base_files,'tools':tools,'scan_env':scan_env,
-               'closure':closure,'db_identity':db_identity}
+        ctx = {**scanning,**context,'signed':signed,'sdk':sdk,'sdk_env':sdk_env,'env':env,
+               'api':api,'key':key,'build':build,'pull_env':pull_env}
         result = {}
         for role, tag in zip(ORDER,request['images']):
             directory = OUT/role

@@ -1,5 +1,28 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — inherited Base whiteout corrected, local recovery ready
+
+**Build `307d4787-218f-48cf-98bc-7ff693b52c44`. Four-image acceptance HOLD. Product and Production OFF.** The owner reported all four exact digests reached `BASE_FILES_CHANGED` after manifest, Google provenance, archive/config and ordered Base-prefix checks. All four stopped before Syft or Grype. Keep the consumed approval, original root-private directory and all partial evidence intact. [Owner checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7594520112)
+
+The retained authenticated Base archive has exactly one zero-byte opaque whiteout, `nodejs/.wh..wh..opq`, in layer index 1. Applying the overlay produced exactly the frozen 30-file inventory, with zero missing, changed or extra entries. Because the derivative check had already authenticated the exact inherited layer prefix, the original blanket empty-whiteout requirement rejected this marker in every derivative regardless of inherited file equality. The owner-private role archives and Docker socket could not be inspected here. The recovery checks each resulting local overlay before scanning.
+
+The corrected verifier accepts only that exact inherited marker sequence, still requires every inherited file hash and symlink target to match, and rejects role-layer entries outside `/app`, including directory metadata writes. The stable Base verifier and reconciler stay pinned. Focused checks reproduced the false HOLD on the retained archive and rejected changed inherited files, missing or extra whiteouts, role-layer metadata drift, missing partial receipts and an existing scan.
+
+### One local command after exact owner approval
+
+Approve one local inventory and scan recovery for the four digests in the checkpoint, Build `307d4787-218f-48cf-98bc-7ff693b52c44`, verifier SHA-256 `ca34ed5b0db2f764441e779183604ff85729aa973a8e89ddfb96b2db8125b21f`. Run from the packet checkout on the same Ubuntu owner host. The command binds the original root-private Build, approval, manifest/config and signed verification receipts to the reported digests. It uses local Docker inspect/save, checks the re-export against the retained config and ordered DiffIDs, and writes to the exclusive child `whiteout-recovery-7594520112`. A missing image or stale Grype DB yields HOLD. All four corrected SBOMs and raw Grype results remain private and any High, Critical, unknown or role-native result remains subject to exact candidate review. The recovery has no Cloud read, pull, build, signing or deployment path.
+
+```bash
+sudo -- /usr/bin/python3 -IB -c '
+import hashlib, pathlib, sys
+path = pathlib.Path(sys.argv[1]).resolve(strict=True)
+raw = path.read_bytes()
+assert hashlib.sha256(raw).hexdigest() == "ca34ed5b0db2f764441e779183604ff85729aa973a8e89ddfb96b2db8125b21f"
+sys.argv = [str(path), "--recover-local-whiteout-7594520112"]
+exec(compile(raw, str(path), "exec"), {"__file__": str(path), "__name__": "__main__"})
+' "$PWD/scripts/step05-v2-verify-four-role-build.py"
+```
+
 ## 10 Dec 2026 — four-role Build accepted and new-image evidence handoff
 
 **Build `307d4787-218f-48cf-98bc-7ff693b52c44` accepted by the owner terminal. Terminal status and the four digests are pending. Product and Production OFF.** Preserve the consumed attempt journal at `/root/.local/state/oldx-step05-v2-617bd70c5bba-private-off-once`. The request remains `71f90d95348c3a8602ecafc015fadd5c7c269965c21953ed787a170619987434` and the application source remains `617bd70c5bba7253b76be041b27f18e31686d76c`. The accepted Base evidence and historical rollout receipts remain frozen. [Owner accepted checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7591294083)

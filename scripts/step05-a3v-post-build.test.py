@@ -343,6 +343,60 @@ class PostBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SUPPLEMENT_PACKAGE_PIN"):
             verifier["supplemented_scan_sbom"](policy, raw, record, closure)
 
+    def test_corrected_pab_disposition_requires_exact_evidence_and_successful_correlation(self):
+        verifier = runpy.run_path(str(ROOT / "step05-v2-verify-built-base.py"))
+        policy = runpy.run_path(str(ROOT / "step05-a3v-managed-provenance.py"))
+        check = verifier["candidate_pab_disposition"]
+        encode = lambda obj: json.dumps(obj, sort_keys=True).encode()
+        files = {name: name.encode() for name, _ in verifier["PAB_INPUTS"].values()}
+        pins = {key: (name, policy["digest"](files[name]))
+                for key, (name, _) in verifier["PAB_INPUTS"].items()}
+        start, finish = verifier["PAB_WINDOW"]
+        ref, build_id = verifier["RISK_IMAGE"], verifier["OWNER_BUILD"]
+        field = "occurrence-audit-corrected.json"
+        args = dict(scope=verifier["RISK_SCOPE"], build={"id": build_id, "projectId": "oldx-staging"},
+                    reference=ref, now=datetime.fromisoformat(verifier["PAB_START"]))
+        row = {"logName": "projects/oldx-staging/logs/cloudaudit.googleapis.com%2Fdata_access",
+               "timestamp": start, "insertId": "exact-event", "protoPayload": {
+                   "serviceName": "containeranalysis.googleapis.com",
+                   "methodName": "grafeas.v1.Grafeas.CreateOccurrence",
+                   "authenticationInfo": {"principalEmail": verifier["SERVICE_AGENT"]},
+                   "authorizationInfo": [{"permission": "containeranalysis.occurrences.create", "granted": True}],
+                   "request": {"occurrence": {"resourceUri": ref}},
+                   "metadata": {"buildId": build_id}}}
+        with patch.dict(check.__globals__, PAB_INPUTS=pins):
+            files[field] = b"[]"
+            outcome = check(policy, files.__getitem__, **args)
+            self.assertEqual(outcome["tokenAttribution"], "UNATTRIBUTED")
+            self.assertEqual(outcome["occurrenceAttribution"], "UNATTRIBUTED")
+            self.assertEqual(outcome["correctedOccurrenceAuditSha256"], policy["digest"](b"[]"))
+            for override, reason in (
+                ({"reference": ref + "0"}, "PAB_CANDIDATE_SCOPE"),
+                ({"scope": "staging-enabled"}, "PAB_CANDIDATE_SCOPE"),
+                ({"now": datetime.fromisoformat(verifier["RISK_END"])}, "PAB_APPROVAL_WINDOW"),
+            ):
+                with self.subTest(override=override), self.assertRaisesRegex(ValueError, reason):
+                    check(policy, files.__getitem__, **{**args, **override})
+            files["token-audit.json"] = b"modified"
+            with self.assertRaisesRegex(ValueError, "PAB_RETAINED_EVIDENCE_PIN"):
+                check(policy, files.__getitem__, **args)
+            files["token-audit.json"] = b"token-audit.json"
+            files[field] = encode([row])
+            self.assertEqual(check(policy, files.__getitem__, **args)["occurrenceAttribution"], "ATTRIBUTED_SUCCESS")
+            for payload_change in ({"status": {"code": 7}}, {"metadata": {}},
+                                   {"authenticationInfo": {"principalEmail": "other"}},
+                                   {"request": {"occurrence": {"resourceUri": "other"}}}):
+                mismatched = {**row, "protoPayload": {**row["protoPayload"], **payload_change}}
+                files[field] = encode([mismatched])
+                self.assertEqual(check(policy, files.__getitem__, **args)["occurrenceAttribution"], "UNATTRIBUTED")
+            for rows, reason in (([row]*11, "SHAPE"), ([row]*2, "DUPLICATE"),
+                                 ([{**row, "timestamp": "2026-12-10T12:29:33Z"}], "OUTSIDE_SCOPE"),
+                                 ([{**row, "logName": "other"}], "AUDIT_LOG")):
+                with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
+                    verifier["corrected_occurrence_matches"](policy, encode(rows))
+            self.assertEqual(verifier["corrected_occurrence_matches"](policy, encode([{**row, "timestamp": finish}])),
+                             [{**row, "timestamp": finish}])
+
     def test_candidate_risk_accepts_only_exact_scope_window_and_finding_rows(self):
         verifier = runpy.run_path(str(ROOT / "step05-v2-verify-built-base.py"))
         policy = runpy.run_path(str(ROOT / "step05-a3v-managed-provenance.py"))

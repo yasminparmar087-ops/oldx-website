@@ -5,10 +5,13 @@ import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {auditFourRoles,collectModuleGraph} from './step05-four-role-source-audit.mjs';
-import {ROLES,BUILD_CHECKS} from './step05-four-role-package-policy.mjs';
+import {ROLES,BUILD_CHECKS,RUNTIME_BASE} from './step05-four-role-package-policy.mjs';
 export const digest=b=>createHash('sha256').update(b).digest('hex');
 const outside=(root,target)=>{const rel=relative(root,target);return rel==='..'||rel.startsWith('../')||rel.startsWith('..\\')||isAbsolute(rel);};
-export async function prepareCandidateContext({root,role,target,sourceRevision}={}){
+const V2_RUNTIME_BASE='asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-step05-v2-custom-base@sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3';
+
+export async function prepareCandidateContext({root,role,target,sourceRevision,runtimeBase=RUNTIME_BASE}={}){
+ if(runtimeBase!==RUNTIME_BASE&&runtimeBase!==V2_RUNTIME_BASE)throw Error('CONTEXT_RUNTIME_BASE');
  root=await realpath(root);target=resolve(target);
  if(!ROLES.includes(role)||!outside(root,target)||!/^[a-f0-9]{40}$/.test(sourceRevision))throw Error('CONTEXT_SCOPE');
  const report=await auditFourRoles({root});if(!report.passed)throw Error('FOUR_ROLE_AUDIT_FAILED');
@@ -19,7 +22,14 @@ export async function prepareCandidateContext({root,role,target,sourceRevision}=
  await mkdir(target); // Exclusive; no replacement of earlier attempts.
  for(const file of paths){
   if((await lstat(resolve(root,file))).isSymbolicLink())throw Error('CONTEXT_SYMLINK');
-  const bytes=await readFile(resolve(root,file)),out=resolve(target,file);
+  let bytes=await readFile(resolve(root,file));
+  if(runtimeBase===V2_RUNTIME_BASE&&file===base+'Dockerfile.'+role){
+   const from='FROM --platform=linux/amd64 '+RUNTIME_BASE;
+   const lines=bytes.toString('utf8').split('\n');
+   if(lines.filter(line=>line===from).length!==1)throw Error('CONTEXT_RUNTIME_FROM');
+   bytes=Buffer.from(lines.map(line=>line===from?'FROM --platform=linux/amd64 '+runtimeBase:line).join('\n'));
+  }
+  const out=resolve(target,file);
   await mkdir(dirname(out),{recursive:true});await writeFile(out,bytes,{flag:'wx'});inputs[file]=digest(bytes);
   if(file.endsWith('.mjs'))files[file]=inputs[file];
  }

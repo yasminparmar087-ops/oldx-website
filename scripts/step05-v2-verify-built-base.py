@@ -304,7 +304,60 @@ def supplemented_scan_sbom(policy,original,record,closure):
 
 
 
-def owner_receipt_fields(policy,load,approval_pin,key_pin,ack_pin,build,request_sha,reference):
+PAB_START='2026-12-10T14:48:26Z'
+PAB_WINDOW=('2026-12-10T12:28:32.726523Z','2026-12-10T12:29:32.726523Z')
+PAB_COLLECTOR_PIN='1f3b1ea3d796ff91f956eef3158cc932665aba739a1ab40a7845bd5526e55f65'
+PAB_INPUTS={
+    'admissionSha256':('001-AUTHORITY_ADMISSION.json','08a6a056f9125950a36a597c3e35f96db0b593a93abc5e71bc2427cf7c4f31fd'),
+    'buildSha256':('build.json','a1406947a79877d208cdec7d3da2656f2d3ff0e22940992910aecbeb42fa47f7'),
+    'provenanceSha256':('provenance.json','f79e5856cc06ba6651acc8d3b6f095ed637a3b7c7727ec9be15c84c1a655165c'),
+    **{kind+'AuditSha256':(kind+'-audit.json','37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570')
+       for kind in ('token','occurrence')},
+}
+
+
+def pab_window(now):
+    start,end=(datetime.fromisoformat(value.replace('Z','+00:00')) for value in (PAB_START,RISK_END))
+    require(now.tzinfo is not None and start<=now<end,'PAB_APPROVAL_WINDOW')
+
+
+def pab_collector():
+    path=ROOT/'scripts/step05-v2-collect-final-base.py'
+    raw=path.read_bytes()
+    require(hashlib.sha256(raw).hexdigest()==PAB_COLLECTOR_PIN,'PAB_COLLECTOR_PIN')
+    namespace={'__file__':str(path),'__name__':'step05_pab_collector'}
+    exec(compile(raw,str(path),'exec'),namespace)
+    return namespace
+
+
+def corrected_occurrence_matches(policy,raw):
+    rows=policy['decode'](raw)
+    require(type(rows) is list and len(rows)<=10,'PAB_CORRECTED_AUDIT_SHAPE')
+    collector=pab_collector()
+    require(all(isinstance(row,dict) and row.get('logName')==
+                'projects/oldx-staging/logs/cloudaudit.googleapis.com%2Fdata_access' for row in rows),
+            'PAB_CORRECTED_AUDIT_LOG')
+    require(len({row.get('insertId') for row in rows})==len(rows),'PAB_CORRECTED_DUPLICATE_EVENT')
+    return [row for row in rows if collector['attributable']('occurrence',row,*PAB_WINDOW)]
+
+
+def candidate_pab_disposition(policy,load,*,scope,build,reference,now):
+    require(scope==RISK_SCOPE and build['id']==OWNER_BUILD and build['projectId']=='oldx-staging'
+            and reference==RISK_IMAGE,'PAB_CANDIDATE_SCOPE')
+    pab_window(now)
+    pins={field:policy['digest'](load(name)) for field,(name,_) in PAB_INPUTS.items()}
+    require(pins=={field:pin for field,(_,pin) in PAB_INPUTS.items()},'PAB_RETAINED_EVIDENCE_PIN')
+    corrected=load('occurrence-audit-corrected.json')
+    matches=corrected_occurrence_matches(policy,corrected)
+    return {'ownerApprovalComment':'7589915641','accountableOwner':'Yasmin Parmar','scope':RISK_SCOPE,
+            'approvedAt':PAB_START,'expiresAt':RISK_END,'buildId':OWNER_BUILD,'child':reference,
+            'correctedWindowStart':PAB_WINDOW[0],'correctedWindowEnd':PAB_WINDOW[1],
+            **pins,'correctedOccurrenceAuditSha256':policy['digest'](corrected),
+            'tokenAttribution':'UNATTRIBUTED',
+            'occurrenceAttribution':'ATTRIBUTED_SUCCESS' if matches else 'UNATTRIBUTED'}
+
+
+def owner_receipt_fields(policy,load,approval_pin,key_pin,ack_pin,build,request_sha,reference,*,pab=None):
     sha,decode=policy['digest'],policy['decode']
     approval_raw=load('owner-verification-approval.json',16384)
     require(sha(approval_raw)==approval_pin,'OWNER_APPROVAL_PIN')
@@ -323,15 +376,17 @@ def owner_receipt_fields(policy,load,approval_pin,key_pin,ack_pin,build,request_
     review_raw=load('owner-evidence-review.json',16384)
     require(sha(review_raw)==review_pin,'OWNER_EVIDENCE_REVIEW_PIN')
     review=decode(review_raw)
-    evidence={key:load(file) for key,file in OWNER_EVIDENCE.items()}
-    require(review=={'buildId':OWNER_BUILD,'child':reference,'technicalReviewer':'ChatGPT',
+    evidence={key:load(file) for key,file in OWNER_EVIDENCE.items()
+              if pab is None or key not in ('tokenAttributionSha256','occurrenceAttributionSha256')}
+    pab_field={'candidatePabEvidenceLimitation':pab} if pab is not None else {}
+    require(review=={'buildId':OWNER_BUILD,'child':reference,'technicalReviewer':'ChatGPT',**pab_field,
                      **{key:sha(raw) for key,raw in evidence.items()}},
             'OWNER_EVIDENCE_REVIEW_BINDING')
 
-    for name,permission,target in (
+    for name,permission,target in (() if pab is not None else (
         ('token-attribution.json','iam.serviceAccounts.getAccessToken',build['serviceAccount']),
         ('occurrence-attribution.json','containeranalysis.occurrences.create','projects/oldx-staging'),
-    ):
+    )):
         field='tokenAttributionSha256' if name.startswith('token-') else 'occurrenceAttributionSha256'
         attribution=decode(evidence[field])
         raw_sha=sha(load(name.replace('-attribution.json','-audit.json')))
@@ -340,7 +395,7 @@ def owner_receipt_fields(policy,load,approval_pin,key_pin,ack_pin,build,request_
             'permission':permission,'disposition':'ATTRIBUTED_SUCCESS','auditEvidenceSha256':raw_sha,
         },'OWNER_PAB_ACTION_ATTRIBUTION')
     return {'verificationModel':OWNER_POLICY,'ownerApprovalSha256':approval_pin,
-            'evidenceReviewSha256':review_pin,'independentThirdPartyVerification':False}
+            'evidenceReviewSha256':review_pin,'independentThirdPartyVerification':False,**pab_field}
 
 
 def main():
@@ -351,6 +406,8 @@ def main():
     parser.add_argument('--owner-approval-sha256',help='Exact approved staging-only owner verification record digest')
     parser.add_argument('--candidate-risk-scope',choices=[RISK_SCOPE],
                         help='Apply the exact time-limited private OFF disposition in Issue #17')
+    parser.add_argument('--candidate-pab-evidence-limitation',action='store_true')
+    parser.add_argument('--prepare-unsigned-owner-receipt',action='store_true')
     args=parser.parse_args()
     phase='VERIFIER'
     try:
@@ -358,6 +415,9 @@ def main():
         require(os.geteuid()!=0,'NONROOT_VERIFIER_REQUIRED')
         require(args.candidate_risk_scope is None or args.owner_approval_sha256 is not None,
                 'RISK_REQUIRES_OWNER_CONTROLLED_VERIFICATION')
+        require(not (args.candidate_pab_evidence_limitation or args.prepare_unsigned_owner_receipt)
+                or (args.owner_approval_sha256 and args.candidate_risk_scope
+                    and args.candidate_pab_evidence_limitation),'PAB_REQUIRES_SCOPED_OWNER_VERIFICATION')
         sha=lambda raw:hashlib.sha256(raw).hexdigest()
         require(sha(REUSE.read_bytes())==REUSE_PIN,'VERIFIER_PIN')
         policy=runpy.run_path(str(REUSE))
@@ -399,34 +459,42 @@ def main():
         digest,config_id=verify_artifact(policy,statement,request,build,load('manifest.json'),load('config.json'))
         reference=request['images'][0].rsplit(':',1)[0]+'@sha256:'+digest
         phase='MATERIAL_AND_SCAN_RECEIPT'
+        pab=None
         owner_fields={}
         schema='bajuto.step05.v2.base.independent-verification.v1'
         public_pem='independent-verifier.pem'
         if args.owner_approval_sha256 is not None:
             phase='OWNER_VERIFICATION_APPROVAL_AND_EVIDENCE'
+            if args.candidate_pab_evidence_limitation:
+                collector=pab_collector()
+                require(args.approved_verifier_key_sha256==collector['PEM']
+                        and args.approved_build_ack_sha256==collector['ACK'],'PAB_OWNER_KEY_OR_ACK_PIN')
+                pab=candidate_pab_disposition(policy,load,scope=args.candidate_risk_scope,build=build,
+                                              reference=reference,now=datetime.now(timezone.utc))
             owner_fields=owner_receipt_fields(policy,load,args.owner_approval_sha256,
                                               args.approved_verifier_key_sha256,args.approved_build_ack_sha256,
-                                              build,sha(request_raw),reference)
+                                              build,sha(request_raw),reference,pab=pab)
             schema='bajuto.step05.v2.base.owner-automated-verification.v1'
             public_pem='owner-verifier.pem'
         phase='RECEIPT_SIGNATURE'
         evidence_key=load(public_pem,16384)
         require(sha(evidence_key)==args.approved_verifier_key_sha256 and sha(evidence_key)!=sha(key),
                 'RECEIPT_PUBLIC_KEY_PIN')
-        raw=load('verification.json')
-        signed=decode(raw)
-        # Both files are owner-private and bounded. OpenSSL verifies the exact
-        # receipt bytes, not a parsed or reserialized representation.
-        signature=load('verification.sig',16384)
-        import tempfile
-        with tempfile.TemporaryDirectory() as work:
-            pub,sig=Path(work)/'public.pem',Path(work)/'signature.bin'
-            pub.write_bytes(evidence_key)
-            sig.write_bytes(signature)
-            result=subprocess.run(['/usr/bin/openssl','dgst','-sha256','-verify',str(pub),'-signature',str(sig)],
-                                  input=raw,capture_output=True,timeout=10,check=False,
-                                  env={'PATH':'/usr/bin:/bin','OPENSSL_CONF':'/dev/null','LC_ALL':'C'})
-            require(result.returncode==0,'RECEIPT_SIGNATURE_INVALID')
+        if not args.prepare_unsigned_owner_receipt:
+            raw=load('verification.json')
+            signed=decode(raw)
+            # Both files are owner-private and bounded. OpenSSL verifies the exact
+            # receipt bytes, not a parsed or reserialized representation.
+            signature=load('verification.sig',16384)
+            import tempfile
+            with tempfile.TemporaryDirectory() as work:
+                pub,sig=Path(work)/'public.pem',Path(work)/'signature.bin'
+                pub.write_bytes(evidence_key)
+                sig.write_bytes(signature)
+                result=subprocess.run(['/usr/bin/openssl','dgst','-sha256','-verify',str(pub),'-signature',str(sig)],
+                                      input=raw,capture_output=True,timeout=10,check=False,
+                                      env={'PATH':'/usr/bin:/bin','OPENSSL_CONF':'/dev/null','LC_ALL':'C'})
+                require(result.returncode==0,'RECEIPT_SIGNATURE_INVALID')
         phase='MATERIAL_AND_SCAN_RECEIPT'
         sbom=load('syft.json',32*1024*1024)
         scan_sbom=sbom
@@ -468,7 +536,10 @@ def main():
         expected[closure['node']['sourcePath']]=closure['node']['sha256']
         require(material_data=={'packetSha256':base['PACKET'],'materials':expected},'MATERIALS_SET')
         now=datetime.now(timezone.utc)
-        observed=datetime.fromisoformat(signed['checkedAt'].replace('Z','+00:00'))
+        checked_at=now.isoformat() if args.prepare_unsigned_owner_receipt else signed['checkedAt']
+        observed=datetime.fromisoformat(checked_at.replace('Z','+00:00'))
+        if pab is not None:
+            pab_window(observed)
         phase='SCAN_AND_RISK_DISPOSITION'
         risk=verify_scans(policy,scan_sbom,grype,reference,config_id,now,archive_record=archive_record,
                           archive_sha=archive_sha,candidate_risk_scope=args.candidate_risk_scope,build_id=build['id'])
@@ -477,19 +548,34 @@ def main():
             start=datetime.fromisoformat(RISK_START.replace('Z','+00:00'))
             require(start<=observed,'RISK_RECEIPT_PREDATES_APPROVAL')
         phase='VERIFICATION_RECEIPT'
-        require(signed=={**owner_fields,**risk_fields,'schema':schema,'checkedAt':signed['checkedAt'],
+        expected={**owner_fields,**risk_fields,'schema':schema,'checkedAt':checked_at,
                          'buildId':build['id'],'child':reference,'configSha256':config_id,
                          'requestSha256':sha(request_raw),'materialsSha256':sha(materials),
                          'sbomSha256':sha(sbom),'grypeInputSbomSha256':sha(scan_sbom),'grypeSha256':sha(grype),'syftToolSha256':SYFT_SHA,
                          'grypeToolSha256':GRYPE_SHA,'downloadedDigestVerified':True,'runtimeLinkageVerified':True,
                          'tlsPositiveAndNegativeVerified':True,'fileOwnershipAndSbomReconciled':True}
-                and timedelta(0)<=now-observed<=timedelta(hours=24),'VERIFICATION_RECEIPT_SCOPE')
+        if not args.prepare_unsigned_owner_receipt:
+            require(signed==expected and timedelta(0)<=now-observed<=timedelta(hours=24),
+                    'VERIFICATION_RECEIPT_SCOPE')
         if risk is not None:
             require(datetime.now(timezone.utc)<datetime.fromisoformat(RISK_END.replace('Z','+00:00')),
                     'RISK_APPROVAL_WINDOW')
+        if args.prepare_unsigned_owner_receipt:
+            raw=(json.dumps(expected,sort_keys=True,separators=(',',':'))+'\n').encode()
+            fd=os.open(args.private_evidence_dir/'verification.unsigned.json',
+                       os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+            with os.fdopen(fd,'wb') as file:
+                file.write(raw)
+                file.flush()
+                os.fsync(file.fileno())
+            print('V2_BASE_UNSIGNED_RECEIPT_SHA256='+sha(raw))
+            return 0
     except Exception:
         print('V2_BASE_VERIFICATION_HOLD_PHASE='+phase)
         return 1
+    if pab is not None:
+        print('V2_BASE_PAB_EVIDENCE_LIMITATION_VERIFIED_TOKEN_'+pab['tokenAttribution']
+              +'_OCCURRENCE_'+pab['occurrenceAttribution'])
     if args.candidate_risk_scope is not None:
         print('V2_BASE_EXACT_RISK_DISPOSITION_VERIFIED_PRIVATE_OFF_EVIDENCE_AND_PACKET_PREPARATION_ONLY_PRODUCT_PRODUCTION_OFF')
     elif args.owner_approval_sha256 is not None:

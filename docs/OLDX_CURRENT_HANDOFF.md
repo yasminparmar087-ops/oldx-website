@@ -1,5 +1,182 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — five retained operator results and PAB evidence decision
+
+**Authority evidence limitation unresolved. Operational execution HOLD. Product and Production OFF.** Owner checkpoint `7597621759` under read approval `7597489194` reports five complete HTTP 200 exact tuples. Each records Allow `GRANTED`, Deny `NOT_DENIED`, PAB `UNKNOWN_INFO`, and overall `UNKNOWN_INFO`. The current complete role inventory and `storage.objects.create` support receipt are retained. Preserve all read receipts, the seven candidates and both original drafts. [Owner readback](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7597621759)
+
+### Review conclusion and shortest supported closure
+
+Google's current default PAB enforcement version is 4 and includes the prior versions. Version 1 covers `storage.googleapis.com/buckets.setIamPolicy`. Version 3 adds `iam.googleapis.com/roles.*`, covering `iam.roles.create`. Version 4 adds `secretmanager.googleapis.com/*.*`, covering `secretmanager.versions.add`. All five tuples can therefore be affected by a relevant PAB. An account's eligibility depends on the binding and policy applicable to that principal and resource. Policy Troubleshooter's PAB `UNKNOWN_INFO` describes inaccessible data or policy components. It establishes neither an effective grant nor denial. [Enforcement version tables](https://cloud.google.com/iam/docs/pab-blocked-permissions) · [Troubleshooter response states](https://cloud.google.com/policy-intelligence/docs/reference/policytroubleshooter/rest/v3beta/iam/troubleshoot)
+
+The retained project metadata reported no organization/folder parent. The exact staging **project principal-set** binding search on `//cloudresourcemanager.googleapis.com/projects/38472235077` returned zero rows, SHA-256 `37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570`. The prior reconciliation described consumer Google owner identities. Google defines the project's principal set as its service accounts, workload pools and agent identities. These facts narrow the evidence gap for the human caller. They do not establish the human caller's applicable principal-set inventory, policy versions or current coverage. A complete relevant search would require visibility into that caller's actual eligible sets and any policies they reference. The two prior service-agent admission exceptions and later Base audit limitation concerned different principals, operations and approvals. [No-parent readback](OLDX_STEP04_G4_PARENT_NONE_B1_FINAL_SERVICE_PREWRITE_2026-11-21.md) · [Zero binding receipt](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7527476326) · [Prior principal-set review](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7527543908) · [Supported principal sets](https://cloud.google.com/iam/docs/principal-access-boundary-policies#supported-principal-sets) · [Prior candidate-specific approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7560546197)
+
+1. Have the existing authorized reviewer inspect any already accessible identity classification, applicable principal-set coverage and binding/policy records for the exact owner account. Record the evidence that proves the caller is outside all supported sets, proves no applicable bindings with complete coverage, or proves applicable enforcement does not block the exact targets. Carry forward all five raw results and keep the independent visibility finding separate. Existing evidence should be exhausted before considering another read. No such complete human-principal record is identified in the retained material available here. The targeted binding-visibility permissions apply to the actual principal sets. A new grant or project-set replay would not resolve visibility for an unidentified human subject. [Viewing PAB bindings and permissions](https://cloud.google.com/iam/docs/principal-access-boundary-policies-view)
+2. If the authorized reviewer confirms the evidence is genuinely unavailable, obtain **one joint technical reviewer and owner decision** on whether the exact five operations may be submitted for provider authorization during the separately approved execution scopes, with `UNKNOWN_INFO` retained throughout. The decision accepts only the limitation of preflight evidence. IAM and each operation's provider response remain authoritative. Keep effective Storage isolation, ETags, ownership, approved positive Publisher readback and rollback requirements independent and mandatory. A provider denial, ambiguity, drift, expired evidence or missing isolation keeps HOLD. Stop further writes and reconcile any observed change under the existing rollback rules.
+
+The five checked operations are `iam.roles.create` on `oldx-staging` for the exact proposed role, `storage.buckets.setIamPolicy` on each of the two existing buckets, and `secretmanager.versions.add` on the two existing Config/Trust secrets. The exception supplies no Publisher grant, cleanup-role deletion authority, fixture publication, attachment or rehearsal authority. Rollback preserves the same provider, ETag and ownership checks and requires its own exact approval.
+
+### Offline minimum-role and Storage projection
+
+The current complete inventory and support receipt support the **shape** of the proposed role. The existing Storage runner defines `projects/oldx-staging/roles/bajutoStep05ObjectCreate`, title `Bajuto Step05 Object Create`, stage `GA`, and exactly `["storage.objects.create"]`. Render both conditional object policy deltas from the retained before-ETags and reserved paths. Use the seven existing private candidates for custody, audit, stop, cleanup, release, operator fields and the evidence index. Leave `iamActor`, version writer authority, mutation approval, observed Publisher grant, Config/Trust numeric versions and activation/fixture generations subject to their own decisions and readbacks. Retain exact effective isolation requirements and both known residual administrative paths. [Existing runner and exact role definition](../scripts/step05-storage-iam-owner.py)
+
+Run one owner-local command from the existing packet checkout with the same absolute private `STEP05_DRAFT_DIR`. It reads the five completed receipts and the earlier immutable candidates, verifies exact targets, present inventory and support, and writes one exclusive private review packet with the minimum role, non-executable projection and evidence-limitation proposal. It prints only status and hashes. The command uses no SDK, credentials, network, cloud write, signing or mutation runner entrypoint.
+
+```bash
+sudo -- /usr/bin/python3 -IB - "$PWD" "${STEP05_DRAFT_DIR:?}" <<'PY'
+import hashlib,json,os,stat,sys
+from datetime import datetime,timezone
+from pathlib import Path
+
+assert os.geteuid()==0 and __debug__
+os.umask(0o077)
+repo,root=map(Path,sys.argv[1:])
+assert root.is_absolute() and root.name=='bajuto-step05-admission-7527923608-5vio7dul'
+sha=lambda raw:hashlib.sha256(raw).hexdigest()
+encode=lambda obj:(json.dumps(obj,sort_keys=True,separators=(',',':'))+'\n').encode()
+def pairs(items):
+    out=dict(items)
+    assert len(out)==len(items)
+    return out
+decode=lambda raw:json.loads(raw,object_pairs_hook=pairs)
+def private(path):
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
+        info=os.fstat(stream.fileno())
+        assert stat.S_ISREG(info.st_mode) and info.st_uid==0 and not info.st_mode&0o077
+        assert 0<info.st_size<=4*1024*1024
+        raw=stream.read(info.st_size+1)
+        assert len(raw)==info.st_size
+        return raw
+
+def frozen(path,pin):
+    raw=private(path)
+    assert sha(raw)==pin
+    return decode(raw)
+runner=(repo/'scripts/step05-storage-iam-owner.py').read_bytes()
+assert sha(runner)=='217074e51cad36ffaa9bfb32b6560e6e053aef0c5dfb421b60483e94e8b37821'
+r={'__name__':'offline_pab_projection'}
+exec(compile(runner,'step05-storage-iam-owner.py','exec'),r)
+previous=root/'authority-read-7597223459'
+prepared=root/'offline-candidates-7596871421'
+target=root/'pab-review-7597621759'
+for directory in (root,previous,prepared):
+    info=directory.lstat()
+    assert stat.S_ISDIR(info.st_mode) and info.st_uid==0 and not info.st_mode&0o077
+assert not os.path.lexists(target)
+claim_raw=private(previous/'read-claim.json')
+claim=decode(claim_raw)
+risk='def1ea036c27ca8c5c2f2dc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1'
+assert claim['checkpoint']=='7597223459' and claim['ownerApprovalComment']=='7597489194'
+assert claim['stagingOnly'] is True and claim['riskSha256']==risk
+files=('audit-control.candidate.json','durableStop-control.candidate.json','cleanup-control.candidate.json',
+       'custody-bindings.candidate.json','release-bindings.candidate.json',
+       'admission-fields.candidate.json','retained-evidence-index.candidate.json')
+records={name:private(prepared/name) for name in files}
+assert {name:sha(raw) for name,raw in records.items()}==claim['priorCandidateHashes']
+summary_raw=private(previous/'authority-summary.json')
+summary=decode(summary_raw)
+assert summary['roleInventory']=='COMPLETE' and summary['roleCount']==3
+assert summary['createPermissionSupport']=='SUPPORTED'
+assert summary['productEnabled'] is summary['productionEnabled'] is False
+assert summary['readOnly'] is True
+inventory_raw=private(previous/'current-role-inventory.json')
+inventory=decode(inventory_raw)
+role_prefix='projects/oldx-staging/roles/'
+assert inventory['project']=='oldx-staging' and inventory['complete'] is True
+assert sorted(row['name'] for row in inventory['roles'])==[
+ role_prefix+'oldxProductReadAuth',role_prefix+'oldxProductReadFirestore',role_prefix+'oldxServiceAccountAccessTokenCreator']
+assert all(row['name']!=r['NEW_ROLE'] and row.get('includedPermissions')!=['storage.objects.create']
+           for row in inventory['roles'])
+support_raw=private(previous/'create-permission-support.json')
+support=decode(support_raw)
+assert support['state']=='SUPPORTED' and support['permission']['name']=='storage.objects.create'
+assert support['permission'].get('customRolesSupportLevel','SUPPORTED')=='SUPPORTED'
+
+project='//cloudresourcemanager.googleapis.com/projects/oldx-staging'
+tuples={'bucket_'+key.lower():('//storage.googleapis.com/projects/_/buckets/'+value[0],
+                             'storage.buckets.setIamPolicy',1) for key,value in r['TARGETS'].items()}
+tuples.update({'secret_'+key:('//secretmanager.googleapis.com/projects/38472235077/secrets/oldx-step05-v2-'+key,
+                             'secretmanager.versions.add',4) for key in ('config','trust')})
+tuples['proposed_role_create']=(project,'iam.roles.create',3)
+assert set(summary['authority'])==set(tuples)
+rows={}
+for label,(resource,permission,version) in tuples.items():
+    raw=private(previous/(label+'.json'))
+    row=decode(raw)
+    expected={'principal':'yasminparmar087@gmail.com','fullResourceName':resource,'permission':permission}
+    observed=row['returnedTuple']
+    assert row['expectedTuple']==expected and all(observed.get(key)==value for key,value in expected.items())
+    assert set(observed)-set(expected)<= {'permissionFqdn','conditionContext'}
+    service,operation=permission.split('.',1)
+    fqdn=service+'.googleapis.com/'+operation
+    assert observed.get('conditionContext',{})=={} and observed.get('permissionFqdn',fqdn)==fqdn
+    assert row['http']==200 and row['state']==summary['authority'][label]=='HOLD_INCONCLUSIVE_POLICY'
+    assert row['providerStates']=={'allow':'ALLOW_ACCESS_STATE_GRANTED','deny':'DENY_ACCESS_STATE_NOT_DENIED',
+                                   'pab':'PAB_ACCESS_STATE_UNKNOWN_INFO','overall':'UNKNOWN_INFO'}
+    rows[label]={'tuple':expected,'rawReceiptSha256':sha(raw),'providerStates':row['providerStates'],
+                 'minimumPabEnforcementVersion':version}
+
+storage_pin='45779c24cc5fbc8936102e01644819d61ae71356aa7eb48c0c519c5d394a6e86'
+isolation_pin='eedec83f80cef2f605956d053a97c0f2a03f951709f09af76b8e5305329a27ed'
+evidence=frozen(r['EVIDENCE'],storage_pin)
+frozen(root/'storage-isolation-review.json',isolation_pin)
+frozen(root/'admission-draft.json','b59f0780456e48ea5cbd0db8854259d20547c499611cff85b822c4c0e9f75876')
+frozen(root/'custody-draft.json','eed4f05949b5b698d80535629054967fa951ce2e4e0a9a97873ddf4d348d385b')
+candidate=decode(records['admission-fields.candidate.json'])
+assert candidate['evidenceSha256']==storage_pin and candidate['storageIsolationSha256']==isolation_pin
+candidate.update(role=r['NEW_ROLE'],roleMode='create')
+for name in ('iamActor','cloudMutationApprovalComment','custodySha256','custodyReceipt'):
+    candidate.pop(name,None)
+try:
+    delta=r['render'](evidence,candidate)
+except r['Hold'] as error:
+    print(json.dumps({'offlineRender':str(error),'providerAuthority':'UNKNOWN_INFO'}))
+    raise SystemExit(1)
+
+deadline='2026-12-11T14:34:35Z'
+projection={'state':'REVIEW_ONLY_NO_MUTATION_AUTHORITY','effectiveProviderAuthority':'UNKNOWN_INFO',
+            'admissionFields':candidate,'policies':delta}
+role={'name':r['NEW_ROLE'],'title':'Bajuto Step05 Object Create',
+      'description':'Create the exact approved Step05 staging objects via conditional bucket bindings.',
+      'includedPermissions':['storage.objects.create'],'stage':'GA'}
+packet={'checkpoint':'7597621759','readApprovalComment':'7597489194','project':'oldx-staging','operator':'Yasmin Parmar',
+        'state':'PROPOSED_PENDING_TECHNICAL_REVIEW_AND_OWNER_DECISION','notAfterUtc':deadline,'riskEvidenceSha256':risk,
+        'readClaimSha256':sha(claim_raw),'authoritySummarySha256':sha(summary_raw),
+        'currentRoleInventorySha256':sha(inventory_raw),'permissionSupportSha256':sha(support_raw),
+        'retainedProjectPrincipalSetSearchSha256':'37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570',
+        'retainedIsolationReviewSha256':isolation_pin,'priorCandidateHashes':claim['priorCandidateHashes'],
+        'roleDefinitionSha256':sha(encode(role)),'storageProjectionSha256':sha(encode(projection)),
+        'providerAuthorityRemainsUnknown':True,'effectiveIsolationStillRequired':True,
+        'requiresSeparateExactOperationApproval':True,'exactAuthorityRows':rows}
+target.mkdir(mode=0o700)
+for name,value in (('minimum-role.candidate.json',role),('storage-projection.candidate.json',projection),
+                   ('pab-evidence-limitation.proposal.json',packet)):
+    with (target/name).open('xb') as file:
+        file.write(encode(value))
+        file.flush()
+        os.fsync(file.fileno())
+for directory in (target,root):
+    fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+print(json.dumps({'offlineRender':'PROJECTED_ONLY','allFiveProviderStates':'UNKNOWN_INFO',
+                  'authorityRowReceiptSha256':{key:row['rawReceiptSha256'] for key,row in rows.items()},
+                  'pabEvidenceLimitationProposalSha256':sha(encode(packet)),
+                  'minimumRoleSha256':sha(encode(role)),'storageProjectionSha256':sha(encode(projection)),
+                  'riskWindowCurrent':datetime.now(timezone.utc)<datetime.fromisoformat(deadline.replace('Z','+00:00')),
+                  'productEnabled':False,'productionEnabled':False},sort_keys=True))
+PY
+```
+
+A focused offline fixture exercised all five retained tuple shapes, the minimum-role Storage render, unchanged `UNKNOWN_INFO`, the absent writer field and refusal to overwrite the private review packet. The actual owner-private export remains local to the owner host.
+
+### Consolidated decisions still required
+
+1. **Technical and owner evidence decision.** Record the reviewer name and either the applicable existing visibility receipt, or why it is unavailable. If the latter, pin the emitted proposal SHA-256 and five raw receipt hashes, exact scope, UTC start, expiry no later than the applicable evidence expiry or `2026-12-11T14:34:35Z` exclusive, outcome `PAB_UNVERIFIED_PROVIDER_AUTHORIZATION_REQUIRED`, and explicit acceptance of the evidence limitation only. Preserve all `UNKNOWN_INFO` values. A receipt or decision after expiry requires a fresh affected-scope review.
+2. **Effective isolation, Publisher and Storage.** Retain the effective isolation review, unresolved legacy Builder rows and disclosed Owner/Firestore provider paths. Require disposition of the exact reserved objects and adjacent-path protections. Attach the reviewed control evidence. Separately approve the exact temporary Publisher grant and capture its positive in-window readback. Only then finalize the exact Storage apply admission and separately approve rollback. Keep both original bucket ETags, exact object conditions and verified written-state readbacks. Role deletion requires verified attempt ownership, exclusive use and its own rollback authority.
+3. **Configuration, private release and rehearsal.** Keep actual authorized version submission, Config/Trust payload hashes and signing, numeric mounts, exact fixture/activation generations and four private candidate readbacks separately gated. The evidence-limitation decision covers only the two version-add authority rows, with actual provider enforcement. Apply the existing staged sequence, exact 20-minute bounded rehearsal, durable stop, settlement and guarded cleanup. No previous image, audit, lookup or scan is repeated. [Remaining operational packets](#separate-approval-packets-in-execution-order)
+
 ## 10 Dec 2026 — final missing-only Storage and Config/Trust authority batch
 
 **Operational execution HOLD. Product and Production OFF.** The owner confirmed the offline renderer stopped at `MISSING_FIELD_role`. Preserve the 54 reviewed private JSON records and the seven candidates under `offline-candidates-7596871421` with both original drafts. The historical inventory SHA-256 `859207fb96bad02cbdbfe793eebd2160aafd7ffdd9e4bc9bd77beb3d539c2357` contains only `oldxProductReadAuth`, `oldxProductReadFirestore` and `oldxServiceAccountAccessTokenCreator`. None has exactly `storage.objects.create`. Current inventory is the only role discovery still needed. The four-image risk scope remains under 7596508030 and its corrected evidence pin, expiring `2026-12-11T14:34:35Z` exclusive or earlier applicable evidence expiry. [Owner result](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7597223459)

@@ -1,5 +1,63 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — Base evidence frozen and exact four-role execution approval
+
+**Final Base scoped acceptance complete. Four-role submission HOLD for exact owner approval. Product and Production OFF.** The owner reported terminal receipt verification under the evidence and packet-preparation scope. Its exclusive expiry is `2026-12-11T14:34:35Z`. Preserve the signed receipt, owner record, all three consumed build journals, both audit outcomes as `UNATTRIBUTED`, and all 40 unchanged findings. The execution guard compares only frozen byte identities. It does not run Base verification, signing, scans, audit reads, compilation or pulls from the owner host. [Owner checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7590962777)
+
+Approve one request to Cloud Build in `oldx-staging/asia-south1` with the existing `oldx-step04-build` identity and GitSource `617bd70c5bba7253b76be041b27f18e31686d76c`. The immutable tags are below in the existing `asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images` repository. All use `v2-617bd70c5bba-private-off-once`. The unchanged request reserves one E2_STANDARD_2 worker with 100 GB, an 80-minute build timeout and a 10-minute queue TTL. It includes default-OFF worker smoke, Google VERIFIED provenance and private Artifact Registry publication. Build, logging and registry charges may apply. The approval extends the accepted Base CVE and two named PAB evidence limitations only to this derivative build and private publication. It keeps derivative security, provenance and native inventory acceptance, deployment, traffic, IAM, configuration writes and rehearsal under separate controls. [Frozen request](../deployment/four-role/v2-four-role-private-off-build.request.json)
+
+| Role | Existing package |
+| --- | --- |
+| Mediator | `oldx-c2-mediator-h2ah` |
+| Backend | `oldx-c2-backend-h2ah` |
+| Reader | `oldx-c2-kms-reader` |
+| Gateway | `oldx-c2-gateway-h2ah` |
+
+The guard reuses the retained five builder authority decisions and preserves the two service-agent `UNKNOWN_INFO` results for the exact credential-mint and occurrence-create tuples. It checks exact GitSource reachability, the immutable repository setting, current submitter create/get/service-use, exact actAs and tag-read permissions, and absence of the four new tags. Drift, denied or unverifiable access, occupied tags, expired approval or changed frozen inputs stop before the POST. The existing protected owner SDK profile and fixed request-bound journal provide the one-shot controls. No runtime Config/Trust values, secret mounts, fixture, Publisher grant or seller/buyer activation are needed for this default-OFF worker build. Keep those existing private drafts and retained custody evidence for their later configuration gate.
+
+### Exact owner approval
+
+Post the following as plain text from the owner account in Issue #17. Replace the two timestamps with the current UTC start and an expiry at most 20 minutes later. Use UTC seconds ending in `Z`. The latest permissible approval expiry is `2026-12-11T13:04:35Z`, which reserves the full queue and build budget within the Base disposition window. The comment itself must be published within the approval window. If elapsed time, applicable new fix, known authority change or material drift invalidates the accepted evidence, keep HOLD for the affected decision.
+
+```text
+APPROVE STEP05 ONE PRIVATE OFF FOUR-ROLE BUILD
+mechanismSha256=72cb5b4d51c3936f739201c6ff4f9fff2cee1cdd7cd016a1bce0a26ab603824f
+requestSha256=71f90d95348c3a8602ecafc015fadd5c7c269965c21953ed787a170619987434
+sourceRevision=617bd70c5bba7253b76be041b27f18e31686d76c
+attempt=v2-617bd70c5bba-private-off-once
+baseAcceptanceComment=7590962777
+baseBuildId=9731857c-c455-4fd8-8cd6-f850bc0ae081
+baseDigest=sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3
+baseReceiptSha256=1c0f249aa9d494bc5ea2054e67c21aa17cfefe13ddf9bb1170737b23ea8a95f4
+baseOwnerRecordSha256=def52874b8e3e8d72f20502dd470395ab420f3639d31286f31528706fba2ae8b
+retainedAdmissionSha256=08a6a056f9125950a36a597c3e35f96db0b593a93abc5e71bc2427cf7c4f31fd
+scopeExtension=one-managed-four-role-build-and-private-registry-publication-default-off-only
+baseCveAndPabDispositionExpiry=2026-12-11T14:34:35Z
+acceptExistingBaseCveRiskAndBothUnattributedActionsForThisBuildOnly=true
+maxSubmitPosts=1
+acknowledgedCost=true
+approvedAt=<UTC>
+expiresAt=<UTC>
+```
+
+### One owner-host command after approval
+
+Set `APPROVAL_COMMENT_ID` to the new exact approval comment. Run from this packet checkout on the protected Ubuntu host. The bootstrap verifies the exact launcher bytes before executing them. The launcher verifies the frozen request, validates the owner comment, performs the bounded admission checks, durably claims the one new journal and submits at most once. On uncertain acknowledgement preserve the journal and reconcile the attempt separately. On acknowledgement retain the emitted Build ID for exact terminal readback and subsequent new-digest verification.
+
+```bash
+sudo -- /usr/bin/python3 -IB -c '
+import hashlib, pathlib, re, sys
+path = pathlib.Path(sys.argv[1]).resolve(strict=True)
+raw = path.read_bytes()
+assert hashlib.sha256(raw).hexdigest() == "72cb5b4d51c3936f739201c6ff4f9fff2cee1cdd7cd016a1bce0a26ab603824f"
+assert re.fullmatch(r"[0-9]{10,16}", sys.argv[2])
+sys.argv = [str(path), "--approval-comment=" + sys.argv[2]]
+exec(compile(raw, str(path), "exec"), {"__file__": str(path), "__name__": "__main__"})
+' "$PWD/scripts/step05-v2-four-role-build-once.py" "${APPROVAL_COMMENT_ID:?}"
+```
+
+Focused offline checks passed for the exact frozen request and launcher binding, wrong owner and changed approval, expired approval, occupied tag, and a single mocked POST with a consumed journal after uncertain acknowledgement. No cloud operations ran.
+
 ## 10 Dec 2026 — corrected PAB read, Base receipt and coherent V2 packet
 
 **G2 HOLD. Product and Production OFF.** The owner approved one occurrence-only Data Access read from `2026-12-10T12:28:32.726523Z` through `2026-12-10T12:29:32.726523Z`, plus a conditional evidence limitation through `2026-12-11T14:34:35Z` exclusive. Both original exports and all three build journals are retained. The token action remains `UNATTRIBUTED`. The occurrence action needs exact successful actor, permission, digest and build correlation to become `ATTRIBUTED_SUCCESS`. A valid corrected export with no such event leaves that action `UNATTRIBUTED`. A failed query, malformed export, or more than ten rows leaves HOLD. The approval covers only private default-OFF evidence and source/build-packet preparation. [PAB approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7589915641) · [Owner direction](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7590050993) · [Final scope freeze](https://github.com/yasminparmar087-ops/oldx-website/commit/4c51e9716d76e3d144de716f73335cf574f191c7)

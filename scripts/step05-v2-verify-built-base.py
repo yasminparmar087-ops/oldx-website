@@ -13,7 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 ASSETS=ROOT/'deployment/four-role'
 REUSE=ROOT/'scripts/step05-a3v-managed-provenance.py'
 REUSE_PIN='8e039920ace1ad9a2adf3fb19e438f4531e2e7bc3adac1df4ee95de1bb012f6c'
-BUILD_LAUNCHER_PIN='d6b6abe2865ca958163c63915008dcfa473ced2757b7111035e74236ccedd807'
+BUILD_LAUNCHER_PIN='be81b7c34e83761946dd99c17cf82d9cd3c98f1974647f45e4427f4e474a97e6'
 SYFT_SHA='de3982edbbc250c4a40764c7b1f30bbf54b681f9b99391ee6b85bfdfa5d4dffe'
 GRYPE_SHA='322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b'
 
@@ -33,9 +33,12 @@ def verify_artifact(policy,statement,request,build,manifest_raw,config_raw):
             and build['serviceAccount']==request['serviceAccount'] and build['images']==[image]
             and build['sourceProvenance']['resolvedGitSource']==request['source']['gitSource']
             and output['name']==image and output['digest']=='sha256:'+digest,'BUILD_RESULT')
+    require(build['timeout']==request['timeout'] and build['queueTtl']==request['queueTtl'],
+            'BUILD_TIME_LIMITS')
     actual=build['steps']
     require(len(actual)==len(request['steps']) and all(
         step['id']==wanted['id'] and step['name']==wanted['name'] and step['status']=='SUCCESS'
+        and step['timeout']==wanted['timeout']
         for step,wanted in zip(actual,request['steps'])),'BUILD_STEPS')
     # The existing verifier accepts a subset of exact known subject formats.
     # Check the literal HTTPS form before passing its equivalent to that policy.
@@ -49,6 +52,11 @@ def verify_artifact(policy,statement,request,build,manifest_raw,config_raw):
             and config['config']['User']=='65532:65532'
             and config['config']['Entrypoint']==['/nodejs/bin/node']
             and not config['config'].get('Cmd'),'DIRECT_LINUX_AMD64_RUNTIME')
+    env=config['config']['Env']
+    for name,value in {'SSL_CERT_FILE':'/etc/ssl/certs/ca-certificates.crt',
+                       'SSL_CERT_DIR':'/etc/ssl/certs','OPENSSL_CONF':'/etc/ssl/openssl.cnf'}.items():
+        require([item for item in env if item.startswith(name+'=')]==[name+'='+value],
+                'RUNTIME_TRUST_CONFIGURATION')
     return digest,config_sha
 
 
@@ -83,25 +91,24 @@ def main():
         load=lambda name,size=4194304:policy['bounded_read'](args.private_evidence_dir/name,size,private=True)
         decode=policy['decode']
         phase='REQUEST'
-        launcher_path=ROOT/'scripts/step05-v2-base-build-once.py'
+        launcher_path=ROOT/'scripts/step05-v2-base-final-once.py'
         require(sha(launcher_path.read_bytes())==BUILD_LAUNCHER_PIN,'LAUNCHER_PIN')
         launcher=runpy.run_path(str(launcher_path))
-        common,*_=launcher['load']()
-        packet,closure=launcher['artifacts'](common,decode)
-        ack_raw=load('build-accepted.json')
+        base, _, _, _, _, _, closure, request, expected_raw=launcher['exact_request']()
+        ack_raw=load('004-BUILD_ACCEPTED.json')
         require(sha(ack_raw)==args.approved_build_ack_sha256,'BUILD_ACK_PIN')
         ack=decode(ack_raw)
-        intent=decode(load('build-intent.json'))
+        intent=decode(load('002-BUILD_INTENT.json'))
         request_raw=load('exact-request.json')
-        require(ack['event']=='BUILD_ACCEPTED' and ack['packetSha256']==launcher['PACKET']
-                and intent['event']=='BUILD_INTENT' and intent['requestSha256']==sha(request_raw)
-                and intent['approvalSha256']==ack['approvalSha256'],'REQUEST_RECEIPT')
-        request=decode(request_raw)
-        source=request['source']['gitSource']['revision']
-        attempt=request['images'][0].rsplit('-',1)[1]
-        require(re.fullmatch(r'[a-f0-9]{40}',source) and re.fullmatch(r'[a-f0-9]{16}',attempt)
-                and request==launcher['recipe'](packet,{'sourceRevision':source,'attempt':attempt,
-                                                        'nodeSource':closure['node']['sourcePath']}),'RECIPE_RECOMPUTE')
+        approval_raw=load('approval.json')
+        require(request_raw==expected_raw and ack['event']=='BUILD_ACCEPTED'
+                and intent['event']=='BUILD_INTENT'
+                and ack['mechanismSha256']==intent['mechanismSha256']==BUILD_LAUNCHER_PIN
+                and ack['attempt']==intent['attempt']==launcher['ATTEMPT']
+                and ack['requestSha256']==intent['requestSha256']==launcher['REQUEST_SHA']
+                and ack['packetSha256']==intent['packetSha256']==base['PACKET']
+                and intent['approvalSha256']==ack['approvalSha256']==sha(approval_raw),'REQUEST_RECEIPT')
+        source=launcher['SOURCE']
         phase='PROVENANCE'
         build=decode(load('build.json'))
         require(ack['buildId']==build['id'],'BUILD_ID')
@@ -135,7 +142,7 @@ def main():
         material_data=decode(materials)
         expected={Path(p['Filename']).name:p['SHA256'] for p in closure['packages'].values()}
         expected[closure['node']['sourcePath']]=closure['node']['sha256']
-        require(material_data=={'packetSha256':launcher['PACKET'],'materials':expected},'MATERIALS_SET')
+        require(material_data=={'packetSha256':base['PACKET'],'materials':expected},'MATERIALS_SET')
         now=datetime.now(timezone.utc)
         observed=datetime.fromisoformat(signed['checkedAt'].replace('Z','+00:00'))
         require(signed=={'schema':'bajuto.step05.v2.base.independent-verification.v1','checkedAt':signed['checkedAt'],

@@ -144,6 +144,66 @@ class PostBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "SCAN_DB_AGE_UNVERIFIED"):
             verify(sbom, scan)
 
+    def test_owner_base_model_binds_one_staging_build_key_review_and_both_actions(self):
+        verifier = runpy.run_path(str(ROOT / "step05-v2-verify-built-base.py"))
+        policy = runpy.run_path(str(ROOT / "step05-a3v-managed-provenance.py"))
+        sha = policy["digest"]
+        build = {"id": verifier["OWNER_BUILD"], "projectId": "oldx-staging",
+                 "serviceAccount": "projects/oldx-staging/serviceAccounts/oldx-step04-build@oldx-staging.iam.gserviceaccount.com"}
+        ref = "asia-south1-docker.pkg.dev/oldx-staging/example/base@sha256:" + "a" * 64
+        key, ack, request = ("b" * 64, "c" * 64, "d" * 64)
+        records = {name: b"synthetic test input" for name in verifier["OWNER_EVIDENCE"].values()}
+
+        def put(name, value):
+            records[name] = json.dumps(value).encode()
+            return sha(records[name])
+
+        for name, permission, target in (
+            ("token", "iam.serviceAccounts.getAccessToken", build["serviceAccount"]),
+            ("occurrence", "containeranalysis.occurrences.create", "projects/oldx-staging"),
+        ):
+            records[f"{name}-audit.json"] = b'[{"syntheticTest":true}]'
+            put(f"{name}-attribution.json", {
+                "buildId": build["id"], "child": ref, "actor": verifier["SERVICE_AGENT"],
+                "permission": permission, "target": target, "disposition": "ATTRIBUTED_SUCCESS",
+                "auditEvidenceSha256": sha(records[f"{name}-audit.json"]),
+            })
+        review = put("owner-evidence-review.json", {
+            "buildId": build["id"], "child": ref, "technicalReviewer": "ChatGPT",
+            **{field: sha(records[name]) for field, name in verifier["OWNER_EVIDENCE"].items()},
+        })
+        approval = put("owner-verification-approval.json", {
+            "policy": verifier["OWNER_POLICY"], "policyApprovalComment": "7583358762",
+            "accountableOwner": "Yasmin Parmar", "project": "oldx-staging", "buildId": build["id"],
+            "child": ref, "requestSha256": request, "buildAckSha256": ack,
+            "ownerReceiptKeySha256": key, "keyPurpose": "Step05 private staging base receipt only",
+            "dedicatedOwnerCustodyVerified": True, "commonOwnerControlRiskAccepted": True,
+            "independentThirdPartyVerification": False, "evidenceReviewSha256": review,
+        })
+
+        def verify(**changes):
+            args = dict(policy=policy, load=lambda name, *args: records[name], approval_pin=approval,
+                        key_pin=key, ack_pin=ack, build=build, request_sha=request, reference=ref)
+            return verifier["owner_receipt_fields"](**{**args, **changes})
+
+        self.assertEqual(verify(), {
+            "verificationModel": verifier["OWNER_POLICY"], "ownerApprovalSha256": approval,
+            "evidenceReviewSha256": review, "independentThirdPartyVerification": False,
+        })
+        for changes in ({"key_pin": ack}, {"ack_pin": key}, {"reference": ref + "0"},
+                        {"build": {**build, "projectId": "oldx-production"}},
+                        {"build": {**build, "id": "wrong-build"}}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "OWNER_VERIFICATION_SCOPE"):
+                verify(**changes)
+        with self.assertRaisesRegex(ValueError, "OWNER_APPROVAL_PIN"):
+            verify(approval_pin=request)
+        for name in ("ai-technical-review.md", "token-audit.json", "occurrence-audit.json"):
+            original = records[name]
+            records[name] = b"changed"
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "OWNER_EVIDENCE_REVIEW_BINDING|OWNER_PAB_ACTION_ATTRIBUTION"):
+                verify()
+            records[name] = original
+
     def test_automatic_reporting_uses_existing_outbox_and_rejects_raw_payload(self):
         ns = REPORT["load_reporter"](RUNNER["BASE_REPORTER"].read_bytes())
         validate = REPORT["validate"]

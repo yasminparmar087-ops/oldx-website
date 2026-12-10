@@ -16,6 +16,18 @@ SCANNER_CUSTODY=ROOT/'scripts/step05-a3v-post-build.py'
 SCANNER_CUSTODY_PIN='0ce82392045497c819ee053cad713e24785336e1dcc508bdb1e1d319bf23b7e8'
 BUILD_LAUNCHER_PIN='64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67'
 SYFT_SHA='de3982edbbc250c4a40764c7b1f30bbf54b681f9b99391ee6b85bfdfa5d4dffe'
+OWNER_POLICY='step05-private-staging-single-owner-automated-base-v1'
+OWNER_POLICY_COMMENT='7583358762'
+OWNER_BUILD='9731857c-c455-4fd8-8cd6-f850bc0ae081'
+OWNER_EVIDENCE={
+    'aiTechnicalReviewSha256':'ai-technical-review.md',
+    'runtimeLinkageSha256':'runtime-linkage.json',
+    'tlsSha256':'tls-positive-negative.json',
+    'sbomReconciliationSha256':'sbom-reconciliation.json',
+    'tokenAttributionSha256':'token-attribution.json',
+    'occurrenceAttributionSha256':'occurrence-attribution.json',
+}
+SERVICE_AGENT='service-38472235077@gcp-sa-cloudbuild.iam.gserviceaccount.com'
 GRYPE_SHA='322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b'
 
 
@@ -78,16 +90,56 @@ def verify_scans(policy,sbom_raw,grype_raw,reference,config_id,now):
             'UNRESOLVED_FINDING')
 
 
+def owner_receipt_fields(policy,load,approval_pin,key_pin,ack_pin,build,request_sha,reference):
+    sha,decode=policy['digest'],policy['decode']
+    approval_raw=load('owner-verification-approval.json',16384)
+    require(sha(approval_raw)==approval_pin,'OWNER_APPROVAL_PIN')
+    approval=decode(approval_raw)
+    review_pin=approval['evidenceReviewSha256']
+    require(build['id']==OWNER_BUILD and build['projectId']=='oldx-staging'
+            and approval=={
+                'policy':OWNER_POLICY,'policyApprovalComment':OWNER_POLICY_COMMENT,
+                'accountableOwner':'Yasmin Parmar','project':'oldx-staging',
+                'buildId':OWNER_BUILD,'child':reference,'requestSha256':request_sha,
+                'buildAckSha256':ack_pin,'ownerReceiptKeySha256':key_pin,
+                'keyPurpose':'Step05 private staging base receipt only',
+                'dedicatedOwnerCustodyVerified':True,'commonOwnerControlRiskAccepted':True,
+                'independentThirdPartyVerification':False,'evidenceReviewSha256':review_pin,
+            },'OWNER_VERIFICATION_SCOPE')
+    review_raw=load('owner-evidence-review.json',16384)
+    require(sha(review_raw)==review_pin,'OWNER_EVIDENCE_REVIEW_PIN')
+    review=decode(review_raw)
+    evidence={key:load(file) for key,file in OWNER_EVIDENCE.items()}
+    require(review=={'buildId':OWNER_BUILD,'child':reference,'technicalReviewer':'ChatGPT',
+                     **{key:sha(raw) for key,raw in evidence.items()}},
+            'OWNER_EVIDENCE_REVIEW_BINDING')
+
+    for name,permission,target in (
+        ('token-attribution.json','iam.serviceAccounts.getAccessToken',build['serviceAccount']),
+        ('occurrence-attribution.json','containeranalysis.occurrences.create','projects/oldx-staging'),
+    ):
+        field='tokenAttributionSha256' if name.startswith('token-') else 'occurrenceAttributionSha256'
+        attribution=decode(evidence[field])
+        raw_sha=sha(load(name.replace('-attribution.json','-audit.json')))
+        require(attribution=={
+            'buildId':OWNER_BUILD,'child':reference,'actor':SERVICE_AGENT,'target':target,
+            'permission':permission,'disposition':'ATTRIBUTED_SUCCESS','auditEvidenceSha256':raw_sha,
+        },'OWNER_PAB_ACTION_ATTRIBUTION')
+    return {'verificationModel':OWNER_POLICY,'ownerApprovalSha256':approval_pin,
+            'evidenceReviewSha256':review_pin,'independentThirdPartyVerification':False}
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--private-evidence-dir',type=Path,required=True)
     parser.add_argument('--approved-verifier-key-sha256',required=True)
     parser.add_argument('--approved-build-ack-sha256',required=True)
+    parser.add_argument('--owner-approval-sha256',help='Exact approved staging-only owner verification record digest')
     args=parser.parse_args()
     phase='VERIFIER'
     try:
         import hashlib
-        require(os.geteuid()!=0,'INDEPENDENT_NONROOT_VERIFIER')
+        require(os.geteuid()!=0,'NONROOT_VERIFIER_REQUIRED')
         sha=lambda raw:hashlib.sha256(raw).hexdigest()
         require(sha(REUSE.read_bytes())==REUSE_PIN,'VERIFIER_PIN')
         policy=runpy.run_path(str(REUSE))
@@ -128,10 +180,21 @@ def main():
         statement=policy['authenticated_statement'](decode(load('provenance.json')),key)
         digest,config_id=verify_artifact(policy,statement,request,build,load('manifest.json'),load('config.json'))
         reference=request['images'][0].rsplit(':',1)[0]+'@sha256:'+digest
-        phase='INDEPENDENT_MATERIAL_AND_SCAN_RECEIPT'
-        evidence_key=load('independent-verifier.pem',16384)
+        phase='MATERIAL_AND_SCAN_RECEIPT'
+        owner_fields={}
+        schema='bajuto.step05.v2.base.independent-verification.v1'
+        public_pem='independent-verifier.pem'
+        if args.owner_approval_sha256 is not None:
+            phase='OWNER_VERIFICATION_APPROVAL_AND_EVIDENCE'
+            owner_fields=owner_receipt_fields(policy,load,args.owner_approval_sha256,
+                                              args.approved_verifier_key_sha256,args.approved_build_ack_sha256,
+                                              build,sha(request_raw),reference)
+            schema='bajuto.step05.v2.base.owner-automated-verification.v1'
+            public_pem='owner-verifier.pem'
+        phase='RECEIPT_SIGNATURE'
+        evidence_key=load(public_pem,16384)
         require(sha(evidence_key)==args.approved_verifier_key_sha256 and sha(evidence_key)!=sha(key),
-                'INDEPENDENT_TRUST_PIN')
+                'RECEIPT_PUBLIC_KEY_PIN')
         raw=load('verification.json')
         signed=decode(raw)
         # Both files are owner-private and bounded. OpenSSL verifies the exact
@@ -145,7 +208,8 @@ def main():
             result=subprocess.run(['/usr/bin/openssl','dgst','-sha256','-verify',str(pub),'-signature',str(sig)],
                                   input=raw,capture_output=True,timeout=10,check=False,
                                   env={'PATH':'/usr/bin:/bin','OPENSSL_CONF':'/dev/null','LC_ALL':'C'})
-            require(result.returncode==0,'INDEPENDENT_SIGNATURE')
+            require(result.returncode==0,'RECEIPT_SIGNATURE_INVALID')
+        phase='MATERIAL_AND_SCAN_RECEIPT'
         sbom,grype=load('syft.json',32*1024*1024),load('grype.json',32*1024*1024)
         materials=load('materials.json')
         labels=decode(load('config.json'))['config']['Labels']
@@ -157,18 +221,21 @@ def main():
         require(material_data=={'packetSha256':base['PACKET'],'materials':expected},'MATERIALS_SET')
         now=datetime.now(timezone.utc)
         observed=datetime.fromisoformat(signed['checkedAt'].replace('Z','+00:00'))
-        require(signed=={'schema':'bajuto.step05.v2.base.independent-verification.v1','checkedAt':signed['checkedAt'],
+        require(signed=={**owner_fields,'schema':schema,'checkedAt':signed['checkedAt'],
                          'buildId':build['id'],'child':reference,'configSha256':config_id,
                          'requestSha256':sha(request_raw),'materialsSha256':sha(materials),
                          'sbomSha256':sha(sbom),'grypeInputSbomSha256':sha(sbom),'grypeSha256':sha(grype),'syftToolSha256':SYFT_SHA,
                          'grypeToolSha256':GRYPE_SHA,'downloadedDigestVerified':True,'runtimeLinkageVerified':True,
                          'tlsPositiveAndNegativeVerified':True,'fileOwnershipAndSbomReconciled':True}
-                and timedelta(0)<=now-observed<=timedelta(hours=24),'INDEPENDENT_RECEIPT_SCOPE')
+                and timedelta(0)<=now-observed<=timedelta(hours=24),'VERIFICATION_RECEIPT_SCOPE')
         verify_scans(policy,sbom,grype,reference,config_id,now)
     except Exception:
         print('V2_BASE_VERIFICATION_HOLD_PHASE='+phase)
         return 1
-    print('V2_BASE_VERIFIED_SOURCE_MATERIALS_PROVENANCE_SECURITY_REVIEW_REQUIRED')
+    if args.owner_approval_sha256 is not None:
+        print('V2_BASE_OWNER_CONTROLLED_AUTOMATED_VERIFICATION_PASS_PRIVATE_STAGING_ONLY_PRODUCT_PRODUCTION_OFF')
+    else:
+        print('V2_BASE_VERIFIED_SOURCE_MATERIALS_PROVENANCE_SECURITY_REVIEW_REQUIRED')
     return 0
 
 

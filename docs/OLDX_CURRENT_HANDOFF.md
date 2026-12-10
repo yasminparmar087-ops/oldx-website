@@ -1,5 +1,107 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — Step05 single-owner automated base verification
+
+The owner approved ChatGPT technical review plus automated cryptographic verification for the exact Step05 private staging base. The owner retains custody of a dedicated receipt key and accepts the residual common-owner control risk. The approved model is owner-controlled. It supplies no independent third-party verification or production security acceptance. This policy amendment covers source preparation. Build `9731857c-c455-4fd8-8cd6-f850bc0ae081`, its request and all three journals remain untouched. [Owner approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7583358762)
+
+### Exact key custody and execution approval
+
+Use the existing designated nonroot owner execution account. Before key generation, record a separate exact owner decision for one encrypted RSA-3072 receipt-signing key for **Step05 private staging base receipt only**, with the existing nonroot account, owner-only directory and recovery location, one authorized creation, and no runtime, Google builder, Cloud KMS or production use. Keep the directory mode 0700 and the private key mode 0600 outside the repository, evidence bundle and chat. The owner sets the passphrase interactively and holds the encrypted backup and recovery credentials. Reuse this key only within separately approved purpose and scope. A key loss, compromise or rotation requires a fresh custody decision and public-key pin.
+
+The local creation procedure, after that approval, is to set `OWNER_KEY_DIR` to the exact approved fresh absolute path and run under the designated nonroot account:
+
+```bash
+(
+  set -euC
+  umask 077
+  test "$(id -u)" -ne 0
+  mkdir -m 700 -- "${OWNER_KEY_DIR:?}"
+  /usr/bin/openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -aes-256-cbc \
+    > "$OWNER_KEY_DIR/receipt-key.pem"
+  /usr/bin/openssl pkey -in "$OWNER_KEY_DIR/receipt-key.pem" -pubout \
+    > "$OWNER_KEY_DIR/owner-verifier.pem"
+  sha256sum -- "$OWNER_KEY_DIR/owner-verifier.pem"
+)
+```
+
+Record the exact public PEM SHA-256 through the owner approval channel before evidence signing. A bare PEM hash or the model approval provides no permission to pull, scan, query logs or sign. Approve one exact digest-scoped evidence collection and scan on the existing host, any missing bounded read of existing Data Access evidence, and the receipt signing invocation. Bind approval to build ID, terminal digest reference, request SHA-256, exact `004-BUILD_ACCEPTED.json` SHA-256, the public PEM SHA-256, and the private review record SHA-256. A fresh candidate or changed evidence needs a new matching decision.
+
+### Owner-controlled evidence packet
+
+Reuse the missing-only collection below and the existing Syft/Grype, digest-pull, ELF/nonroot, TLS and PAB procedures. Ask ChatGPT to review a sanitized result packet that still identifies the exact build, digest, evidence hashes, positive and negative outcomes and unresolved findings. Save the actual review as `ai-technical-review.md` in the private verifier packet. Keep the underlying digest-bound linkage/smoke evidence in `runtime-linkage.json`, the positive chain/hostname and negative untrusted-peer evidence in `tls-positive-negative.json`, and the package/file-to-scan reconciliation in `sbom-reconciliation.json`. Hold until both exact PAB actions can be correlated with actual successful audit evidence. Save private provider event exports as `token-audit.json` and `occurrence-audit.json`. Each corresponding `*-attribution.json` contains exactly:
+
+- `buildId` and `child` identifying the exact build and image digest reference.
+- `actor` equal to `service-38472235077@gcp-sa-cloudbuild.iam.gserviceaccount.com`.
+- For the token action, `permission=iam.serviceAccounts.getAccessToken` and `target` equal to the exact Build API `serviceAccount` value. For the occurrence action, `permission=containeranalysis.occurrences.create` and `target=projects/oldx-staging`.
+- `disposition=ATTRIBUTED_SUCCESS` and `auditEvidenceSha256` of the matching private provider export. Record that disposition only after checking caller, operation, target, success and build-specific correlation under the procedure below.
+
+`owner-evidence-review.json` contains exactly `buildId`, `child`, `technicalReviewer` set to `ChatGPT`, and these hashes of the actual raw files:
+
+| Field | File |
+| --- | --- |
+| `aiTechnicalReviewSha256` | `ai-technical-review.md` |
+| `runtimeLinkageSha256` | `runtime-linkage.json` |
+| `tlsSha256` | `tls-positive-negative.json` |
+| `sbomReconciliationSha256` | `sbom-reconciliation.json` |
+| `tokenAttributionSha256` | `token-attribution.json` |
+| `occurrenceAttributionSha256` | `occurrence-attribution.json` |
+
+Fill the exact private approval record below using the observed or approved digests. The owner approves the SHA-256 of its exact bytes, alongside the permitted evidence collection and signing scope. Fields with a true value require actual verification or acceptance.
+
+```json
+{
+  "policy": "step05-private-staging-single-owner-automated-base-v1",
+  "policyApprovalComment": "7583358762",
+  "accountableOwner": "Yasmin Parmar",
+  "project": "oldx-staging",
+  "buildId": "9731857c-c455-4fd8-8cd6-f850bc0ae081",
+  "child": "<exact image digest reference>",
+  "requestSha256": "10e6cdeaffb7a7ec55b0583920a938ca7765da24c3bf8259490768e3f0c51ab3",
+  "buildAckSha256": "<exact private journal acknowledgment SHA-256>",
+  "ownerReceiptKeySha256": "<approved public PEM SHA-256>",
+  "keyPurpose": "Step05 private staging base receipt only",
+  "dedicatedOwnerCustodyVerified": true,
+  "commonOwnerControlRiskAccepted": true,
+  "independentThirdPartyVerification": false,
+  "evidenceReviewSha256": "<exact owner-evidence-review.json SHA-256>"
+}
+```
+
+Use `owner-verification-approval.json` for that record. Produce `verification.json` using the existing verifier's receipt fields (actual UTC `checkedAt`, build and digest reference, config/request/materials/SBOM/Grype and pinned tool hashes, and the four evidence-backed result flags). Use schema `bajuto.step05.v2.base.owner-automated-verification.v1` and add exactly `verificationModel` equal to the approved policy, `ownerApprovalSha256`, `evidenceReviewSha256`, and `independentThirdPartyVerification=false`. Verify both `sbomSha256` and `grypeInputSbomSha256` equal the exact scanned Syft bytes. [Exact receipt schema and verifier](../scripts/step05-v2-verify-built-base.py)
+
+The consolidated local signing and verification command below is for the designated nonroot account after actual evidence review and exact approval. Set `EVIDENCE` to the private directory with mode 0700, containing the existing build and journal copies, owner review records, `verification.json`, and a mode-0600 copy of `owner-verifier.pem`. Set `OWNER_KEY_DIR` and the three approved SHA-256 values from the decision. Keep evidence files mode 0600.
+
+```bash
+(
+  set -euC
+  umask 077
+  test "$(id -u)" -ne 0
+  test "$(stat -c '%a:%u' -- "${OWNER_KEY_DIR:?}")" = "700:$(id -u)"
+  test "$(stat -c '%a:%u' -- "$OWNER_KEY_DIR/receipt-key.pem")" = "600:$(id -u)"
+  test "$(stat -c '%a:%u' -- "${EVIDENCE:?}")" = "700:$(id -u)"
+  test ! -L "$OWNER_KEY_DIR/receipt-key.pem"
+  case "$(realpath -- "$OWNER_KEY_DIR")/" in
+    "$(realpath -- "$EVIDENCE")/"*) exit 1 ;;
+  esac
+  test "$(head -n 1 -- "$OWNER_KEY_DIR/receipt-key.pem")" = '-----BEGIN ENCRYPTED PRIVATE KEY-----'
+  printf '%s  %s\n' \
+    c1a774493ee1032c1222fd1f858f5b061e18ae8a81459e2bf5a746b4730195f8 scripts/step05-v2-verify-built-base.py \
+    "${APPROVED_PEM_SHA256:?}" "$EVIDENCE/owner-verifier.pem" \
+    "${APPROVED_OWNER_RECORD_SHA256:?}" "$EVIDENCE/owner-verification-approval.json" \
+    "${APPROVED_BUILD_ACK_SHA256:?}" "$EVIDENCE/004-BUILD_ACCEPTED.json" |
+    sha256sum --check --strict -
+  /usr/bin/openssl dgst -sha256 -sign "$OWNER_KEY_DIR/receipt-key.pem" \
+    "$EVIDENCE/verification.json" > "$EVIDENCE/verification.sig"
+  python3 scripts/step05-v2-verify-built-base.py --private-evidence-dir "$EVIDENCE" \
+    --approved-verifier-key-sha256 "$APPROVED_PEM_SHA256" \
+    --approved-build-ack-sha256 "$APPROVED_BUILD_ACK_SHA256" \
+    --owner-approval-sha256 "$APPROVED_OWNER_RECORD_SHA256"
+)
+```
+
+The owner mode additionally checks the staging build and digest, exact approved key and review hashes, both action-attribution records and their provider export hashes. It authenticates the receipt under the approved PEM, then applies the existing build/DSSE, byte/digest, runtime configuration, materials and scanner checks. The AI review and raw behavioral evidence remain attributable review inputs. A PASS means owner-controlled automated verification for private staging only. High, Critical, unknown findings and unsupported PAB attribution still hold. The existing independent mode and separate release and production gates remain available.
+
+
 ## 10 Dec 2026 — Step05 final base WORKING and missing-only handoff
 
 The last owner readback for `9731857c-c455-4fd8-8cd6-f850bc0ae081` was **WORKING**. Terminal status, published digest and independent acceptance are pending. Preserve the original, path-recovery and final-attempt journals in place. The current one is `/root/.local/state/oldx-step05-v2-base-final-5e85291d27f349c6`. Retain the admitted request `10e6cdeaffb7a7ec55b0583920a938ca7765da24c3bf8259490768e3f0c51ab3`, source `79f6113dfb4490d4d08104f1ee2b24be062111fb`, exact immutable tag and both deferred PAB decisions. Product and Production OFF. [Owner status and scope](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7583073408) · [Exact packet](BAJUTO_STEP05_FINAL_MANAGED_BASE_APPROVAL_2026-12-10.md)
@@ -11,7 +113,7 @@ The last owner readback for `9731857c-c455-4fd8-8cd6-f850bc0ae081` was **WORKING
 3. **Independent digest, runtime and scan.** Once separately approved and with the named verifier's existing access, pull only the exact digest for `linux/amd64`. Confirm the manifest/config hashes and local RepoDigest. Check the managed build's ELF and nonroot smoke receipts, then independently verify the pulled binary's three SONAMEs (`libssl.so.3`, `libcrypto.so.3`, `libzstd.so.1`), no RPATH/RUNPATH, Node v24.24.0, actual loaded libraries, UID/GID 65532 and the certificate environment using the existing recipe/smoke. Verify positive TLS chain and hostname validation and rejection of a controlled untrusted peer with the candidate's default trust store. Keep the test bounded and run under the nonroot image with certificate verification enabled. Retain exact digest, endpoint/fixture, validation result and absence of the CA directory warning. The earlier host CA test remains supporting evidence. [ELF recipe](../deployment/four-role/Dockerfile.v2-custom-base) · [Runtime smoke](../deployment/four-role/v2-custom-base-smoke.mjs)
 4. **SBOM and Grype.** Use the pinned Syft 1.57.1 binary and digest reference to produce a squashed `syft-json` SBOM (`syft scan "docker:$REFERENCE" --scope squashed -o syft-json`). On the same host use pinned Grype 0.122.1 with a verified, valid DB no more than 48 hours old and scan only `sbom:$EVIDENCE/syft.json` to `grype.json`. Retain binary and input/output SHA-256, DB build time/schema and digest/config metadata. Compare runtime files against the authenticated Debian package members and locked Node build, including package-owned libraries, CA bundle inputs, configuration and symlinks. Account for components the scratch image scanner cannot identify on its own and confirm compiler-only inputs are absent. Require a nonempty digest-bound SBOM, preserve actual findings, and hold High, Critical and unknown severities for exact candidate disposition. This batch fixed the final verifier to reuse the pinned Syft `source.metadata`/image config check and validate the pinned Grype version, DB validity and 48-hour limit. One focused regression passed, including rejection of wrong/mismatched config, invalid/stale DB and High/Critical/Unknown matches. [Final verifier](../scripts/step05-v2-verify-built-base.py)
 5. **PAB action attribution.** Reuse `001-AUTHORITY_ADMISSION.json` for exact targets and decisions. An authorized existing Data Access reviewer captures only missing action evidence in the terminal build's recorded create-to-finish interval, with any narrowly evidenced publication lag. Bind a successful IAM Credentials `GenerateAccessToken` event to `service-38472235077@gcp-sa-cloudbuild.iam.gserviceaccount.com` and the exact builder `oldx-step04-build@oldx-staging.iam.gserviceaccount.com`. Bind a successful Artifact Analysis/Grafeas create-occurrence action for the same service agent to the exact staging occurrence whose resource URI and signed invocation identify this digest and build. Preserve event insert IDs, service/method, successful outcome, caller and delegation details, target, timestamps and build-specific correlation privately. An overlapping timestamp, signed provenance alone, unavailable logs or a match without build correlation leaves the affected attribution HOLD. Reuse existing logs and visibility only. [IAM Credentials Data Access methods](https://docs.cloud.google.com/iam/docs/audit-logging/audit-logging-iamcreds) · [Artifact Analysis Data Access methods](https://docs.cloud.google.com/artifact-analysis/docs/artifact-analysis-audit-logging)
-6. **Verifier and key custody.** The records identify the existing verifier **script** and Google builder trust key. They establish no named authorized independent base verifier or approved receipt-signing public PEM hash. Yasmin is the accountable owner and has the launcher's scoped owner access checks. The common-operator risk decision and scoped AI rehearsal review cover the bounded rehearsal only. Before independent work, record the named human or approved independent security service, existing separate nonroot read/scan identity, evidence of control over signing and recovery separate from the submitter/builder, and SHA-256 of the exact approved public PEM bytes via the owner's independent approval channel. Only that custodian signs the exact `verification.json` bytes and retains the private key. Keep raw evidence and key material private. Copy `approval.json`, `exact-request.json`, `002-BUILD_INTENT.json`, `004-BUILD_ACCEPTED.json`, the build, provenance, manifest, config, materials and scan files, then `independent-verifier.pem`, `verification.json` and detached `verification.sig` into the verifier's private directory. Invoke the existing verifier with `--private-evidence-dir`, separately approved `--approved-verifier-key-sha256` and exact journal `--approved-build-ack-sha256`. Use verifier SHA-256 `f502c45ab3cf3120f24b43d1745866547e4ffaccf41bc47e6dd3185c71252309`. Record the two separately reviewed attribution outcomes alongside verifier output. [Independent verification contract](BAJUTO_TASK37_V2_SCAFFOLD_AND_BASE_LAUNCHERS_2026-12-05.md#independent-verification-before-the-four-role-gate) · [Rehearsal-only disposition](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7527971030)
+6. **Historical verifier and key custody requirement for independent mode.** The records identify the existing verifier **script** and Google builder trust key. They establish no named authorized independent base verifier or approved receipt-signing public PEM hash. Yasmin is the accountable owner and has the launcher's scoped owner access checks. The common-operator risk decision and scoped AI rehearsal review cover the bounded rehearsal only. Before independent work, record the named human or approved independent security service, existing separate nonroot read/scan identity, evidence of control over signing and recovery separate from the submitter/builder, and SHA-256 of the exact approved public PEM bytes via the owner's independent approval channel. Only that custodian signs the exact `verification.json` bytes and retains the private key. Keep raw evidence and key material private. Copy `approval.json`, `exact-request.json`, `002-BUILD_INTENT.json`, `004-BUILD_ACCEPTED.json`, the build, provenance, manifest, config, materials and scan files, then `independent-verifier.pem`, `verification.json` and detached `verification.sig` into the verifier's private directory. Invoke the existing verifier with `--private-evidence-dir`, separately approved `--approved-verifier-key-sha256` and exact journal `--approved-build-ack-sha256`. Use verifier SHA-256 `f502c45ab3cf3120f24b43d1745866547e4ffaccf41bc47e6dd3185c71252309`. Record the two separately reviewed attribution outcomes alongside verifier output. [Independent verification contract](BAJUTO_TASK37_V2_SCAFFOLD_AND_BASE_LAUNCHERS_2026-12-05.md#independent-verification-before-the-four-role-gate) · [Rehearsal-only disposition](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7527971030)
 
 ### Offline admission preparation against existing drafts
 
@@ -27,7 +129,7 @@ The existing runner checks exact object path hashes and bucket identity, preserv
 ### Shortest remaining decisions and sequence
 
 1. Confirm terminal success and the digest from the exact running attempt. In parallel the owner can attach existing private audit/stop/cleanup control records and confirm the eligible role and existing writer. Preserve all prior receipts and keep the Publisher grant deferred.
-2. In one owner review, name and approve the independent verifier and exact PEM hash, approve the single digest-scoped independent evidence and scan, and authorize any missing bounded Data Access read by an existing authorized reader. Finish base acceptance only after provenance, custody, runtime/TLS, scanner and both action attributions resolve. Where a finding or attribution remains unresolved, record the exact HOLD and any separately reviewed candidate-specific disposition.
+2. Apply the owner-approved automated model above. Approve the dedicated key and exact PEM hash, the single digest-scoped collection and scan, and any missing bounded Data Access read by an existing authorized reader. Finish base acceptance only after provenance, custody, runtime/TLS, scanner and both action attributions resolve. Where a finding or attribution remains unresolved, record the exact HOLD and any separately reviewed candidate-specific disposition.
 3. Once the base is accepted and the existing authority/custody and configuration prerequisites are resolved, freeze the accepted base digest and actual four-role source to render one exact coherent four-role build approval. Keep exact-digest verification and private OFF candidate deployment separately approved.
 4. After authenticated release prerequisites, approve the short rehearsal window and exact temporary Publisher grant/readback. Finalize and approve the exact Storage IAM apply and rollback hashes, verify effective isolation before either object write, then use separately scoped fixture/activation and private rehearsal approvals. Stop, settle, reconcile cleanup and record G2/G4/G8 disposition using the existing acceptance limits. Product and Production remain OFF outside the separately authorized private scope.
 

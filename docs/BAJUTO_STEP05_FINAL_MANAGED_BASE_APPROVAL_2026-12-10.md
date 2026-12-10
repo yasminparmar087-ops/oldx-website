@@ -40,7 +40,7 @@ At execution, the launcher authenticates the current InRelease with both pinned 
 | Debian security freshness helper SHA-256 | `ef73cf254e7f91f346382d2263cc11e827ce2661e45477466220ddf05473cd20` |
 | Node freshness and PAB helper SHA-256 | `a5990d89a63c6737628d22e4a759cd857327a32f086219694dbc9e059b05bb30` |
 | Owner launcher SHA-256 | `64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de67` |
-| Independent verifier SHA-256 | `f502c45ab3cf3120f24b43d1745866547e4ffaccf41bc47e6dd3185c71252309` |
+| Offline verifier SHA-256 | `c1a774493ee1032c1222fd1f858f5b061e18ae8a81459e2bf5a746b4730195f8` |
 
 The offline Docker and smoke step has 65m23s beyond the observed compile instruction. The two step limits sum to 10,740s, leaving 60s beyond the combined limits within the overall bound. Google documents a 24-hour maximum. The worker has 8 GB advertised memory, below the GitHub validation runner's measured available memory. Its full build time and peak memory remain unmeasured. At Google's published Mumbai regional rate of US$0.016224/minute, 180 minutes is about US$2.92 in worker charges, before any logging, registry, scan, network charges or tax. The 100 GB build disk is within the listed included amount. [Cloud Build schema](https://docs.cloud.google.com/build/docs/build-config-file-schema) · [Regional pricing](https://cloud.google.com/build/pricing-update) · [Worker specs and disk pricing](https://cloud.google.com/build/pricing)
 
@@ -89,5 +89,7 @@ printf '%s  %s\n' 64079be69b19d6e4511da034732f6760bb98f4e5c208ff8e2c617cfcb626de
 The exclusive new directory is `/root/.local/state/oldx-step05-v2-base-final-5e85291d27f349c6`. It stores the exact approval, request, admission evidence and intent before one Build POST. An uncertain response keeps the marker consumed for read-only reconciliation. There is no automatic retry.
 
 ## Post-build acceptance
+
+The owner approved an owner-controlled automated option for this build and private staging only. Use the current key approval, evidence, and execution contract for that mode. The receipt is distinct from the independent-verifier receipt contract below. [Owner-approved automated verification](OLDX_CURRENT_HANDOFF.md#10-dec-2026--step05-single-owner-automated-base-verification)
 
 Read the exact new Build ID and acknowledgment from `004-BUILD_ACCEPTED.json`, then the terminal status and exact tag/result digest. Upon success, hand the independent nonroot verifier private copies of `approval.json`, `exact-request.json`, `002-BUILD_INTENT.json` and `004-BUILD_ACCEPTED.json`, plus the exact Build, signed provenance, raw registry manifest and config, materials receipt, digest-specific Syft and Grype evidence, signed verification receipt and separately approved verification key. Run the pinned `scripts/step05-v2-verify-built-base.py` with the private evidence directory, acknowledgment SHA-256 and approved key SHA-256. Verify exact digest custody, signed Google hosted provenance, locked materials, final runtime linkage and TLS positive/negative behavior, file-to-SBOM reconciliation and current scan disposition. Resolve both PAB action attributions from build-specific evidence. A staging rehearsal and the four-role build each remain separately gated.

@@ -1,6 +1,132 @@
 # OLDX — Current Chat Handoff / Start Here
 
-## 10 Dec 2026 — final-base PAB attribution evidence limitation
+## 10 Dec 2026 — corrected PAB read, Base receipt and coherent V2 packet
+
+**G2 HOLD. Product and Production OFF.** The owner approved one occurrence-only Data Access read from `2026-12-10T12:28:32.726523Z` through `2026-12-10T12:29:32.726523Z`, plus a conditional evidence limitation through `2026-12-11T14:34:35Z` exclusive. Both original exports and all three build journals are retained. The token action remains `UNATTRIBUTED`. The occurrence action needs exact successful actor, permission, digest and build correlation to become `ATTRIBUTED_SUCCESS`. A valid corrected export with no such event leaves that action `UNATTRIBUTED`. A failed query, malformed export, or more than ten rows leaves HOLD. The approval covers only private default-OFF evidence and source/build-packet preparation. [PAB approval](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7589915641) · [Owner direction](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7590050993) · [Final scope freeze](https://github.com/yasminparmar087-ops/oldx-website/commit/4c51e9716d76e3d144de716f73335cf574f191c7)
+
+### One corrected owner-host read
+
+Run from the packet checkout on the original Ubuntu host with the existing protected owner SDK profile. The root-only subdirectory under the consumed Build journal is an exclusive claim. On command failure keep that claim and retained output. Return only the final sanitized result for technical review and keep the raw evidence private.
+
+```bash
+sudo -- /usr/bin/python3 -IB - "$PWD" <<'PY'
+import hashlib, json, os, pwd, stat, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+os.umask(0o077)
+assert os.geteuid() == 0 and not sys.flags.optimize
+root = Path(sys.argv[1]).resolve(strict=True)
+sha = lambda raw: hashlib.sha256(raw).hexdigest()
+
+def pinned(name, digest):
+    path = root / 'scripts' / name
+    raw = path.read_bytes()
+    assert sha(raw) == digest
+    scope = {'__name__': 'step05_owner_correction', '__file__': str(path)}
+    exec(compile(raw, str(path), 'exec'), scope)
+    return scope
+
+v = pinned('step05-v2-verify-built-base.py',
+           '8f0440baa89e507ac34fc896b98855adbd41cb793e7c9f3e6131802fc3b07616')
+h = pinned('step05-a3v-post-build.py', v['SCANNER_CUSTODY_PIN'])
+c = v['pab_collector']()
+user = pwd.getpwnam('bajuto-dev')
+parent = (Path('/var/tmp') / ('oldx-final-base-verification-' + c['ATTEMPT'])
+          / 'local-digest-custody-recovery-7588355841' / 'runtime-file-set-recovery-7588723435')
+flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+base_fd = os.open(parent, flags)
+old_fd = os.open('pab-attribution-7589166830', flags, dir_fd=base_fd)
+for directory in (base_fd, old_fd):
+    st = os.fstat(directory)
+    assert st.st_uid == user.pw_uid and stat.S_IMODE(st.st_mode) == 0o700
+
+def retained(name):
+    directory = old_fd if name in ('token-audit.json', 'occurrence-audit.json') else base_fd
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=directory), 'rb') as file:
+        st = os.fstat(file.fileno())
+        assert stat.S_ISREG(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o600
+        assert st.st_uid == user.pw_uid and 0 < st.st_size <= 4 * 1024 * 1024
+        raw = file.read(st.st_size + 1)
+        assert len(raw) == st.st_size
+        return raw
+
+for name, digest in v['PAB_INPUTS'].values():
+    assert sha(retained(name)) == digest
+build = h['decode'](retained('build.json'))
+assert build['id'] == c['BUILD'] and build['status'] == 'SUCCESS'
+assert build['finishTime'] == v['PAB_WINDOW'][0]
+assert all(h['protected'](path) for path in (h['SDK'], h['CONFIG'], c['JOURNAL']))
+assert h['CONFIG'].is_dir() and not h['CONFIG'].stat().st_mode & 0o077
+outname = 'occurrence-audit-corrected.json'
+assert outname not in os.listdir(base_fd)
+env, _ = h['environment'](h['CONFIG'])
+sdk = [str(h['SDK']), '--quiet', '--account=' + h['OWNER'], '--project=oldx-staging']
+query = c['audit_filter']('occurrence', *v['PAB_WINDOW'])
+v['pab_window'](datetime.now(timezone.utc))
+claim = c['JOURNAL'] / 'pab-occurrence-correction-7589915641'
+claim.mkdir(mode=0o700)
+journal_fd = os.open(c['JOURNAL'], flags)
+try:
+    os.fsync(journal_fd)
+finally:
+    os.close(journal_fd)
+try:
+    raw = h['evidence_call'](sdk + ['logging', 'read', query, '--limit=11', '--format=json'],
+                             env, claim / 'query.stdout', 60)
+    policy = {'digest': sha, 'decode': h['decode']}
+    disposition = v['candidate_pab_disposition'](
+        policy, lambda name: raw if name == outname else retained(name),
+        scope=v['RISK_SCOPE'], build=build, reference=c['REFERENCE'], now=datetime.now(timezone.utc))
+    file = os.open(outname, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=base_fd)
+    with os.fdopen(file, 'wb') as dest:
+        dest.write(raw)
+        dest.flush()
+        os.fchown(dest.fileno(), user.pw_uid, user.pw_gid)
+        os.fsync(dest.fileno())
+    os.fsync(base_fd)
+except Exception:
+    print('V2_BASE_PAB_CORRECTION_HOLD_CLAIM_CONSUMED')
+    raise SystemExit(1)
+print(json.dumps({'rows': len(h['decode'](raw)), 'candidatePabEvidenceLimitation': disposition}, sort_keys=True))
+PY
+```
+
+### Final unsigned receipt and verification
+
+After the actual corrected result is reviewed, bind the sanitized ChatGPT technical review to the existing private bundle. Copy the two original audit exports byte-for-byte into the bundle using exclusive creation and mode 0600. Preserve their original directory. In `owner-evidence-review.json`, use the [existing owner review contract](#10-dec-2026--step05-single-owner-automated-base-verification) with four raw evidence hashes for technical review, runtime linkage, TLS and SBOM reconciliation. For this explicit candidate mode, replace the two historical attribution hash fields with the exact `candidatePabEvidenceLimitation` object produced above. The verifier independently derives it from the three audit exports and the pinned admission, Build and provenance. Use the existing `owner-verification-approval.json` schema with its SHA-256 over the finalized review. The same verifier emits the unsigned final receipt after checking retained materials, the signed Google provenance, corrected SBOM/scan and original findings. Only provide the two exact record hashes and sanitized dispositions for the owner's signing decision.
+
+Run as the existing nonroot verifier with the private `EVIDENCE` directory. Run `step05_base_verify --prepare-unsigned-owner-receipt` to create `verification.unsigned.json` exclusively. After the owner explicitly approves the exact owner-record and receipt SHA-256s and the dedicated key is used under the existing custody procedure, place those same receipt bytes and the detached signature in `verification.json` and `verification.sig`. Run `step05_base_verify` to verify the signed receipt during the approval and scanner freshness window. This is owner-controlled automated verification with AI review. Google-signed Build provenance retains its separate cryptographic trust chain.
+
+```bash
+step05_base_verify() (
+  set -eu
+  printf '%s  %s\n' 8f0440baa89e507ac34fc896b98855adbd41cb793e7c9f3e6131802fc3b07616 \
+    scripts/step05-v2-verify-built-base.py | sha256sum --check --strict -
+  python3 -IB scripts/step05-v2-verify-built-base.py --private-evidence-dir "${EVIDENCE:?}" \
+    --approved-verifier-key-sha256 d8a71d95c776028a1377ce6bb8bd5b0fbcc0e8c6c74ae1692557e4753b6df5d4 \
+    --approved-build-ack-sha256 c4ffdc49d994d3282a699a1205090a939c3769dcb4caa1f2759aa38561707663 \
+    --owner-approval-sha256 "${OWNER_RECORD_SHA256:?}" \
+    --candidate-risk-scope private-default-off-base-evidence-and-source-build-packet-preparation-only \
+    --candidate-pab-evidence-limitation "$@"
+)
+```
+
+### Coherent four-role Build request prepared, submission HOLD
+
+The [frozen request](../deployment/four-role/v2-four-role-private-off-build.request.json) SHA-256 is `71f90d95348c3a8602ecafc015fadd5c7c269965c21953ed787a170619987434`. It uses direct GitSource `617bd70c5bba7253b76be041b27f18e31686d76c`, existing `oldx-step04-build`, existing four repositories in `oldx-staging/asia-south1`, `VERIFIED` provenance, a 600-second queue TTL and an 80-minute timeout. The four distinct repository targets share tag `v2-617bd70c5bba-private-off-once`. It reuses the eight-step A4B recipe shape and changes the runtime FROM in each materialized V2 context to the exact new Base digest. The existing per-role source COPY allowlists, imports, lockfiles, isolated build checks, Node entrypoint, runtime UID/GID and default-OFF smoke remain enforced. The historical A4B request and consumed launcher stay pinned and historical. A future submission needs a separately reviewed request-bound one-shot guard using existing admission controls. The source-only request contains no submission command.
+
+All four embedded preparation steps passed offline with 96 hashed inputs each and lock entries 170 Mediator, 181 Backend, zero Reader and Gateway. The request pins each context and inventory. Eight shell syntax checks and the focused PAB and ordinary owner-verification tests passed. No Docker work ran. Once separately authorized and built, require four new immutable digest proofs and Google signed source/recipe/base provenance. Reuse pinned scanner tooling for new-image SBOM and Grype only, reconcile inherited and role-added files, and inventory native modules, locale files, environment and mounts before accepting any carried findings. Preserve mandatory role OFF readiness and current isolation. The Base evidence-only dispositions confer no derivative runtime or execution authority.
+
+### Only remaining bindings and owner decisions
+
+1. **Base.** Use the outstanding occurrence-only read above. Review the actual sanitized result, finalize the two private record hashes and approve the exact dedicated-key signing invocation. Hold after expiry or for material drift. Retain all 40 scanner findings and both original audit exports.
+2. **Derivative Build.** Once Base acceptance and effective material prerequisites are established, separately approve the exact request hash, source, four staging targets, one attempt, timeout and existing scoped authority. Confirm artifact tag absence and base-read/publish authority under the existing admission mechanism within that approval. Preserve the new-digest evidence gate before any candidate rollout.
+3. **Configuration.** Complete the existing owner-private drafts in place using the retained admission and custody files. Attach `audit`, `durableStop` and `cleanup` to `evidenceFiles` / `evidenceSha256`. Bind the eligible minimal `storage.objects.create` role, exact writer, retained bucket ETags and reserved path hashes in the existing IAM admission. Keep seven resources, nine secret-access tuples, authenticated identities, fixture scan and Backend cursor version 1. Bind actual signed per-role Config/Trust bytes, controller SPKI pin and exact numeric read-only versions at `/run/oldx/config/runtime.json` and `/run/oldx/trust/controller-spki.sha256`, plus the existing Backend-only cursor mount. Actual values, private writer/custody proof and live readbacks are still needed from the owner. Approve exact Storage delta and temporary Publisher grant, numeric versions and activation/fixture publication/readbacks as distinct operations in one coordinated sequence. [Existing binding fields and renderer](#offline-admission-preparation-against-existing-drafts)
+4. **Rehearsal.** Separately approve only the verified private OFF role targets, exact generations, identities, 20-minute UTC window and existing runner. Keep two synthetic actors, one product/photo, six sign attempts, 24 status reads and 20 requests. Require the existing negative cases, durable stop, settlement, generation/ETag-guarded cleanup and rollback, then G2/G4/G8 disposition. Reuse the historical health and cleanup evidence.
+
+## 10 Dec 2026 — historical pre-approval PAB evidence review
 
 **Both action attributions remain HOLD. Product and Production OFF.** The two authorized reads under `7586962862` are consumed. The retained `token-audit.json` and `occurrence-audit.json` each contain an empty array. Both exact byte hashes are `37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570`. No attribution JSON was generated. Preserve these exports, their collection marker, and the underlying evidence without replay. [Owner result](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7589731627)
 
@@ -40,6 +166,8 @@ The service-agent scope remains exactly `service-38472235077@gcp-sa-cloudbuild.i
 
 
 ## 10 Dec 2026 — approved exact private OFF base risk disposition
+
+Use the current combined verification command above with the subsequently approved PAB evidence-limitation branch. The command in this section is the earlier risk-only checkpoint.
 
 Owner approval `7589462843` accepts the ten exact High rows for Build `9731857c-c455-4fd8-8cd6-f850bc0ae081` and digest `sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3` from **2026-12-10 14:34:35 UTC** up to **2026-12-11 14:34:35 UTC**, exclusive at expiry. The scope is private default-OFF staging evidence acceptance and downstream source/build-packet preparation only. Derivative execution, signing, deployment, public ingress, Product and Production remain outside this approval. Stop on a known applicable fix, new finding, or changed source/runtime, environment, mount or native-module inventory. Actual derivative inventory, configuration, ingress and rollback remain separately gated. [Exact owner decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7589462843) · [Reviewed disposition and all 40 findings](#10-dec-2026--exact-base-candidate-high-findings-disposition)
 

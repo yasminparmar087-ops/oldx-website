@@ -1,5 +1,228 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — accepted four-image risk disposition and final configuration/IAM admission
+
+**Image risk disposition accepted for the exact scope. Configuration and rehearsal HOLD. Product and Production OFF.** Yasmin Parmar approved `def1ea036c27ca8c5c2fdc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1` for Build `307d4787-218f-48cf-98bc-7ff693b52c44`, source `617bd70c5bba7253b76be041b27f18e31686d76c`, from `2026-12-10T18:38:03Z` through `2026-12-11T14:34:35Z` exclusive. It covers these exact images for private default-OFF release preparation and separately approved rehearsal only. Preserve the completed verification, provenance, inventory, SBOM and Grype evidence. Apply the earlier of that expiry and any applicable evidence expiry. [Owner decision](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7596508030) · [Accepted image evidence](#10-dec-2026--four-image-verification-complete-exact-residual-disposition-pending)
+
+### Fixed release and custody bindings
+
+Use the existing seven resources, nine verified secret access tuples, and four exact runtime principals and numeric UIDs from the declaration contract. Set `configuration.sourceRevision` to the accepted source above. Each image below is in `asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/`. Populate all four roles in the signed candidate/runtime declaration and trusted observation. The existing Product release contract has an exact three-role projection for Mediator, Gateway and Backend. Bind those three matching images and principals in that contract, with its real six evidence digests `identity, iam, media, cleanup, security, rollback`. Bind Reader in the four-role declaration, attachment readback and status authority. Keep the existing release contract schema and compute its digest through the runtime helper. [Four-role declaration](../functions/staging-marketplace/four-role/contract.mjs) · [Product release contract](../scripts/c2-enabled-release-control.mjs)
+
+| Role | Package and digest | Runtime UID |
+| --- | --- | --- |
+| Mediator | `oldx-c2-mediator-h2ah@sha256:f5eb64df488e4238220f4ab0935e49461223cfa79153239560a8f7fa6b29808d` | `100779414920484819274` |
+| Gateway | `oldx-c2-gateway-h2ah@sha256:d879d2f090df76ad6bf4ca910f447c2a991065fb7d1881033f782567a1fca08c` | `107238619872767759560` |
+| Backend | `oldx-c2-backend-h2ah@sha256:3a25e51de5e148308996a3fd215c16361b58638a87e5d6e3f2061737ce72efc4` | `106984791114720194680` |
+| Reader | `oldx-c2-kms-reader@sha256:4f66f2373e879754b32c149eaf7ac7d6e37a113e8326ace5f36e4518f0842cad` | `107336955065718475994` |
+
+- **Config and Trust.** Use project `38472235077` secrets `oldx-step05-v2-config` and `oldx-step05-v2-trust`, mounted read-only on all four as `/run/oldx/config/runtime.json` and `/run/oldx/trust/controller-spki.sha256`. Backend alone mounts existing `oldx-step05-v2-cursor/versions/1` at `/run/oldx/cursor/cursor-key`. Keep exact numeric versions. Bind the authorized version writer and its retained effective authority, exact Config payload SHA-256 and canonical declaration digest, Trust payload SHA-256 and controller SPKI, observer and lifecycle SPKI pins and custody evidence. Use distinct purpose-bound signing keys and the existing Gateway request key. Keep return values, activation observations and owner approval separate from signing. If Config names its own version, confirm the exact intended next slot under the existing sole writer and require the returned numeric version to match before any attachment. No guessed version, automatic fallback or replay on ambiguity.
+- **Candidate attachment and runtime restrictions.** Pin the intended exact service UID, private origin and revision per role for the existing `oldx-step05-pilot` candidate, then verify actual attachment readbacks. The Reader service name is `oldx-c2-kms-reader-h2ah` while its package is `oldx-c2-kms-reader`. Preserve internal ingress, enforced Invoker IAM, existing VPC/subnet and all-traffic egress with Private Google Access, 100% old shared traffic and zero percent candidate shared traffic. Use the exact existing approved runtime env and args and no extra mounts. Reject unreviewed locale, catalog, linker, native-code, Node startup or credential injection. Keep both runtime flags false for default-OFF attachment. Any rehearsal-specific flag/authorization is part of its separate exact private candidate approval. [Runtime loader](../functions/staging-marketplace/four-role/bootstrap.mjs)
+- **Storage and IAM.** Bind `evidenceSha256`, `storageIsolationSha256`, `paths`, `publisherUniqueId`, `iamActor`, `role` and `roleMode` in the existing admission draft. Reuse the retained two bucket policy ETags and fixed object hashes checked by `render`. Publisher gets exact create-only scope on the two reserved objects. The four roles get exact activation GET, and Backend alone gets exact fixture GET. The renderer uses the existing conditional viewer policy and the one-permission create role. Verify effective negatives and applicable inherited access, group, deny and PAB evidence before publication. Reuse an existing active role with exactly `storage.objects.create` if proven. Only the existing `bajutoStep05ObjectCreate` proposal is eligible for separate creation approval if complete inventory proves no reuse and exact permission support is established. An ETag and direct policy alone supply no effective isolation proof. [Existing Storage runner](../scripts/step05-storage-iam-owner.py)
+- **Existing custody draft.** Attach `authenticatedIdentities`, `authorization`, `audit`, `durableStop` and `cleanup` as matching private path/SHA-256 references. Keep the fixed fixture scan, the common-operator rehearsal decision and its disclosed control risk, and the existing numeric publisher/client subjects. Distinct seller and buyer enter the runtime scenario. The retained moderator identity is a separate custody check and consumes no rehearsal actor slot. Keep `publisherGrant` and `publisherGrantReadback` pending the actual in-window readback. Bind the exact current Publisher IAM ETag and positive `iam.serviceAccounts.getAccessToken` check for the verified operator after the separately authorized one-account policy-v3 grant. Never infer that readback from old permission results. [Custody gate and rollback procedure](#bind-existing-evidence-offline)
+
+### One owner-local input and projection check
+
+Run once from the existing packet checkout. Set `STEP05_DRAFT_DIR` to the existing absolute directory named `bajuto-step05-admission-7527923608-5vio7dul` and `STEP05_RISK_JSON` to the private evidence JSON already approved under 7596508030. Optional `STEP05_REFS` is a Bash array of `label=/absolute/existing/file` arguments. Include all available records together. Supported labels are `storageRoleInventory`, `createRoleSupport`, `iamWriter`, `versionWriter`, `signingCustody`, `configPayload`, `trustPayload`, `releaseContract`, `roleBaseline`, `fixtureReceipt`, `publisherPlan`, and `rollbackPlan`. Evidence references already in the custody draft are collected automatically. The command reads existing files and renders the existing IAM delta in memory. It prints only hashes, safe role/mode identifiers and named blockers. A retained-record hash establishes the bytes for review. The owner/reviewer still verifies the writer's authority, control contents, live readbacks and approved operations. The command does not write drafts, claim an attempt, sign, or call an API.
+
+```bash
+sudo -- /usr/bin/python3 -IB - "$PWD" "${STEP05_DRAFT_DIR:?}" "${STEP05_RISK_JSON:?}" "${STEP05_REFS[@]}" <<'PY'
+import hashlib,json,os,re,stat,subprocess,sys
+from datetime import datetime,timezone
+from pathlib import Path
+
+assert os.geteuid()==0 and __debug__
+repo,drafts,risk_path=map(Path,sys.argv[1:4])
+assert drafts.is_absolute() and drafts.name=='bajuto-step05-admission-7527923608-5vio7dul'
+limit=4*1024*1024
+sha=lambda raw:hashlib.sha256(raw).hexdigest()
+canonical=lambda obj:json.dumps(obj,sort_keys=True,separators=(',',':')).encode()
+hex64=lambda value:isinstance(value,str) and re.fullmatch(r'[a-f0-9]{64}',value) is not None
+source='617bd70c5bba7253b76be041b27f18e31686d76c'
+job='307d4787-218f-48cf-98bc-7ff693b52c44'
+risk_pin='def1ea036c27ca8c5c2fdc1a01e11a16401ac0f06a2a332da4121f52d5ff2a1'
+deadline=datetime.fromisoformat('2026-12-11T14:34:35+00:00')
+start=datetime.fromisoformat('2026-12-10T18:38:03+00:00')
+now=datetime.now(timezone.utc)
+report={'approvalComment':'7596508030','blocked':{},'hashes':{},'matches':{}}
+
+def unique(pairs):
+    result=dict(pairs)
+    assert len(result)==len(pairs)
+    return result
+
+def decode(raw):
+    return json.loads(raw,object_pairs_hook=unique)
+
+def private(path,owner=True):
+    assert path.is_absolute()
+    with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
+        info=os.fstat(stream.fileno())
+        assert stat.S_ISREG(info.st_mode) and not info.st_mode&0o077
+        assert not owner or info.st_uid==0
+        assert 0<info.st_size<=limit
+        raw=stream.read(info.st_size+1)
+        assert len(raw)==info.st_size
+        return raw
+
+def check(label,fn):
+    try:
+        return fn()
+    except Exception:
+        report['blocked'][label]='MISSING_OR_MISMATCHED_RETAINED_EVIDENCE'
+        return None
+
+def saved(label,path,owner=True):
+    raw=private(path,owner)
+    report['hashes'][label]=sha(raw)
+    return raw
+
+labels={'storageRoleInventory','createRoleSupport','iamWriter','versionWriter','signingCustody',
+        'configPayload','trustPayload','releaseContract','roleBaseline','fixtureReceipt','publisherPlan','rollbackPlan'}
+paths={}
+for arg in sys.argv[4:]:
+    label,separator,path=arg.partition('=')
+    assert separator and label in labels and label not in paths and Path(path).is_absolute()
+    paths[label]=Path(path)
+refs={label:check(label,lambda label=label,path=path:saved(label,path)) for label,path in paths.items()}
+for label in sorted(labels-{'createRoleSupport'}-set(refs)):
+    report['blocked'][label]='RETAINED_REFERENCE_OR_FUTURE_READBACK_NEEDED'
+
+runner=(repo/'scripts/step05-storage-iam-owner.py').read_bytes()
+assert sha(runner)=='217074e51cad36ffaa9bfb32b6560e6e053aef0c5dfb421b60483e94e8b37821'
+r={'__name__':'offline_projection'}
+exec(compile(runner,'step05-storage-iam-owner.py','exec'),r)
+risk=check('riskEvidence',lambda:decode(private(risk_path,owner=False)))
+packages={'mediator':'oldx-c2-mediator-h2ah','gateway':'oldx-c2-gateway-h2ah',
+          'backend':'oldx-c2-backend-h2ah','reader':'oldx-c2-kms-reader'}
+digests=dict(zip(packages,(
+ 'f5eb64df488e4238220f4ab0935e49461223cfa79153239560a8f7fa6b29808d',
+ 'd879d2f090df76ad6bf4ca910f447c2a991065fb7d1881033f782567a1fca08c',
+ '3a25e51de5e148308996a3fd215c16361b58638a87e5d6e3f2061737ce72efc4',
+ '4f66f2373e879754b32c149eaf7ac7d6e37a113e8326ace5f36e4518f0842cad')))
+images={role:'asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/'+name+'@sha256:'+digests[role]
+        for role,name in packages.items()}
+def verify_risk():
+    assert sha(canonical(risk))==risk_pin and risk['buildId']==job and risk['approvalComment']=='7595948924'
+    assert set(risk['roles'])==set(images)
+    for role,image in images.items():
+        row=risk['roles'][role]
+        assert row['image']==image and all(hex64(row[k]) for k in
+            ('configSha256','correctedSbomSha256','grypeSha256','inventorySha256'))
+    expires=min(deadline,datetime.fromisoformat(risk['notAfter'].replace('Z','+00:00')))
+    report['riskExpiresAt']=expires.isoformat()
+    assert start<=now<expires
+    report['hashes']['approvedRiskEvidence']=risk_pin
+    report['matches']['fourExactImages']=True
+check('approvedRiskWindowAndPins',verify_risk)
+storage=check('retainedStorageEvidence',lambda:decode(saved('retainedStorageEvidence',r['EVIDENCE'])))
+admission=check('admissionDraft',lambda:decode(saved('admissionDraft',drafts/'admission-draft.json')))
+custody=check('custodyDraft',lambda:decode(saved('custodyDraft',drafts/'custody-draft.json')))
+isolation=check('storageIsolation',lambda:saved('storageIsolation',drafts/'storage-isolation-review.json'))
+isolation_pin='eedec83f80cef2f605956d053a97c0f2a03f951709f09af76b8e5305329a27ed'
+if isolation is None or sha(isolation)!=isolation_pin:
+    report['blocked']['storageIsolation']='RETAINED_REVIEW_PIN_REQUIRED'
+if custody is not None:
+    for label in ('authenticatedIdentities','authorization','audit','durableStop','cleanup','publisherGrant'):
+        def attach():
+            reference=Path(custody['evidenceFiles'][label])
+            raw=saved(label,reference)
+            assert sha(raw)==custody['evidenceSha256'][label]
+        check(label,attach)
+    report['matches']['publisherGrantReadbackPresent']=bool(custody.get('publisherGrantReadback'))
+if storage is not None:
+    for key,(bucket,_,_) in r['TARGETS'].items():
+        def etag():
+            policy=storage[key]
+            assert policy['resourceId']=='projects/_/buckets/'+bucket and policy['etag']
+            report['hashes'][key.lower()+'BeforeEtag']=sha(policy['etag'].encode())
+        check(key.lower()+'BeforeEtag',etag)
+if admission is not None and storage is not None:
+    def project():
+        assert admission['mode']=='apply' and admission['custodyPolicy']==r['COMMON_OPERATOR_POLICY']
+        assert admission['evidenceSha256']==report['hashes']['retainedStorageEvidence']
+        assert admission['storageIsolationSha256']==isolation_pin and isolation and sha(isolation)==isolation_pin
+        policies=r['render'](storage,admission)
+        report['hashes']['projectedStorageDelta']=sha(canonical(policies))
+        report['roleMode'],report['role']=admission['roleMode'],admission['role']
+    check('storageDelta',project)
+    def eligible_role():
+        inventory=decode(refs['storageRoleInventory'])
+        roles=inventory['roles']
+        assert isinstance(roles,list) and not inventory.get('nextPageToken')
+        candidates={row['name'] for row in roles if not row.get('deleted') and row.get('stage')!='DISABLED'
+                    and row.get('includedPermissions')==['storage.objects.create']}
+        if admission['roleMode']=='reuse':
+            assert admission['role'] in candidates
+        else:
+            assert admission['roleMode']=='create' and admission['role']==r['NEW_ROLE']
+            assert not candidates and admission['role'] not in {row['name'] for row in roles}
+            permission,=decode(refs['createRoleSupport'])
+            assert permission['name']=='storage.objects.create' and permission.get('customRolesSupportLevel','SUPPORTED')=='SUPPORTED'
+        report['matches']['minimumRoleInventory']=True
+    check('minimumRoleInventory',eligible_role)
+    def writer_binding():
+        assert refs.get('iamWriter') and re.fullmatch(r'[^@\s]+@[^@\s]+',admission['iamActor'])
+        report['matches']['iamWriterSelectedAndEvidenceAttached']=True
+    check('iamWriterBinding',writer_binding)
+runtime={
+ 'mediator':('oldx-c2-web-mediator','100779414920484819274'),
+ 'gateway':('oldx-c2-private-gateway','107238619872767759560'),
+ 'backend':('oldx-c2-product-backend','106984791114720194680'),
+ 'reader':('oldx-c2-kms-reader','107336955065718475994'),
+}
+if refs.get('configPayload'):
+    def config_bindings():
+        payload=decode(refs['configPayload'])
+        declaration=payload['configuration']
+        assert declaration['sourceRevision']==source and declaration['projectId']=='oldx-staging'
+        assert declaration['expiresAtMs']<=int(deadline.timestamp()*1000)
+        assert {role:value['image'] for role,value in declaration['roles'].items()}==images
+        for role,row in declaration['roles'].items():
+            principal,uid=runtime[role]
+            assert row['principal']==principal+'@oldx-staging.iam.gserviceaccount.com' and row['uid']==uid
+            attachments=row['attachments']
+            assert set(attachments)==({'config','trust','cursor'} if role=='backend' else {'config','trust'})
+            for purpose in ('config','trust'):
+                assert re.fullmatch(r'projects/(?:38472235077|oldx-staging)/secrets/oldx-step05-v2-'+purpose+
+                                    r'/versions/[1-9][0-9]{0,18}',attachments[purpose])
+            assert all(attachments[key]==declaration['roles']['backend']['attachments'][key] for key in ('config','trust'))
+            if role=='backend':
+                assert re.fullmatch(r'projects/(?:38472235077|oldx-staging)/secrets/oldx-step05-v2-cursor/versions/1',attachments['cursor'])
+        report['matches']['configImageAndNumericMountPins']=True
+    check('configImageAndNumericMountPins',config_bindings)
+    if refs.get('trustPayload'):
+        def trust_pin():
+            trust=refs['trustPayload'].decode('ascii').strip()
+            pem=decode(refs['configPayload'])['controllerPublicKeyPem'].encode('ascii')
+            assert hex64(trust) and len(pem)<=8192
+            der=subprocess.run(['/usr/bin/openssl','pkey','-pubin','-outform','DER'],input=pem,
+                               capture_output=True,check=True,timeout=10,
+                               env={'PATH':'/usr/bin:/bin','OPENSSL_CONF':'/dev/null','LC_ALL':'C'}).stdout
+            assert sha(der)==trust
+            report['matches']['trustPayloadMatchesControllerSpki']=True
+        check('trustPayloadMatchesControllerSpki',trust_pin)
+if refs.get('releaseContract'):
+    def release_bindings():
+        release=decode(refs['releaseContract'])
+        participating=('mediator','gateway','backend')
+        assert release['images']=={role:images[role] for role in participating}
+        assert release['principals']=={role:runtime[role][0]+'@oldx-staging.iam.gserviceaccount.com' for role in participating}
+        assert set(release['evidence'])=={'identity','iam','media','cleanup','security','rollback'}
+        assert all(hex64(value) for value in release['evidence'].values())
+        report['matches']['securityReceiptDirectlyPinsApprovedRisk']=release['evidence']['security']==risk_pin
+        report['matches']['threeRoleProductProjection']=True
+    check('threeRoleProductProjection',release_bindings)
+print(canonical(report).decode())
+PY
+```
+
+### Separate approval packets in execution order
+
+1. **Custody, private configuration and rollback readiness.** Review the one consolidated output. Name the existing effective authorized IAM writer, version writer, fixture producer and signing custodians. Review the exact effective Storage matrix, eligible role, audit/stop/cleanup evidence hashes, exact reserved scope, baseline revision/traffic/IAM and existing rollback mechanism. Finalize the private slots in the existing custody and admission drafts and the known image projection above. Hash the exact private payloads and contract once values are selected. Record future readbacks as pending. Hold if any authority, minimum-role decision, effective isolation or fallback target lacks evidence.
+2. **Exact temporary Publisher grant and two-bucket Storage IAM, with separately named rollback authority.** Approve the one verified owner caller, Publisher identity, exact policy-v3 delta and before ETag within the same bounded UTC window. Observe the actual positive permission check and after ETag, then attach the resulting `publisherGrant` and `publisherGrantReadback` to custody. The storage runner needs finalized `custodyReceipt`/`custodySha256`, current UTC, exact admission SHA-256, and a distinct `cloudMutationApprovalComment` before applying. It verifies both retained before ETags and uses the existing role decision and exact projected delta. Reserve the exact rollback operation and digest separately, and reconcile only observed writes and post-write ETags. A grant preview cannot satisfy the observed custody dependency. [Publisher policy packet](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7521828102)
+3. **Exact fixture, Config/Trust signing and version publication, and four private attachments.** After the applicable authority and isolation gates, approve create-only fixture publication against the retained WebP bytes, exact path and existing accountable actor if its exact generation is still missing. The rehearsal declaration needs the actual fixture generation, so do not finalize it from a projected upload. Record the exact controller declaration digest and Config/Trust payload hashes, signer custody and existing version writer. Separately authorize the exact secret version adds and exact four private candidate attachments, then verify returned versions, revisional digests, service UIDs, private routing, IAM, env, numeric mounts and 100%/0% traffic. The observation is signed only after the actual attachment readbacks. Use the existing fixed activation path and verify the signed bytes, create-only operation and returned generation. Only then bind the lifecycle envelope to the exact signed observation, declaration, policy/release, activation generation and bytes. The existing window and current approvals must cover the sequence. If insufficient time remains, keep HOLD and resolve the affected exact decision before retrying. [Existing execution and cleanup sequence](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7523553779)
+4. **One existing bounded private Product rehearsal and cleanup.** Approve only the exact run ID, two existing synthetic seller/buyer identities, one fixture/product, six sign attempts, 24 status reads, 20 requests and at most 20 minutes. Bind the same UTC bounds through custody and applicable runtime proofs. Require exact private client audience, six-stage seller/buyer path and negative checks, terminal ledger/durable stop, settlement and exact-generation and ETag-guarded cleanup. Preserve the old OFF baseline, permanent ledgers and attempt markers. Verify absence of the synthetic product, fixture and activation generation and temporary tags, plus restoration of IAM and traffic. End with G2/G4/G8 disposition. No replay of the completed historical health/cleanup work. Product and Production stay OFF.
+
 ## 10 Dec 2026 — four-image verification complete, exact residual disposition pending
 
 **Build `307d4787-218f-48cf-98bc-7ff693b52c44`. Product and Production OFF.** The owner reports completion under [approval 7595948924](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7595948924) and [verifier checkpoint 97eba43](https://github.com/yasminparmar087-ops/oldx-website/commit/97eba43a86156f7725c3868478d768c7a521c1ef). All four roles had empty preflight blockers, signed provenance PASS, default-OFF smoke PASS, complete inventory, SBOM and Grype evidence, matching retained Grype hashes and zero detected role-added native files. The owner reports identical finding multisets across the four images. Each image has 40 findings across 19 distinct CVEs, with 0 Critical, 10 High, 14 Medium, 5 Low and 11 Negligible. All counts and severities remain visible. The only reported image-acceptance blocker is `FINDINGS_REQUIRE_EXACT_DISPOSITION`. Preserve the completed journals and evidence.

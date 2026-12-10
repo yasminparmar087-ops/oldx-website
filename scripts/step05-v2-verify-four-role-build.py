@@ -29,6 +29,10 @@ ORDER = ('mediator', 'backend', 'reader', 'gateway')
 BASE_WHITEOUTS = ('nodejs/.wh..wh..opq',)
 RECOVERY = 'whiteout-recovery-7594520112'
 CONTINUATION = 'layer-continuation-7594843430'
+CONSOLIDATED = 'consolidated-local-7595402632'
+LAYER_CONTINUATION_PIN = 'de83eee53d790ddcc2e9a916c2886941f8d62c81ec5366097803f205f6475213'
+ETC_LOWER = (0,0,0o755,1796898463,{})
+ETC_FINAL = dict(zip(ORDER, ((97,1796916923),(97,1796916942),(96,1796916953),(96,1796916964))))
 PREVIOUS_RECOVERY_PIN = 'ca34ed5b0db2f764441e779183604ff85729aa973a8e89ddfb96b2db8125b21f'
 READER_MARKERS = {
     2:'app', 5:'app/features', 7:'app/features/marketplace', 10:'app/features/media',
@@ -137,7 +141,7 @@ def role_recipe(role):
 def directory_metadata(member):
     # Tar headers may carry permission bits with or without the directory type bit.
     return (member.uid,member.gid,member.mode & 0o7777,member.mtime,
-            {key:value for key,value in member.pax_headers.items() if key not in ('path','mtime','atime','ctime')})
+            {key:value for key,value in member.pax_headers.items() if key not in ('path','mtime')})
 
 
 def import_check_layer(config, argv):
@@ -220,7 +224,11 @@ def layer_inventory(path, count, config, decode, safe_path, app_files, role, obs
                         require(metadata[:3] == (0,0,0o755) and not metadata[4], 'ROOT_DIRECTORY_METADATA')
                         before = prior.get(key)
                         if key in prior:
-                            require(before == metadata, 'INHERITED_DIRECTORY_METADATA_CHANGED')
+                            observed_layer, observed_mtime = ETC_FINAL[role]
+                            exact_etc_mtime = (key == 'etc' and number == observed_layer
+                                               and before == ETC_LOWER
+                                               and metadata == (*ETC_LOWER[:3],observed_mtime,ETC_LOWER[4]))
+                            require(before == metadata or exact_etc_mtime, 'INHERITED_DIRECTORY_METADATA_CHANGED')
                         else:
                             require(not any(path.startswith(key+'/') for path in prior), 'ROOT_DIRECTORY_NOT_EMPTY')
                     outside_layers.append(number)
@@ -295,94 +303,209 @@ def inherited_inventory(files, base_files):
     require(all(files.get(path) == entry for path, entry in base_files.items()), 'BASE_FILES_CHANGED')
 
 
-def inventory_and_scan(role, reference, digest, manifest_raw, ctx, directory, *, retained_config=None):
-    h, p, v, c, reconciler = (ctx[k] for k in ('h','p','v','c','reconciler'))
-    save, decode, capture = h['save'], p['decode'], h['capture']
-    run, env = ctx['run'], ctx['env']
+def failure_label(error):
+    label = str(error)
+    return label if re.fullmatch('[A-Z][A-Z0-9_]{2,99}',label) else 'LOCAL_EVIDENCE_UNAVAILABLE'
+
+
+def checked_stage(blockers, name, operation):
+    try:
+        return operation()
+    except Exception as error:
+        blockers[name] = failure_label(error)
+        return None
+
+
+def verify_context_pin(request, role, app):
+    step = next(step for step in request['steps'] if step['id'] == 'v2-prepare-'+role)
+    expected, = re.findall(r"assert.equal\(hash\(bytes\),'([a-f0-9]{64})'\);",step['script'])
+    require(app.get('app/deployment/four-role/source-provenance.json') == ('sha256',expected),
+            'PACKAGED_CONTEXT_PIN')
+
+
+def verify_role_links(app):
+    for name,(kind,target) in app.items():
+        if kind != 'symlink':
+            continue
+        parent = list(PurePosixPath(name).parent.parts)
+        pending = target.split('/')
+        count = 0
+        require(target and not target.startswith('/'),'ROLE_LINK_ESCAPE')
+        while pending:
+            part,*pending = pending
+            if part in ('','.'):
+                continue
+            if part == '..':
+                require(len(parent)>1,'ROLE_LINK_ESCAPE')
+                parent.pop()
+                continue
+            parent.append(part)
+            entry = app.get('/'.join(parent))
+            if entry is not None and entry[0] == 'symlink':
+                count += 1
+                require(count<=40 and entry[1] and not entry[1].startswith('/'),'ROLE_LINK_ESCAPE_OR_CYCLE')
+                parent.pop()
+                pending = entry[1].split('/') + pending
+
+
+def verify_sbom_source(policy, verifier, scanner, sbom, record):
+    document = policy['decode'](sbom)
+    require(document['descriptor']['name']=='syft' and document['source']['type']=='image','SBOM_TOOL_OR_TYPE')
+    source = verifier['archive_scan_input'](policy,sbom,record['child'],record['configSha256'],
+                                             record,record['archiveSha256'])
+    scanner['verify_sbom'](sbom,source,'sha256:'+record['configSha256'])
+    return source
+
+
+def supplement(policy, verifier, sbom, base_proof, closure):
+    corrected, added = verifier['supplemented_scan_sbom'](
+        policy,sbom,{**base_proof,'sbomSha256':sha(sbom)},closure)
+    packages = policy['decode'](corrected)['artifacts']
+    for name,control in base_proof['packages'].items():
+        candidates = [row for row in packages if row['type']=='deb' and row['name']==name]
+        require(len(candidates)==1,'DEBIAN_PACKAGE_IDENTITY')
+        package, = candidates
+        metadata = package.get('metadata',{})
+        expected_paths = {row['path'] for row in base_proof['files'] if row['source']==name}
+        require(package['version']==control['version']
+                and all(metadata.get(key)==control[key] for key in ('architecture','source','sourceVersion'))
+                and expected_paths <= {row['path'] for row in metadata.get('files',[])},
+                'DEBIAN_PACKAGE_OWNERSHIP')
+    return corrected,added
+
+
+def verify_grype_result(h,p,sbom,raw,source,config_id,db,db_identity):
+    document, result = p['decode'](sbom), p['decode'](raw)
+    descriptor = result['descriptor']
+    settings = descriptor['configuration']
+    distro = document['distro']
+    require(descriptor['name']=='grype' and result['source']=={
+        'type':document['source']['type'],'target':document['source']['metadata']}
+        and result['distro']['name']==distro['id'] and result['distro']['version']==distro['versionID'],
+        'GRYPE_SOURCE_BINDING')
+    require(descriptor['db']['status']==db,'GRYPE_DB_CHANGED')
+    # Pin the four built-in kernel/header rules observed in the retained Grype output.
+    # Any actual ignored finding or extra filter in a derivative remains a HOLD.
+    defaults = '77b617909990589e01e465644fcf3a682e0ea89eaac0f3e69408a9a4808f79ac'
+    require(not result.get('ignoredMatches') and not any(settings[key] for key in
+        ('only-fixed','only-notfixed','ignore-wontfix','vex-documents','vex-add'))
+        and (settings['ignore']==[] or sha(encoded(settings['ignore']))==defaults),
+        'GRYPE_FINDINGS_FILTERED')
+    return h['scan_summary'](sbom,raw,source,'sha256:'+config_id,db_identity)
+
+
+def prepare_inventory(stack, role, reference, digest, manifest_raw, ctx, *, retained_config=None):
+    h, p, v, c = (ctx[k] for k in ('h','p','v','c'))
+    decode, capture = p['decode'], h['capture']
+    env = ctx['env']
     docker = [h['DOCKER']]
     manifest = decode(manifest_raw)
     descriptor = manifest['config']
     identity = c['local_image_identity'](decode(capture(docker+['image','inspect',reference], env)),
                                          reference, manifest_raw, decode)
-    with tempfile.TemporaryDirectory(prefix='oldx-pinned-scan-', dir='/var/tmp') as temp:
-        work = Path(temp)
-        user = ctx['user']
-        archive = work/'image.tar'
-        os.chown(work, 0, user.pw_gid)
-        work.chmod(0o710)
-        with archive.open('xb') as file:
-            result = subprocess.run(docker+['image','save',reference], env=env, stdout=file,
-                                    stderr=subprocess.DEVNULL, timeout=300, preexec_fn=h['limit_archive'])
-            require(result.returncode == 0, 'DIGEST_ARCHIVE_SAVE')
-        require(archive.stat().st_size <= h['ARCHIVE_LIMIT'], 'DIGEST_ARCHIVE_SIZE')
-        config_raw, archive_sha = v['archive_custody'](archive, descriptor['digest'][7:], decode)
-        require(len(config_raw) == descriptor['size'], 'CONFIG_DESCRIPTOR_SIZE')
+    work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix='oldx-pinned-scan-', dir='/var/tmp')))
+    user = ctx['user']
+    archive = work/'image.tar'
+    os.chown(work, 0, user.pw_gid)
+    work.chmod(0o710)
+    with archive.open('xb') as file:
+        result = subprocess.run(docker+['image','save',reference], env=env, stdout=file,
+                                stderr=subprocess.DEVNULL, timeout=300, preexec_fn=h['limit_archive'])
+        require(result.returncode == 0, 'DIGEST_ARCHIVE_SAVE')
+    require(archive.stat().st_size <= h['ARCHIVE_LIMIT'], 'DIGEST_ARCHIVE_SIZE')
+    config_raw, archive_sha = v['archive_custody'](archive, descriptor['digest'][7:], decode)
+    require(len(config_raw) == descriptor['size'], 'CONFIG_DESCRIPTOR_SIZE')
+    require(retained_config is None or config_raw == retained_config, 'RETAINED_CONFIG_CHANGED')
+    count = config_bindings(manifest, decode(config_raw), ctx['base_manifest'], ctx['base_config'], role)
+    files, whiteouts = ctx['reconciler']['image_files'](archive, decode, c['safe_path'])
+    base_files = ctx['base_files']
+    app = {path: entry for path, entry in files.items() if path not in base_files}
+    observations, blockers = {}, {}
+    checked_stage(blockers,'inherited',lambda:inherited_inventory(files,base_files))
+    checked_stage(blockers,'appScope',lambda:require(app and all(path.startswith('app/') for path in app),'ROLE_FILE_SCOPE'))
+    layers = checked_stage(blockers,'layers',lambda:layer_inventory(
+        archive,count,decode(config_raw),decode,c['safe_path'],app,role,observations))
+    if layers is not None:
+        native, markers, root_layers = layers
+        checked_stage(blockers,'whiteoutReplay',lambda:require(
+            whiteouts == [item['path'] for item in markers], 'WHITEOUT_REPLAY_DIVERGED'))
+    if all(path.startswith('app/') for path in app):
+        checked_stage(blockers,'links',lambda:verify_role_links(app))
+    checked_stage(blockers,'context',lambda:verify_context_pin(ctx['request'],role,app))
+    os.chown(archive, 0, user.pw_gid)
+    archive.chmod(0o440)
+    checked_stage(blockers,'scannerArchiveAccess',lambda:h['capture'](
+        ctx['run']+['/usr/bin/test','-r',str(archive)],ctx['scan_env'],15))
+    inventory = None if blockers else {'inheritedFiles':len(base_files),'layerWhiteouts':markers,
+        'rootDirectoryLayers':root_layers,'added':app,'nativeOrWasm':native,'archiveSha256':archive_sha}
+    return {'blockers':blockers,'observations':observations,'inventory':inventory,'app':app,'files':files,
+            'archive':archive,'config':config_raw,'identity':identity,'reference':reference,'digest':digest}
+
+
+def inventory_and_scan(role, reference, digest, manifest_raw, ctx, directory, *, retained_config=None):
+    with ExitStack() as stack:
+        prepared = prepare_inventory(stack,role,reference,digest,manifest_raw,ctx,retained_config=retained_config)
         if retained_config is None:
-            save(directory/'config.json', config_raw)
-        else:
-            require(config_raw == retained_config, 'RETAINED_CONFIG_CHANGED')
-        count = config_bindings(manifest, decode(config_raw), ctx['base_manifest'], ctx['base_config'], role)
-        files, whiteouts = reconciler['image_files'](archive, decode, c['safe_path'])
-        base_files = ctx['base_files']
-        inherited_inventory(files, base_files)
-        app = {path: entry for path, entry in files.items() if path not in base_files}
-        require(app and all(path.startswith('app/') for path in app), 'ROLE_FILE_SCOPE')
-        base_proof = ctx['base_proof']
-        observations = {}
-        try:
-            native,markers,root_layers = layer_inventory(
-                archive,count,decode(config_raw),decode,c['safe_path'],app,role,observations)
-        finally:
-            if observations:
-                save(directory/'root-layer-evidence.json',encoded(observations))
-        require(whiteouts == [item['path'] for item in markers], 'WHITEOUT_REPLAY_DIVERGED')
-        for path, (kind, value) in app.items():
-            if kind == 'symlink':
-                target = os.path.normpath(str(Path(path).parent / value))
-                require(target.startswith('app/') and not value.startswith('/'), 'ROLE_LINK_ESCAPE')
-        context_path = 'app/deployment/four-role/source-provenance.json'
-        role_step = next(step for step in ctx['request']['steps'] if step['id'] == 'v2-prepare-'+role)
-        context_sha, = re.findall(r"assert.equal\(hash\(bytes\),'([a-f0-9]{64})'\);", role_step['script'])
-        require(app.get(context_path) == ('sha256', context_sha), 'PACKAGED_CONTEXT_PIN')
-        save(directory/'file-inventory.json', encoded({'inheritedFiles': len(base_files),
-                                                        'layerWhiteouts': markers, 'rootDirectoryLayers': root_layers, 'added': app,
-                                                        'nativeOrWasm': native, 'archiveSha256': archive_sha}))
-        os.chown(archive, 0, user.pw_gid)
-        archive.chmod(0o440)
-        sbom = h['evidence_call'](run+[str(ctx['tools']/'syft'),'scan','--from','docker-archive',str(archive),
-                                     '--scope','squashed','-o','syft-json'], ctx['scan_env'], directory/'syft.json', 600)
-        require(len(sbom) <= LIMIT, 'SBOM_LIMIT')
-        config_id = descriptor['digest'][7:]
-        record = {'child':reference,'configSha256':config_id,'archiveSha256':archive_sha,
-                  'sourcePath':str(archive),'sbomSha256':sha(sbom)}
-        scan_source = v['archive_scan_input'](p, sbom, reference, config_id, record, archive_sha)
-        h['verify_sbom'](sbom, scan_source, descriptor['digest'])
-        ownership = {row['path'].lstrip('/'): (row['source'], base_files[row['path'].lstrip('/')])
-                     for row in base_proof['files']}
-        ownership.update({path: ('role-added', entry) for path, entry in app.items()})
-        c['reconcile'](files, ownership, decode(sbom))
-        corrected, added = v['supplemented_scan_sbom'](p, sbom, {**base_proof,'sbomSha256':sha(sbom)}, ctx['closure'])
-        grype_input = work/'sbom.json'
-        save(grype_input, corrected)
-        os.chown(grype_input, 0, user.pw_gid)
-        grype_input.chmod(0o440)
-        save(directory/'scanner-custody.json', encoded({**record,'grypeInputSbomSha256':sha(corrected),
-                                                       'supplementedDebianPackages':added}))
-        save(directory/'grype-input.json', corrected)
-        built = ctx['db_identity'][0]
-        require(0 <= (datetime.now(timezone.utc)-built).total_seconds() <= 172800, 'GRYPE_DB_EXPIRED')
-        grype = h['evidence_call'](run+[str(ctx['tools']/'grype'),'sbom:'+str(grype_input),'-o','json'],
-                                 ctx['scan_env'], directory/'grype.json', 600)
-        require(len(grype) <= LIMIT and grype_input.read_bytes() == corrected, 'GRYPE_INPUT_OR_LIMIT')
-        scan = h['scan_summary'](corrected, grype, scan_source, descriptor['digest'], ctx['db_identity'])
-        blockers = []
-        if any(scan['severity'].get(level,0) for level in ('Critical','High','Unknown')):
-            blockers.append('FINDINGS_REQUIRE_EXACT_DISPOSITION')
-        if native:
-            blockers.append('ROLE_NATIVE_INVENTORY_REVIEW_REQUIRED')
-        return {'digest':digest,'configDigest':descriptor['digest'],'signedProvenance':'PASS',
-                'workerDefaultOffSmoke':'PASS','localIdentity':identity,'nativeFiles':len(native),
-                'acceptanceBlockers':blockers, **scan}
+            ctx['h']['save'](directory/'config.json',prepared['config'])
+        return finish_inventory_and_scan(prepared,ctx,directory)
+
+
+def finish_inventory_and_scan(prepared, ctx, directory):
+    h,p,v,c = (ctx[key] for key in ('h','p','v','c'))
+    save,decode = h['save'],p['decode']
+    reference,digest,files,app,archive = (prepared[key] for key in ('reference','digest','files','app','archive'))
+    run, user, base_proof = ctx['run'],ctx['user'],ctx['base_proof']
+    work = archive.parent
+    if prepared['observations']:
+        save(directory/'root-layer-evidence.json',encoded(prepared['observations']))
+    if prepared['blockers']:
+        return {'digest':digest,'blockers':prepared['blockers']}
+    inventory = prepared['inventory']
+    save(directory/'file-inventory.json',encoded(inventory))
+    config_id = sha(prepared['config'])
+    archive_sha = inventory['archiveSha256']
+    native = inventory['nativeOrWasm']
+    identity = prepared['identity']
+    sbom = h['evidence_call'](run+[str(ctx['tools']/'syft'),'scan','--from','docker-archive',str(archive),
+                                 '--scope','squashed','-o','syft-json'], ctx['scan_env'], directory/'syft.json', 600)
+    require(len(sbom) <= LIMIT, 'SBOM_LIMIT')
+    record = {'child':reference,'configSha256':config_id,'archiveSha256':archive_sha,
+              'sourcePath':str(archive),'sbomSha256':sha(sbom)}
+    blockers = {}
+    scan_source = checked_stage(blockers,'sbomIdentity',lambda:verify_sbom_source(p,v,h,sbom,record))
+    ownership = {row['path'].lstrip('/'): (row['source'], files[row['path'].lstrip('/')])
+                 for row in base_proof['files']}
+    ownership.update({path: ('role-added', entry) for path, entry in app.items()})
+    checked_stage(blockers,'fileCoverage',lambda:c['reconcile'](files,ownership,decode(sbom)))
+    supplied = checked_stage(blockers,'packageCoverage',lambda:supplement(p,v,sbom,base_proof,ctx['closure']))
+    if blockers:
+        return {'digest':digest,'blockers':blockers}
+    corrected, added = supplied
+    save(directory/'sbom-verified.json',encoded(record))
+    grype_input = work/'sbom.json'
+    save(grype_input, corrected)
+    os.chown(grype_input, 0, user.pw_gid)
+    grype_input.chmod(0o440)
+    save(directory/'scanner-custody.json', encoded({**record,'grypeInputSbomSha256':sha(corrected),
+                                                   'supplementedDebianPackages':added}))
+    save(directory/'grype-input.json', corrected)
+    built = ctx['db_identity'][0]
+    require(0 <= (datetime.now(timezone.utc)-built).total_seconds() <= 172800, 'GRYPE_DB_EXPIRED')
+    h['capture'](run+['/usr/bin/test','-r',str(grype_input)],ctx['scan_env'],15)
+    grype = h['evidence_call'](run+[str(ctx['tools']/'grype'),'sbom:'+str(grype_input),'-o','json'],
+                             ctx['scan_env'], directory/'grype.json', 600)
+    require(len(grype) <= LIMIT and grype_input.read_bytes() == corrected, 'GRYPE_INPUT_OR_LIMIT')
+    scan = verify_grype_result(h,p,corrected,grype,scan_source,config_id,ctx['db'],ctx['db_identity'])
+    save(directory/'grype-verified.json',encoded({
+        'grypeSha256':sha(grype),'sbomSha256':sha(corrected),'dbSha256':sha(encoded(ctx['db']))}))
+    blockers = []
+    if any(scan['severity'].get(level,0) for level in ('Critical','High','Unknown')):
+        blockers.append('FINDINGS_REQUIRE_EXACT_DISPOSITION')
+    if native:
+        blockers.append('ROLE_NATIVE_INVENTORY_REVIEW_REQUIRED')
+    return {'digest':digest,'configDigest':'sha256:'+config_id,'signedProvenance':'PASS',
+            'workerDefaultOffSmoke':'PASS','localIdentity':identity,'nativeFiles':len(native),
+            'acceptanceBlockers':blockers, **scan}
 
 
 def approval_body(mechanism):
@@ -456,10 +579,10 @@ def recovery_inputs(context, signed):
     return rows,bindings
 
 
-def recover_local(context, signed):
+def recover_local(context, signed, approval_comment):
     h, decode = context['h'], context['p']['decode']
     save = h['save']
-    target = OUT/CONTINUATION
+    target = OUT/CONSOLIDATED
     require(not os.path.lexists(target), 'WHITEOUT_RECOVERY_ALREADY_CLAIMED')
     rows, bindings = recovery_inputs(context, signed)
     p = context['p']
@@ -477,37 +600,76 @@ def recover_local(context, signed):
     require(not any(os.path.lexists(consumed/role/file) for role in ORDER for file in
                 ('file-inventory.json','syft.json','grype-input.json','grype.json')), 'CONTINUATION_SCAN_SCOPE')
     bindings['consumedRecoverySummarySha256'] = sha(previous)
+    third = OUT/CONTINUATION
+    latest = p['bounded_read'](third/'summary.json',LIMIT,private=True)
+    require(decode(latest) == {'buildId':JOB,'requestSha256':REQUEST,'technicalReviewRequired':True,
+        'productEnabled':False,'productionEnabled':False,'roles':{
+            role:{'digest':digest,'hold':'INHERITED_DIRECTORY_METADATA_CHANGED'} for role,digest in RECOVERY_DIGESTS.items()
+        }},'EXACT_TIMESTAMP_CHECKPOINT')
+    require(decode(p['bounded_read'](third/'retained-evidence-bindings.json',LIMIT,private=True)) == {
+        'buildId':JOB,'requestSha256':REQUEST,'checkpoint':'7594843430',
+        'mechanismSha256':LAYER_CONTINUATION_PIN,**bindings,
+    },'TIMESTAMP_CHECKPOINT_RECEIPT')
+    bindings['timestampCheckpointSha256'] = sha(latest)
+    bindings['timestampEvidenceSha256'] = {}
+    for role in ORDER:
+        require(not any(os.path.lexists(third/role/file) for file in
+            ('file-inventory.json','syft.json','grype-input.json','grype.json')), 'TIMESTAMP_SCAN_SCOPE')
+        raw = p['bounded_read'](third/role/'root-layer-evidence.json',LIMIT,private=True)
+        evidence = decode(raw)['rootLayer']
+        layer,mtime = ETC_FINAL[role]
+        root = evidence['directories']
+        require(evidence['layer']==layer and set(root)==ROOT_DIRS
+                and evidence['lowerDirectories']['etc']==list(ETC_LOWER)
+                and root['etc']==[*ETC_LOWER[:3],mtime,{}]
+                and all(row[:3]==[0,0,0o755] and row[4]=={} for row in root.values())
+                and evidence['markers']=={name:[0,0,0o755,0,{}] for name in ROOT_OPAQUE},
+                'OWNER_TIMESTAMP_EVIDENCE_CHANGED')
+        bindings['timestampEvidenceSha256'][role] = sha(raw)
     with ExitStack() as stack:
-        scanning = scanner_context(stack,h,decode)
+        preflight = {}
+        scanning = checked_stage(preflight,'scanner',lambda:scanner_context(stack,h,decode))
         empty = stack.enter_context(tempfile.TemporaryDirectory(prefix='oldx-v2-role-local-',dir='/root'))
         env = {'HOME':'/root','PATH':'/usr/bin:/bin','LC_ALL':'C',
                'DOCKER_HOST':'unix:///var/run/docker.sock','DOCKER_CONFIG':empty}
-        context = {**scanning,**context,'env':env}
+        # A stale DB must not prevent local archive and overlay diagnostics.
+        # File readability uses only the existing account, independent of scanner tools.
+        user = pwd.getpwnam('bajuto-dev')
+        local = {'user':user,'run':['/usr/sbin/runuser','-u',user.pw_name,'--'],
+                 'scan_env':{'HOME':user.pw_dir,'PATH':'/usr/bin:/bin','LC_ALL':'C'}}
+        context = {**local,**(scanning or {}),**context,'env':env}
+        prepared, result = {}, {}
+        for role,(reference,digest,manifest,config) in rows.items():
+            blockers = {}
+            work = checked_stage(blockers,'archiveCustody',lambda:prepare_inventory(
+                stack,role,reference,digest,manifest,context,retained_config=config))
+            if work is not None:
+                prepared[role] = work
+                blockers.update(work['blockers'])
+            result[role] = {'digest':digest,'blockers':blockers}
+        print(json.dumps({'preflight':preflight,'roles':result},sort_keys=True),flush=True)
+        if preflight or not any(not row['blockers'] for row in result.values()):
+            return 1
         target.mkdir(mode=0o700)
         save(target/'retained-evidence-bindings.json',encoded({'buildId':JOB,'requestSha256':REQUEST,
-             'checkpoint':'7594843430','mechanismSha256':sha(Path(__file__).read_bytes()),**bindings}))
+             'checkpoint':'7595402632','recoveryApprovalComment':approval_comment,
+             'mechanismSha256':sha(Path(__file__).read_bytes()),**bindings}))
         parent = os.open(OUT,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         try:
             os.fsync(parent)
         finally:
             os.close(parent)
         save(target/'grype-db.json',encoded(scanning['db']))
-        result = {}
-        for role in ORDER:
-            reference,digest,manifest,config = rows[role]
+        for role,work in prepared.items():
             directory = target/role
             directory.mkdir(mode=0o700)
-            try:
-                result[role] = inventory_and_scan(role,reference,digest,manifest,context,directory,
-                                                  retained_config=config)
-            except Exception as error:
-                label = str(error)
-                result[role] = {'digest':digest,'hold':label if re.fullmatch('[A-Z][A-Z0-9_]{2,99}',label)
-                                else 'LOCAL_EVIDENCE_UNAVAILABLE'}
+            errors = {}
+            complete = checked_stage(errors,'scanPipeline',lambda:finish_inventory_and_scan(work,context,directory))
+            result[role] = complete if complete is not None else {'digest':work['digest'],'blockers':errors}
             print(json.dumps({'role':role,**result[role]},sort_keys=True),flush=True)
         save(target/'summary.json',encoded({'buildId':JOB,'requestSha256':REQUEST,'roles':result,
              'technicalReviewRequired':True,'productEnabled':False,'productionEnabled':False}))
-        return int(any('hold' in row or row.get('acceptanceBlockers') for row in result.values()))
+        return int(any('hold' in row or row.get('blockers') or row.get('acceptanceBlockers') for row in result.values()))
 
 
 def main(args):
@@ -515,9 +677,12 @@ def main(args):
     if args == ['--print-approval']:
         print(approval_body(mechanism))
         return 0
-    recovery = args == ['--continue-local-layers-7594843430']
-    require(os.geteuid() == 0 and not sys.flags.optimize and len(args) == 1
-            and (recovery or re.fullmatch(r'--approval-comment=[0-9]{10,16}', args[0])), 'OWNER_APPROVAL_REQUIRED')
+    recovery = (len(args)==2 and args[0]=='--continue-local-consolidated-7595402632'
+                and re.fullmatch(r'--local-approval-comment=[0-9]{10,16}',args[1])
+                and int(args[1].split('=',1)[1])>7595402632)
+    require(os.geteuid() == 0 and not sys.flags.optimize and (recovery
+            or (len(args)==1 and re.fullmatch(r'--approval-comment=[0-9]{10,16}',args[0]))),
+            'OWNER_APPROVAL_REQUIRED')
     os.umask(0o077)
     # Bootstrap the same pinned execution-guard primitives, without invoking its submission path.
     path = ROOT/'scripts/step05-v2-four-role-build-once.py'
@@ -554,7 +719,7 @@ def main(args):
                'base_manifest':base_manifest,'base_config':base_config,'base_proof':base_proof,
                'base_files':base_files,'closure':decode(closure_raw)}
     if recovery:
-        return recover_local(context, signed)
+        return recover_local(context, signed,args[1].split('=',1)[1])
     comment_id = args[0].split('=',1)[1]
     key = h['pinned'](h['KEY'], h['KEY_SHA'])
     require(not os.path.lexists(OUT), 'VERIFICATION_ALREADY_CLAIMED')
@@ -608,7 +773,7 @@ def main(args):
             print(json.dumps({'role':role,**result[role]},sort_keys=True),flush=True)
         save(OUT/'summary.json',encoded({'buildId':JOB,'requestSha256':REQUEST,'roles':result,
                                          'technicalReviewRequired':True,'productEnabled':False,'productionEnabled':False}))
-        return int(any('hold' in row or row.get('acceptanceBlockers') for row in result.values()))
+        return int(any('hold' in row or row.get('blockers') or row.get('acceptanceBlockers') for row in result.values()))
 
 
 if __name__ == '__main__':

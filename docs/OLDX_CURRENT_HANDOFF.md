@@ -1,5 +1,58 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — consolidated four-role local recovery after the /etc mtime HOLD
+
+**Four-image acceptance HOLD. Product and Production OFF.** Approval `7595402632` and the continuation under source `12554414a2d65336c2d7c9908083521165c2397c` are consumed. The owner reported four `INHERITED_DIRECTORY_METADATA_CHANGED` outcomes for Build `307d4787-218f-48cf-98bc-7ff693b52c44`. No scans ran in that continuation. Preserve the original verification, whiteout recovery and layer-continuation directories.
+
+The owner reported lower `/etc` metadata `[0,0,493,1796898463,{}]` for every role. Final `/etc` has the same UID, GID, permission bits and empty extended metadata, with these exact mtimes.
+
+| Role | Authenticated final layer index | Owner-observed /etc mtime |
+| --- | ---: | ---: |
+| Mediator | 97 | 1796916923 |
+| Backend | 97 | 1796916942 |
+| Reader | 96 | 1796916953 |
+| Gateway | 96 | 1796916964 |
+
+The source review matched the retained Base layer header for lower `/etc` and checked the pinned role Dockerfiles, whose last filesystem instruction is the network-disabled import guard. The root-private derivative receipts are available only on the owner host. Before the new claim, the continuation verifies their exact digests and checkpoint structure, confirms each reported root-layer observation, authenticates the live cached archives against retained manifests, config bytes and ordered DiffIDs, and checks the final layer against the pinned import-guard history. The exception is only that specific `/etc` mtime pair on each role's authenticated final layer. No `/etc` opacity, descendant deletion, ownership, permission, ACL, xattr, other captured directory metadata, inherited file or symlink change is allowed.
+
+### Consolidated verification and remaining blockers
+
+- Exact whiteout replay, root and recipe-derived application scope, directory metadata, inherited bytes, link resolution, native inventory and the packaged context hash all run before a scan. The prior lexical link test could miss an escape through a symlink component. The verifier now expands components, rejects cycles and escapes, and preserves inherited links. Independent safe checks are reported per role even if another role or the scanner preflight fails.
+- Archive authentication and nonroot read access precede Syft. Its advertised image and archive binding, complete immutable file reconciliation and locked Debian package identity/ownership are checked before Grype. SBOM source, file coverage and Debian metadata blockers are collected together when a bounded Syft output exists. A failed gate leaves the affected role unscanned by Grype. Verified SBOM and scan-stage hashes are retained with raw outputs for missing-only review.
+- Grype now binds its advertised image source and normalized Debian release to the exact corrected SBOM and compares the full actual database status against the preflight status. Unexpected filter configuration, ignored findings, source mismatches and invalid or stale DBs fail closed. The known pinned Grype kernel-header rules are bound to the retained scanner configuration. Findings and native content continue to require exact candidate disposition. The local preflight reuses the current database and performs no update.
+- The three new focused pipeline tests exercised all four role layer counts and reported timestamp pairs through real tar/DiffID, inventory, context, ownership and result verification, with Docker and scanner subprocesses mocked. The negative cases covered changed timestamps, root scope, chained links, simultaneous SBOM identity and coverage errors, stale DB, changed Grype target and High findings. An offline compatibility check against the already retained scanner bytes confirmed the corrected SBOM still serializes identically and all 40 original Base findings remain visible. No live derivative verification or scan ran here.
+
+### Exact owner approval and one coordinated local command
+
+Post this exact approval as a new owner comment in Issue #17. Use its ID in the local command. The owner confirms the comment before invoking the command. The launcher records the supplied ID without network access.
+
+```text
+APPROVE STEP05 ONE CONSOLIDATED LOCAL FOUR-ROLE RECOVERY
+previousApprovalComment=7595402632
+buildId=307d4787-218f-48cf-98bc-7ff693b52c44
+requestSha256=71f90d95348c3a8602ecafc015fadd5c7c269965c21953ed787a170619987434
+verifierSha256=b6261a7924b49d1c5368ac95fbe66cbb043a11d0e25c2cfa68e8a316504773d3
+mediator=sha256:f5eb64df488e4238220f4ab0935e49461223cfa79153239560a8f7fa6b29808d
+backend=sha256:3a25e51de5e148308996a3fd215c16361b58638a87e5d6e3f2061737ce72efc4
+reader=sha256:4f66f2373e879754b32c149eaf7ac7d6e37a113e8326ace5f36e4518f0842cad
+gateway=sha256:d879d2f090df76ad6bf4ca910f447c2a991065fb7d1881033f782567a1fca08c
+scope=one-local-cached-image-inventory-syft-and-grype-batch-private-default-off
+```
+
+Run from the existing packet checkout on the protected Ubuntu host. The preflight prepares all four cached archives and evaluates independent available blockers before claiming `consolidated-local-7595402632`. A global scanner blocker or four blocked images leaves the claim absent. If a claim is made, only the eligible roles proceed and the command writes successful stage evidence and all results to that child. Preserve any partial outcome and return only the sanitized summaries. The command has no submission, pull, cloud query, signing or deployment path.
+
+```bash
+sudo -- /usr/bin/python3 -IB -c '
+import hashlib, pathlib, re, sys
+path = pathlib.Path(sys.argv[1]).resolve(strict=True)
+raw = path.read_bytes()
+assert hashlib.sha256(raw).hexdigest() == "b6261a7924b49d1c5368ac95fbe66cbb043a11d0e25c2cfa68e8a316504773d3"
+assert re.fullmatch(r"[0-9]{10,16}", sys.argv[2])
+sys.argv = [str(path), "--continue-local-consolidated-7595402632", "--local-approval-comment=" + sys.argv[2]]
+exec(compile(raw, str(path), "exec"), {"__file__": str(path), "__name__": "__main__"})
+' "$PWD/scripts/step05-v2-verify-four-role-build.py" "${RECOVERY_APPROVAL_COMMENT_ID:?}"
+```
+
 ## 10 Dec 2026 — observed Reader markers and four-role local continuation
 
 **Four-image acceptance HOLD. Product and Production OFF.** Reader diagnostic complete for digest `sha256:4f66f2373e879754b32c149eaf7ac7d6e37a113e8326ace5f36e4518f0842cad`, archive SHA-256 `d47c34b0a7d017c160c1ccb6bcfd2e486ca27eaa3f5ef17ae2f374c6a1e3a2f2`. Reader has 97 layers, including the two inherited layers. The exact inherited marker is in layer 1. The 12 observed app opaque markers are at layers 2, 5, 7, 10, 11, 16, 17, 19, 22, 39, 90 and 93. They target directories in the frozen Reader COPY recipe and each is a zero-byte regular member with UID/GID 65532 and mode 0755. Layer 96 contains four root-owned directories, `dev`, `etc`, `proc` and `sys`, and three empty opaque markers under `dev`, `proc` and `sys`. The diagnostic reported zero Reader role-link exceptions. [Consumed four-role checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7594843430)

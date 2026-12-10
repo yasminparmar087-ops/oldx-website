@@ -1,5 +1,52 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — four-role Build accepted and new-image evidence handoff
+
+**Build `307d4787-218f-48cf-98bc-7ff693b52c44` accepted by the owner terminal. Terminal status and the four digests are pending. Product and Production OFF.** Preserve the consumed attempt journal at `/root/.local/state/oldx-step05-v2-617bd70c5bba-private-off-once`. The request remains `71f90d95348c3a8602ecafc015fadd5c7c269965c21953ed787a170619987434` and the application source remains `617bd70c5bba7253b76be041b27f18e31686d76c`. The accepted Base evidence and historical rollout receipts remain frozen. [Owner accepted checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7591294083)
+
+### Configuration fields that can be bound now
+
+Use the existing owner-private `custody-draft.json` and `admission-draft.json` in `bajuto-step05-admission-7527923608-5vio7dul` and the existing declaration schema. This checkout has no access to the owner-private files. The table fixes the known values for attachment in place. The [existing offline renderer and admission procedure](#bind-existing-evidence-offline) remain the owner-side route for the exact draft values and hashes.
+
+| Existing field | Binding |
+| --- | --- |
+| `configuration.sourceRevision` | `617bd70c5bba7253b76be041b27f18e31686d76c` from the consumed request. Bind each image by immutable digest only after verification. |
+| `configuration.roles.*.principal`, `uid` | Reuse the four existing retained runtime identities. The [declaration template](../deployment/four-role/runtime-config.example.json) carries the exact staging principal and numeric UID mapping. Keep the existing role service baseline and bind the actual candidate revisions, route origins and service UIDs once observed. |
+| `configuration.roles.*.attachments` | Reuse the existing project `38472235077` Config/Trust secret IDs for all four roles at `/run/oldx/config/runtime.json` and `/run/oldx/trust/controller-spki.sha256`. Backend alone keeps `projects/38472235077/secrets/oldx-step05-v2-cursor/versions/1` at `/run/oldx/cursor/cursor-key`. The nine access tuples are retained. Config/Trust still need actual authorized writer/custodian, signed bytes/SPKI and observed numeric versions. |
+| Storage and control custody | Preserve private staging buckets `oldx-staging-step05-v2-38472235077` and `oldx-staging-step05-fixtures-38472235077`, the retained Storage isolation SHA-256 `eedec83f80cef2f605956d053a97c0f2a03f951709f09af76b8e5305329a27ed`, the two ETags, the existing media scan, identities and authorization. Attach exact private `audit`, `durableStop` and `cleanup` records using the existing path/hash fields. Confirm the actual existing IAM writer and eligible minimal role from retained inventory before rendering the exact delta. |
+
+Keep run-specific release and policy digests, observed activation and fixture generations, Publisher grant/readback and the start/expiry pending their actual reviewed values. Preserve the two-actor, one product/photo, 20-minute, 20-request, six-sign and 24-status-read limits. Offline preparation confers no configuration, IAM, publication or rehearsal authority.
+
+### One new-image verification batch
+
+This requires a new owner approval for read-only collection and four local scans. Use the following exact text in Issue #17 after confirming that the managed Build has reached terminal SUCCESS. A WORKING or failed Build stops before a verification directory is created, image downloads begin or scans run.
+
+```text
+APPROVE STEP05 VERIFY FOUR NEW PRIVATE OFF IMAGES
+buildId=307d4787-218f-48cf-98bc-7ff693b52c44
+requestSha256=71f90d95348c3a8602ecafc015fadd5c7c269965c21953ed787a170619987434
+verifierSha256=8981ab0e8fee2f35f1f8aa9586f2808b0355a30f64a337a857b095b504dd5f14
+oneExactBuildReadFourDigestEvidenceCollectionsAndScans=true
+```
+
+Run from this packet checkout on the protected owner Ubuntu host with `VERIFICATION_APPROVAL_COMMENT_ID` set to the exact new comment. The launcher reads one exact terminal Build, validates the consumed request and discovers the four immutable child digests from the result. It then checks tag mappings, raw manifests/configs, Google-signed subjects and the exact recipe/source for all four. It reuses the signed worker import/package-tree and nonroot default-OFF smoke results, and checks the final config, unchanged ordered Base layers and inherited files to carry the Base linkage and TLS configuration evidence forward. Added role files are limited to `/app` and inventoried for native binaries and WebAssembly. Root Docker is used only for exact-digest local image custody. Pinned Syft and Grype run as the existing nonroot user against authenticated archives and corrected SBOMs. The existing Grype database must be valid and at most 48 hours old. A stale database stops before scans.
+
+The command verifies file coverage, supplements inherited Debian ownership from the frozen Base reconciliation, and scans each corrected SBOM once. Raw findings stay in the private journal, including High, Critical and unknown severities. Any such findings or discovered role-native content require candidate-specific review. The Base scope extension confers no new-image security disposition. Keep every partial role receipt if a check fails and reconcile only the missing stage. Share sanitized summaries and evidence hashes only.
+
+```bash
+sudo -- /usr/bin/python3 -IB -c '
+import hashlib, pathlib, re, sys
+path = pathlib.Path(sys.argv[1]).resolve(strict=True)
+raw = path.read_bytes()
+assert hashlib.sha256(raw).hexdigest() == "8981ab0e8fee2f35f1f8aa9586f2808b0355a30f64a337a857b095b504dd5f14"
+assert re.fullmatch(r"[0-9]{10,16}", sys.argv[2])
+sys.argv = [str(path), "--approval-comment=" + sys.argv[2]]
+exec(compile(raw, str(path), "exec"), {"__file__": str(path), "__name__": "__main__"})
+' "$PWD/scripts/step05-v2-verify-four-role-build.py" "${VERIFICATION_APPROVAL_COMMENT_ID:?}"
+```
+
+The focused offline check covered terminal status, four distinct digest outputs, inherited layer and runtime configuration drift, and native ELF detection without filename hints. Live Build reads, scans and configuration writes were outside this batch.
+
 ## 10 Dec 2026 — Base evidence frozen and exact four-role execution approval
 
 **Final Base scoped acceptance complete. Four-role submission HOLD for exact owner approval. Product and Production OFF.** The owner reported terminal receipt verification under the evidence and packet-preparation scope. Its exclusive expiry is `2026-12-11T14:34:35Z`. Preserve the signed receipt, owner record, all three consumed build journals, both audit outcomes as `UNATTRIBUTED`, and all 40 unchanged findings. The execution guard compares only frozen byte identities. It does not run Base verification, signing, scans, audit reads, compilation or pulls from the owner host. [Owner checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7590962777)

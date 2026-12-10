@@ -1,5 +1,125 @@
 # OLDX — Current Chat Handoff / Start Here
 
+## 10 Dec 2026 — consumed whiteout recovery, Reader diagnostic only
+
+**Four-image acceptance HOLD. Product and Production OFF.** All four roles passed the 30 inherited file/hash and symlink comparisons before `UNEXPECTED_WHITEOUT_SEQUENCE`. Neither the marker names nor their layer placement has been observed from the owner-local derivatives. The Docker socket and root-private journal deny access from this workspace. The earlier inherited-only assumption is incomplete. The verifier and all consumed markers remain unchanged. [Owner checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7594843430)
+
+### One local owner diagnostic
+
+Run from the packet checkout on the protected Ubuntu host. This uses only the exact existing Reader digest. It checks the consumed checkpoint and retained Reader manifest/config, inspects the local image, saves one temporary archive, and authenticates its config bytes and ordered DiffIDs before reading layer headers. The two frozen Base descriptor digests and DiffIDs classify the inherited prefix without opening or re-verifying the Base archive. The output reports the marker path, affected path/scope, tar type, size and layer for every marker, plus role-layer path and metadata exceptions. It prints no ordinary file contents. Return the resulting JSON only. No scans, credentials, network calls, pulls, writes to evidence directories or new claim.
+
+```bash
+sudo -- /usr/bin/python3 -IB - "$PWD/scripts/step05-v2-verify-four-role-build.py" <<'PY'
+import gzip, hashlib, json, os, stat, subprocess, sys, tarfile, tempfile
+from pathlib import Path, PurePosixPath
+
+os.umask(0o077)
+assert os.geteuid() == 0 and not sys.flags.optimize
+
+def pinned(path, expected):
+    raw = path.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == expected
+    namespace = {'__file__': str(path), '__name__': 'step05_local_diagnostic'}
+    exec(compile(raw, str(path), 'exec'), namespace)
+    return namespace
+
+path = Path(sys.argv[1]).resolve(strict=True)
+v = pinned(path, 'ca34ed5b0db2f764441e779183604ff85729aa973a8e89ddfb96b2db8125b21f')
+scripts = path.parent
+c = pinned(scripts/'step05-v2-collect-final-base.py', v['PINS']['step05-v2-collect-final-base.py'])
+base = pinned(scripts/'step05-v2-verify-built-base.py', v['PINS']['step05-v2-verify-built-base.py'])
+p = pinned(scripts/'step05-a3v-managed-provenance.py', base['REUSE_PIN'])
+h = pinned(scripts/'step05-a3v-post-build.py', base['SCANNER_CUSTODY_PIN'])
+role, digest = 'reader', v['RECOVERY_DIGESTS']['reader']
+out = v['OUT']
+read = lambda path: p['bounded_read'](path, 256*1024, private=True)
+decode = p['decode']
+summary = decode(read(out/v['RECOVERY']/'summary.json'))
+assert summary['buildId'] == v['JOB'] and summary['requestSha256'] == v['REQUEST']
+assert summary['roles'] == {name:{'digest':value,'hold':'UNEXPECTED_WHITEOUT_SEQUENCE'}
+                            for name,value in v['RECOVERY_DIGESTS'].items()}
+for directory in (out,out/role,out/v['RECOVERY'],out/v['RECOVERY']/role):
+    info = directory.lstat()
+    assert info.st_uid == 0 and stat.S_ISDIR(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o700
+assert not any(os.path.lexists(out/v['RECOVERY']/role/name) for name in ('syft.json','grype.json'))
+manifest_raw = read(out/role/'manifest.json')
+config_raw = read(out/role/'config.json')
+assert 'sha256:' + v['sha'](manifest_raw) == digest
+manifest, config = decode(manifest_raw), decode(config_raw)
+config_id = v['sha'](config_raw)
+assert manifest['config']['digest'] == 'sha256:'+config_id and manifest['config']['size'] == len(config_raw)
+diffids = config['rootfs']['diff_ids']
+assert 2 < len(diffids) == len(manifest['layers']) <= 128
+assert [item['digest'] for item in manifest['layers'][:2]] == [
+    'sha256:c7d616c98225baf2a2cb8dc55084e0fbb5fe4160b018bfa5808dd74c7ae9133c',
+    'sha256:4d4858c00f8325dca7b11a062fdec3cc54f31ab51ee3b63fb32f8af7b3448c17']
+assert diffids[:2] == [
+    'sha256:30bcc6c2f2924a39ea852ebe07fb5fd137cbe81afe87ee1e5b369d31ed02b497',
+    'sha256:6ecc5910672c7de68c218327aabc6506ab3c2f03bfaef2ae091a18f916080247']
+reference = ('asia-south1-docker.pkg.dev/oldx-staging/oldx-staging-images/oldx-c2-kms-reader@'+digest)
+docker = ['/usr/bin/docker','--host=unix:///var/run/docker.sock']
+with tempfile.TemporaryDirectory(prefix='oldx-reader-whiteouts-',dir='/var/tmp') as work:
+    env = {'PATH':'/usr/bin:/bin','HOME':'/root','DOCKER_CONFIG':work,'LC_ALL':'C'}
+    inspected = h['capture'](docker+['image','inspect',reference],env,20)
+    c['local_image_identity'](decode(inspected),reference,manifest_raw,decode)
+    image = Path(work)/'reader.tar'
+    with image.open('xb') as file:
+        result = subprocess.run(docker+['image','save',reference],env=env,
+                                stdin=subprocess.DEVNULL,stdout=file,stderr=subprocess.DEVNULL,
+                                timeout=300,preexec_fn=h['limit_archive'])
+        assert result.returncode == 0
+    authenticated_config, archive_sha = base['archive_custody'](image,config_id,decode)
+    assert authenticated_config == config_raw
+    layers = []
+    with tarfile.open(image,'r') as archive:
+        with archive.extractfile('manifest.json') as stream:
+            item, = decode(stream.read())
+        for number, layer in enumerate(item['Layers']):
+            record = {'index':number,'scope':'inherited-base' if number < 2 else 'role-added',
+                      'diffId':diffids[number],'whiteouts':[],'outsideApp':[],'outsideAppCount':0,
+                      'roleLinkExceptions':[],'roleLinkExceptionCount':0}
+            with archive.extractfile(layer) as raw:
+                compressed = raw.read(2) == b'\x1f\x8b'
+                raw.seek(0)
+                with (gzip.GzipFile(fileobj=raw) if compressed else raw) as stream:
+                    with tarfile.open(fileobj=stream,mode='r|') as members:
+                        for member in members:
+                            name = c['safe_path'](member.name)
+                            assert len(name) <= 1024
+                            entry = {'path':name,'type':member.type.hex(),'size':member.size,
+                                     'uid':member.uid,'gid':member.gid,'mode':oct(member.mode)}
+                            pos = PurePosixPath(name)
+                            if pos.name.startswith('.wh.'):
+                                opaque = pos.name == '.wh..wh..opq'
+                                affected = pos.parent if opaque else pos.parent/pos.name[4:]
+                                target = '/' if str(affected) == '.' else '/'+str(affected)
+                                record['whiteouts'].append({**entry,'opaque':opaque,'target':target,
+                                                           'targetInApp':target=='/app' or target.startswith('/app/')})
+                                assert len(record['whiteouts']) <= 128
+                            if number >= 2:
+                                if not (name.startswith('app/') or (name=='app' and member.isdir())):
+                                    record['outsideAppCount'] += 1
+                                    if len(record['outsideApp']) < 16:
+                                        record['outsideApp'].append(entry)
+                                if member.issym() or member.islnk():
+                                    resolved = os.path.normpath(str(pos.parent/member.linkname))
+                                    if member.islnk() or member.linkname.startswith('/') or not resolved.startswith('app/'):
+                                        record['roleLinkExceptionCount'] += 1
+                                        if len(record['roleLinkExceptions']) < 16:
+                                            record['roleLinkExceptions'].append(entry)
+            if record['whiteouts'] or record['outsideAppCount'] or record['roleLinkExceptionCount']:
+                layers.append(record)
+    print(json.dumps({'role':role,'digest':digest,'archiveSha256':archive_sha,
+                     'layerCount':len(diffids),'inheritedLayerCount':2,'layers':layers},sort_keys=True))
+PY
+```
+
+### Remaining stages reviewed together
+
+- **Layer scope, links and native inventory.** The current gate checks every role-layer entry, including directories, for confinement to `/app`. The diagnostic lists the entries that would stop that gate and surfaces hardlinks and symlinks requiring review. Preserve the inherited equality check. Any opaque marker requires examination of the exact target and the lower-layer descendants it can hide. A Reader result provides evidence for Reader only.
+- **Packaged context and SBOM.** The frozen role context pin comes from the signed request. The scanner then needs nonroot access to the authenticated local archive, verified Syft archive identity, and one matching SHA-256 for every immutable regular file. Locked Debian package supplementation uses the frozen file ownership, then Grype consumes those exact corrected bytes.
+- **Scan and disposition.** Existing pinned scanner tools and a valid DB within 48 hours remain required. The prior recovery reached the marker check after its scanner/DB preflight; it produced no Syft or Grype results. There is no actual derivative SBOM or scan evidence with which to confirm a downstream defect. No additional path, catalog or scan changes were made. Preserve all findings and exact candidate review gates.
+
 ## 10 Dec 2026 — inherited Base whiteout corrected, local recovery ready
 
 **Build `307d4787-218f-48cf-98bc-7ff693b52c44`. Four-image acceptance HOLD. Product and Production OFF.** The owner reported all four exact digests reached `BASE_FILES_CHANGED` after manifest, Google provenance, archive/config and ordered Base-prefix checks. All four stopped before Syft or Grype. Keep the consumed approval, original root-private directory and all partial evidence intact. [Owner checkpoint](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7594520112)

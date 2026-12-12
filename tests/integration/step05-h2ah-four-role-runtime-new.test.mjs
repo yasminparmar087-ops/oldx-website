@@ -316,3 +316,25 @@ test('NEW H2AH Mediator never treats forwarded IAM header as Firebase actor or s
  assert.equal((await f.counts()).calls,0);assert.equal(f.signs,0);
  }finally{await f.close();}
 });
+
+test('conflicting rehearsal project selectors stop every role before private I/O', async () => {
+  const project = ROLES.gateway.principal.split('@')[1].split('.')[0];
+  const base = {
+    OLDX_H2AH_PRIVATE_REHEARSAL: 'true', OLDX_H2AH_ENABLED: 'true',
+    OLDX_FIREBASE_ENV: 'staging', OLDX_FIREBASE_PROJECT_ID: project,
+    GOOGLE_CLOUD_PROJECT: project, GCLOUD_PROJECT: project,
+  };
+  for (const role of ['mediator', 'gateway', 'backend', 'reader']) {
+    for (const key of ['GOOGLE_CLOUD_PROJECT', 'GCLOUD_PROJECT', 'OLDX_FIREBASE_PROJECT_ID']) {
+      const calls = [];
+      const runtime = await bootstrapFourRole(role, {
+        env: { ...base, [key]: 'different-synthetic-project' },
+        read: async () => { calls.push('mount'); throw Error('unexpected mount read'); },
+        transport: async () => { calls.push('network'); throw Error('unexpected transport'); },
+      });
+      assert.deepEqual(calls, [], role + '/' + key);
+      assert.equal(runtime.ready, false);
+      assert.equal((await runtime.fetch()).status, 503);
+    }
+  }
+});

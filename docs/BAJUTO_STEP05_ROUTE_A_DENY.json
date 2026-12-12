@@ -1,0 +1,215 @@
+{
+  "attachmentPoint": "cloudresourcemanager.googleapis.com/projects/38472235077",
+  "executable": false,
+  "historicalRun": "b7522402129",
+  "kind": "denypolicies",
+  "mode": "REVIEW_ONLY",
+  "principalAliases": {
+    "backend": "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-product-backend@oldx-staging.iam.gserviceaccount.com",
+    "client": "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-step05-v2-client@oldx-staging.iam.gserviceaccount.com",
+    "customReader": "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-product-read-staging@oldx-staging.iam.gserviceaccount.com",
+    "gateway": "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-private-gateway@oldx-staging.iam.gserviceaccount.com",
+    "legacyBuilder": "principal://iam.googleapis.com/projects/-/serviceAccounts/38472235077@cloudbuild.gserviceaccount.com",
+    "mediator": "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-web-mediator@oldx-staging.iam.gserviceaccount.com",
+    "publisher": "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-step05-v2-publisher@oldx-staging.iam.gserviceaccount.com",
+    "reader": "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-kms-reader@oldx-staging.iam.gserviceaccount.com",
+    "secondary": "principal://iam.googleapis.com/projects/-/serviceAccounts/<SECONDARY_EMAIL>"
+  },
+  "projectTagKey": "step05-boundary",
+  "tagTargets": {
+    "activation": [
+      "oldx-staging-step05-v2-38472235077"
+    ],
+    "fixture": [
+      "oldx-staging-step05-fixtures-38472235077"
+    ],
+    "locked": {
+      "accounts": [
+        "backend",
+        "gateway",
+        "mediator",
+        "reader",
+        "client",
+        "secondary"
+      ],
+      "services": [
+        "backend",
+        "gateway",
+        "mediator",
+        "reader",
+        "otherGateway"
+      ]
+    },
+    "publisher": [
+      "publisher"
+    ]
+  },
+  "templateRules": [
+    {
+      "denyRule": {
+        "denialCondition": {
+          "expression": "resource.matchTagId('tagKeys/<KEY>', 'tagValues/<ACTIVATION>') || resource.matchTagId('tagKeys/<KEY>', 'tagValues/<FIXTURE>')",
+          "title": "closed verbs"
+        },
+        "deniedPermissions": [
+          "storage.googleapis.com/objects.list",
+          "storage.googleapis.com/objects.update",
+          "storage.googleapis.com/objects.delete"
+        ],
+        "deniedPrincipals": [
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-product-backend@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-step05-v2-client@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-product-read-staging@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-private-gateway@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/38472235077@cloudbuild.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-web-mediator@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-step05-v2-publisher@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-kms-reader@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/<SECONDARY_EMAIL>"
+        ]
+      }
+    },
+    {
+      "denyRule": {
+        "denialCondition": {
+          "expression": "resource.matchTagId('tagKeys/<KEY>', 'tagValues/<ACTIVATION>') || resource.matchTagId('tagKeys/<KEY>', 'tagValues/<FIXTURE>')",
+          "title": "nonwriters"
+        },
+        "deniedPermissions": [
+          "storage.googleapis.com/objects.create"
+        ],
+        "deniedPrincipals": [
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-product-backend@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-step05-v2-client@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-product-read-staging@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-private-gateway@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/38472235077@cloudbuild.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-web-mediator@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-kms-reader@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/<SECONDARY_EMAIL>"
+        ]
+      }
+    },
+    {
+      "denyRule": {
+        "denialCondition": {
+          "expression": "resource.matchTagId('tagKeys/<KEY>', 'tagValues/<ACTIVATION>')",
+          "title": "activation nonreaders"
+        },
+        "deniedPermissions": [
+          "storage.googleapis.com/objects.get"
+        ],
+        "deniedPrincipals": [
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-step05-v2-client@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-product-read-staging@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/38472235077@cloudbuild.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-step05-v2-publisher@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/<SECONDARY_EMAIL>"
+        ]
+      }
+    },
+    {
+      "denyRule": {
+        "denialCondition": {
+          "expression": "resource.matchTagId('tagKeys/<KEY>', 'tagValues/<FIXTURE>')",
+          "title": "fixture nonreaders"
+        },
+        "deniedPermissions": [
+          "storage.googleapis.com/objects.get"
+        ],
+        "deniedPrincipals": [
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-step05-v2-client@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-product-read-staging@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-private-gateway@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/38472235077@cloudbuild.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-web-mediator@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-step05-v2-publisher@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/oldx-c2-kms-reader@oldx-staging.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/-/serviceAccounts/<SECONDARY_EMAIL>"
+        ]
+      }
+    },
+    {
+      "denyRule": {
+        "denialCondition": {
+          "expression": "resource.matchTagId('tagKeys/<KEY>', 'tagValues/<LOCKED>') || resource.matchTagId('tagKeys/<KEY>', 'tagValues/<PUBLISHER>')",
+          "title": "freeze attachment signing and policy"
+        },
+        "deniedPermissions": [
+          "iam.googleapis.com/serviceAccounts.actAs",
+          "iam.googleapis.com/serviceAccounts.getOpenIdToken",
+          "iam.googleapis.com/serviceAccounts.implicitDelegation",
+          "iam.googleapis.com/serviceAccounts.signBlob",
+          "iam.googleapis.com/serviceAccounts.signJwt",
+          "iam.googleapis.com/serviceAccounts.setIamPolicy"
+        ],
+        "deniedPrincipals": [
+          "principalSet://goog/public:all"
+        ],
+        "exceptionPrincipals": [
+          "principalSet://cloudresourcemanager.googleapis.com/projects/38472235077/type/ServiceAgent"
+        ]
+      }
+    },
+    {
+      "denyRule": {
+        "denialCondition": {
+          "expression": "resource.matchTagId('tagKeys/<KEY>', 'tagValues/<LOCKED>')",
+          "title": "no runtime impersonation"
+        },
+        "deniedPermissions": [
+          "iam.googleapis.com/serviceAccounts.getAccessToken"
+        ],
+        "deniedPrincipals": [
+          "principalSet://goog/public:all"
+        ],
+        "exceptionPrincipals": [
+          "principalSet://cloudresourcemanager.googleapis.com/projects/38472235077/type/ServiceAgent"
+        ]
+      }
+    },
+    {
+      "denyRule": {
+        "denialCondition": {
+          "expression": "resource.matchTagId('tagKeys/<KEY>', 'tagValues/<PUBLISHER>')",
+          "title": "publisher token only"
+        },
+        "deniedPermissions": [
+          "iam.googleapis.com/serviceAccounts.getAccessToken"
+        ],
+        "deniedPrincipals": [
+          "principalSet://goog/public:all"
+        ],
+        "exceptionPrincipals": [
+          "principalSet://cloudresourcemanager.googleapis.com/projects/38472235077/type/ServiceAgent",
+          "<EXACT_APPROVED_OPERATOR_PRINCIPAL_URI>"
+        ]
+      }
+    },
+    {
+      "denyRule": {
+        "denialCondition": {
+          "expression": "resource.matchTagId('tagKeys/<KEY>', 'tagValues/<LOCKED>')",
+          "title": "freeze service selection"
+        },
+        "deniedPermissions": [
+          "run.googleapis.com/services.update",
+          "run.googleapis.com/services.setIamPolicy",
+          "run.googleapis.com/services.delete"
+        ],
+        "deniedPrincipals": [
+          "principalSet://goog/public:all"
+        ],
+        "exceptionPrincipals": [
+          "principalSet://cloudresourcemanager.googleapis.com/projects/38472235077/type/ServiceAgent"
+        ]
+      }
+    }
+  ],
+  "unresolved": [
+    "permanent IDs and authority",
+    "service agents and selectors",
+    "credential drain",
+    "replacement run and enforcement"
+  ]
+}

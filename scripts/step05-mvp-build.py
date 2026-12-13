@@ -1,0 +1,792 @@
+"""Owner WSL. One synthetic build, no deployment. A consumed attempt can only recover."""
+from copy import deepcopy
+from datetime import datetime,timedelta
+import fcntl
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.parse import quote
+
+HERE=Path(__file__).resolve()
+m=runpy.run_path(str(HERE.with_name('step05-mvp-build-preflight.py')))
+p=m['packet']
+b,sdk,proof=m['b'],m['sdk'],m['proof']
+need,now,save,read,digest,sha=[m[k] for k in ('need','now','save','read','digest','sha')]
+P,N,SA,REPO,BUCKET=[p[k] for k in ('P','N','SA','REPO','BUCKET')]
+AR='https://artifactregistry.googleapis.com/v1/'+p['LOCATION']+'/repositories/'+REPO
+IAM='https://iam.googleapis.com/v1/'+p['PROJECT']
+ACCOUNT=IAM+'/serviceAccounts/'+SA
+STORAGE=b['STORE']+'/'+BUCKET
+BUILD='https://cloudbuild.googleapis.com/v1/'+p['LOCATION']+'/builds'
+CRM=sdk['CRM']
+TOOLS=Path.home()/'step05-setup-7667499077/scripts/gcrane'
+NAME='build-7674783913'
+MIN=timedelta(minutes=1)
+ENDSTATES={'SUCCESS','FAILURE','INTERNAL_ERROR','TIMEOUT','CANCELLED','EXPIRED'}
+instant=lambda s:datetime.fromisoformat(s.replace('Z','+00:00'))
+
+
+def deadlines(start,doc):
+    # The existing audit authority must be handed over before it ends.
+    need(start<m['RECOVER'],'AUDIT_HANDOFF_EXPIRED')
+    end=start+180*MIN
+    recovery=start+300*MIN
+    need(recovery<min(instant(doc['expiry']),instant(doc['risk']['exclusiveEnd']),sdk['TRIAL_STOP']),
+         'EVIDENCE_OR_RECOVERY_EXPIRES')
+    return end,recovery
+
+
+def grant_plan(doc,start,end):
+    start=start.replace(microsecond=0)
+    expiry=min(start+110*MIN,end)
+    need(expiry-start>=100*MIN,'INSUFFICIENT_GRANT_LIFETIME')
+    stamp=lambda t:t.isoformat().replace('+00:00','Z')
+    rows=deepcopy(doc['grants'])
+    for row in rows:
+        binding=row['addOnly']
+        cond=binding['condition']
+        suffix=cond['expression'].split(' && resource.name',1)
+        cond['expression']='request.time >= timestamp("'+stamp(start)+'") && request.time < timestamp("'+stamp(expiry)+'")'
+        if len(suffix)==2:
+            cond['expression']+=' && resource.name'+suffix[1]
+        need(binding['members']==[p['MEMBER']],'BUILDER_ONLY')
+    return dict(doc,grants=rows),start,expiry
+
+
+def executable(root):
+    return root/'bin/gcloud'
+
+
+def verify_host(directory=None):
+    # Run only the pinned offline verifier as an unprivileged user, without the SDK environment.
+    user=pwd.getpwnam('bajuto-dev') if os.getuid()==0 else pwd.getpwuid(os.getuid())
+    with tempfile.TemporaryDirectory(prefix='step05-proof-',dir='/var/tmp') as tmp:
+        root=Path(tmp)
+        script=root/'scripts'
+        script.mkdir()
+        for f in ('step05-mvp-provenance.py','step05-a3v-managed-provenance.py','step05-a4c-four-signed-provenance.py'):
+            shutil.copyfile(HERE.with_name(f),script/f)
+        key=Path('deployment/four-role/a3v-google-hosted-worker-v1.pem')
+        (root/key.parent).mkdir(parents=True)
+        shutil.copyfile(HERE.parents[1]/key,root/key)
+        cmd=['/usr/bin/python3','-IB']
+        if directory is None:
+            cmd+=['-c',"import runpy;runpy.run_path('scripts/step05-mvp-provenance.py')['load']()"]
+        else:
+            items=['packet.json','source.tgz','intent.json','approval.json','accepted.json',
+                   'build.json','base-manifest.json']
+            for item in read(directory/'build.json')['results']['images']:
+                base=item['name'].rsplit('/',1)[1].split(':')[0]
+                need(re.fullmatch('[a-z0-9-]+',base),'IMAGE_NAME')
+                items.extend([base+'/manifest.json',base+'/provenance.json'])
+            for f in items:
+                (root/'input'/f).parent.mkdir(parents=True,exist_ok=True)
+                shutil.copyfile(directory/f,root/'input'/f)
+            cmd+=['scripts/step05-mvp-provenance.py','children','input']
+        for f in [root,*root.rglob('*')]:
+            if os.getuid()==0:
+                os.chown(f,0,user.pw_gid)
+            f.chmod(0o750 if f.is_dir() else 0o440)
+        opts=dict(user=user.pw_uid,group=user.pw_gid,extra_groups=[]) if os.getuid()==0 else {}
+        result=subprocess.run(cmd,cwd=root,env={'PATH':'/usr/bin:/bin','LC_ALL':'C'},stdin=subprocess.DEVNULL,
+                              capture_output=True,timeout=90,**opts)
+        need(result.returncode==0,'PROVIDER_ROOT_OR_EVIDENCE')
+        if directory is not None:
+            return json.loads(result.stdout)
+
+
+def normalized(policy):
+    value=deepcopy(policy)
+    for row in value.get('bindings',[]):
+        row['members'].sort()
+    value['bindings']=sorted(value.get('bindings',[]),key=digest)
+    return value
+
+
+def write_bytes(path,data):
+    with path.open('xb') as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+class Runner:
+    def __init__(self,session,root,private,old,doc,release,folder):
+        self.s=session
+        self.root=root
+        self.private=private
+        self.old=old
+        self.doc=doc
+        self.release=release
+        self.out=folder
+        self.stage='initial'
+        self.actors=[]
+        self.end=self.recover_by=None
+        self.expiry=None
+        self.forward=True
+        self.pending=set()
+        self.clock=(now(),time.monotonic())
+        self.src=release['build']['source']['storageSource']
+        self.object=STORAGE+'/o/'+quote(self.src['object'],safe='')
+        self.grants=doc['grants']
+
+    def check(self,margin=0):
+        t=now()
+        if self.forward:
+            need(not (self.out/'STOP').exists(),'MANUAL_STOP')
+            need(abs((t-self.clock[0]).total_seconds()-(time.monotonic()-self.clock[1]))<30,'CLOCK_SHIFT')
+            if self.end:
+                need(t+timedelta(seconds=margin)<self.end,'RUN_EXPIRED')
+        else:
+            need(t+timedelta(seconds=margin)<self.recover_by,'RECOVERY_EXPIRED')
+
+    def api(self,url,body=None,*,method=None,absent=False,raw=False):
+        self.check(30)
+        method=method or ('GET' if body is None else 'POST')
+        kwargs={'allow_redirects':False,'timeout':25}
+        if isinstance(body,bytes):
+            kwargs.update(data=body,headers={'Content-Type':'application/gzip'})
+        elif body is not None:
+            kwargs['json']=body
+        r=self.s.request(method,url,**kwargs)
+        if absent:
+            need(r.status_code==404,'NOT_PROVEN_ABSENT')
+            return
+        need(r.status_code in (200,201,204),'HTTP_'+str(r.status_code))
+        if raw:
+            return r.content
+        return r.json() if r.content else {}
+
+    def once(self,name,url,body,method='POST'):
+        self.stage=name
+        self.check(60)
+        save(self.out/(name+'.intent'),dict(url=url,method=method,utc=now().isoformat(),
+            body={'sha256':proof['sha'](body)} if isinstance(body,bytes) else body))
+        response=self.api(url,body,method=method)
+        save(self.out/(name+'.response'),response)
+        return response
+
+    def poll(self,fn,ok,seconds=120):
+        limit=time.monotonic()+seconds
+        delay=1
+        while True:
+            try:
+                value=fn()
+                if ok(value):
+                    return value
+            except ValueError as error:
+                if str(error) not in ('HTTP_404','HTTP_429','HTTP_500','HTTP_502','HTTP_503','HTTP_504'):
+                    raise
+            need(time.monotonic()+delay<limit,'READBACK_TIMEOUT')
+            time.sleep(delay)
+            delay=min(10,delay*2)
+
+    def wait_op(self,op,base):
+        if not op.get('done'):
+            name=op['name']
+            need(re.fullmatch('[A-Za-z0-9/_-]+',name),'OP_NAME')
+            op=self.poll(lambda:self.api(base+name),lambda o:o.get('done'),240)
+        need('error' not in op,'PROVIDER_OPERATION')
+        return op
+
+    def project(self,logs=False,allow_agents=True):
+        live=self.api(CRM+':getIamPolicy',m['POLICY'])
+        actors=sorted({r['role'] for r in live.get('bindings',[]) if r['role'] in b['RELEASE']})
+        need(set(self.actors)<=set(actors) and (allow_agents or not actors),'AGENT_DRIFT')
+        m['project_gate'](self.doc,live,actors,logs)
+        self.actors=actors
+        return live
+
+    def policy(self,index):
+        row=self.grants[index]
+        if index==0:
+            return self.api(row['read'])
+        if index==1:
+            return self.api(row['read']+'?options.requestedPolicyVersion=3')
+        return self.api(row['read'],m['POLICY'])
+
+    def set_policy(self,index,policy,undo=False):
+        row=self.grants[index]
+        body={k:policy[k] for k in ('version','etag','bindings')} if index==0 else dict(policy=policy)
+        if index==2:
+            body['updateMask']='bindings,etag'
+        label=('undo' if undo else 'grant')+str(index)
+        response=self.once(label,row['write'],body,row['method'])
+        need(response.get('etag') and response['etag']!=policy['etag'],'UNCHANGED_ETAG')
+        expected=dict(policy,etag=response['etag'])
+        if undo and not any('condition' in r for r in policy['bindings']):
+            # A server may return v1 after removal of the last conditional binding.
+            need(response.get('version',1) in (1,3),'VERSION')
+            expected['version']=response.get('version',1)
+        def equal(obj):
+            return normalized(dict(obj,version=obj.get('version',1)))==normalized(expected)
+        need(equal(response),'POLICY_RESPONSE')
+        live=self.poll(lambda:self.policy(index),equal)
+        save(self.out/(label+'.verified'),live)
+        return live
+
+    def control(self,selectors=True):
+        self.stage='controller'
+        project=self.api(sdk['CRM'])
+        need(project['projectNumber']==N and project['projectId']==P and not project.get('parent')
+             and project['lifecycleState']=='ACTIVE','PROJECT_PARENT')
+        b['verify'](self.old['requests'][0],self.api(b['BILL']))
+        # Only post-receipt changes and newly enabled service selectors matter.
+        names=(*b['PRESERVE'],*b['REMAIN'])
+        emails=[n+'@'+P+'.iam.gserviceaccount.com' for n in names]+[m['AGENT'],b['DEFAULT']]
+        for email in emails:
+            local=self.api(b['IAM']+'/'+email+':getIamPolicy',m['POLICY'])
+            need(not local.get('bindings'),'NEW_DELEGATION')
+        need(len(set(emails))==8,'ACCOUNT_SCOPE')
+        # Detect new use or delegation since the verified audit change. Log silence
+        # cannot establish expiry. Exclusion relies on exact policy and selector guards.
+        audit=self.private.glob('build-preflight-*/audit-7674283661/enable/intent.json')
+        intent,=audit
+        since=instant(read(intent)['utc']).isoformat().replace('+00:00','Z')
+        callers=' OR '.join('"'+a+'"' for a in emails+[SA])
+        query=dict(resourceNames=['projects/'+P],pageSize=1,filter=(
+            'timestamp >= "'+since+'" AND (protoPayload.authenticationInfo.principalEmail=('+callers+') OR '
+            'protoPayload.authenticationInfo.serviceAccountDelegationInfo:* OR '
+            'protoPayload.methodName =~ "(GenerateAccessToken|GenerateIdToken|SignBlob|SignJwt|CreateServiceAccountKey|'
+            'UploadServiceAccountKey|CreateWorkloadIdentityPool|CreateWorkforcePool|instances.insert|CreateService$|'
+            'UpdateService$|RunJob$|CreateBuild$|CreateBuildTrigger$)")'))
+        events=self.api('https://logging.googleapis.com/v2/entries:list',query)
+        need(not events.get('entries') and not events.get('nextPageToken'),'NEW_CONTROLLER_ACTIVITY')
+        if not selectors:
+            return
+        for location in ['global','asia-south1']:
+            host='https://cloudbuild.googleapis.com/v1/projects/'+P+'/locations/'+location
+            for collection,field in [('triggers','triggers'),('builds','builds')]:
+                result=self.api(host+'/'+collection)
+                need(not result.get(field) and not result.get('nextPageToken'),'COMPETING_BUILD_OR_TRIGGER')
+
+    def builder(self,created):
+        identity=self.api(ACCOUNT)
+        local=self.api(ACCOUNT+':getIamPolicy',m['POLICY'])
+        keys=self.api(ACCOUNT+'/keys?keyTypes=USER_MANAGED&fields=keys(name)')
+        m['builder_gate'](self.doc,identity,created,local,keys,
+                          {g['read']:g['addOnly'] for g in self.grants})
+        need(identity['uniqueId'] not in self.release['pinned']['uids'].values(),'UID_REUSE')
+
+    def setup(self):
+        steps=self.doc['setup']
+        if self.scope['apis']:
+            op=self.once('apis',steps[0]['url'],dict(serviceIds=self.scope['apis']))
+            self.wait_op(op,b['SU'])
+        for service in self.scope['apis']:
+            self.poll(lambda:self.api(b['SU']+'projects/'+N+'/services/'+service),lambda x:x['state']=='ENABLED')
+        if self.scope['apis']:
+            save(self.out/'apis.verified',self.scope['apis'])
+        self.project()
+        if 'cloudbuild.googleapis.com' in self.scope['apis']:
+            self.control()
+        need(self.api(AR,absent=True) is None,'REPOSITORY_PRESENT')
+        self.api(ACCOUNT,absent=True)
+        for row in steps[3:]:
+            self.api(IAM+'/roles/'+row['body']['roleId'],absent=True)
+        op=self.once('repo',steps[1]['url'],steps[1]['body'])
+        self.wait_op(op,'https://artifactregistry.googleapis.com/v1/')
+        repo=self.poll(lambda:self.api(AR),lambda x:x.get('name')==p['LOCATION']+'/repositories/'+REPO)
+        need(repo['format']=='DOCKER' and repo['dockerConfig']['immutableTags'] is True
+             and repo.get('vulnerabilityScanningConfig',{}).get('enablementState')!='SCANNING_ACTIVE','REPO_STATE')
+        save(self.out/'repo.verified',repo)
+        created=self.once('builder',steps[2]['url'],steps[2]['body'])
+        self.poll(lambda:self.api(ACCOUNT),lambda x:x.get('uniqueId')==created.get('uniqueId'))
+        self.builder(created)
+        for i,row in enumerate(steps[3:]):
+            body=row['body']
+            role=self.once('role'+str(i),row['url'],body)
+            expected=p['PROJECT']+'/roles/'+body['roleId']
+            need(role['name']==expected and role.get('etag'),'ROLE_ID')
+            live=self.poll(lambda:self.api('https://iam.googleapis.com/v1/'+expected),lambda r:r.get('etag')==role['etag'])
+            need(not live.get('deleted') and sorted(live['includedPermissions'])==sorted(body['role']['includedPermissions'])
+                 and live['stage']=='GA','ROLE_PERMISSIONS')
+        self.project()
+        for i,k in enumerate(('source','repository')):
+            initial=self.policy(i)
+            m['resource_gate'](self.doc,k,initial,initial,False)
+            save(self.out/('before'+str(i)),initial)
+        return created
+
+    def registry(self,image,suffix):
+        self.check(45)
+        need(image.startswith(p['REGISTRY']+'/') and re.fullmatch(r'[a-z0-9-]+',image.split('/')[-1]),'REGISTRY')
+        url='https://asia-south1-docker.pkg.dev/v2/'+image.split('/',1)[1]+'/'+suffix
+        headers={'Accept':'application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'}
+        r=self.s.get(url,headers=headers,allow_redirects=False,timeout=40)
+        if r.status_code in (302,307) and suffix.startswith('blobs/'):
+            # Never forward an owner Authorization header to a redirect target.
+            from requests import Session
+            link=r.headers['Location']
+            need(link.startswith('https://storage.googleapis.com/'),'UNEXPECTED_REDIRECT')
+            with Session() as plain:
+                plain.trust_env=False
+                r=plain.get(link,allow_redirects=False,timeout=45)
+        need(r.status_code==200,'REGISTRY_READ')
+        return r.content
+
+    def inventory(self,expected):
+        def complete(result):
+            images=result.get('dockerImages',[])
+            uris={i['uri'] for i in images}
+            need(not result.get('nextPageToken') and len(images)==len(uris) and uris<=expected,'IMAGE_SET')
+            return uris==expected
+        self.poll(lambda:self.api(AR+'/dockerImages?pageSize=20'),complete,60)
+
+    def transfer(self):
+        self.stage='copy'
+        self.verify_roles()
+        self.inventory(set())
+        self.check(300)
+        need(sha(TOOLS)==b['TOOL'],'COPY_PIN')
+        cmd=self.doc['copy']
+        save(self.out/'copy.intent',dict(argv=cmd,utc=now().isoformat()))
+        with tempfile.TemporaryDirectory() as tmp:
+            save(Path(tmp)/'config.json',{'credHelpers':{'asia-south1-docker.pkg.dev':'gcloud'}})
+            env=self.environment()
+            env['DOCKER_CONFIG']=tmp
+            subprocess.run([str(TOOLS),*cmd[1:]],env=env,check=True,timeout=240,
+                           stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        image,tag=cmd[3].split(':')
+        raw=self.registry(image,'manifests/'+tag)
+        need(proof['sha'](raw)==p['BASE'],'BASE_DIGEST')
+        write_bytes(self.out/'base-manifest.json',raw)
+        manifest=json.loads(raw)
+        for item in [manifest['config'],*manifest['layers']]:
+            digest_id=item['digest']
+            need(re.fullmatch('sha256:[a-f0-9]{64}',digest_id),'BLOB_ID')
+            blob=self.registry(image,'blobs/'+digest_id)
+            need(len(blob)==item['size'] and 'sha256:'+proof['sha'](blob)==digest_id,'BASE_BLOB')
+            if item==manifest['config']:
+                cfg=json.loads(blob)
+                need(cfg['os']=='linux' and cfg['architecture']=='amd64','PLATFORM')
+        self.inventory({self.release['base']})
+        save(self.out/'copy.verified',dict(base=self.release['base'],layers=len(manifest['layers'])))
+
+    def verify_roles(self):
+        for i,row in enumerate(self.doc['setup'][3:]):
+            role=read(self.out/('role'+str(i)+'.response'))
+            want=row['body']['role']
+            live=self.api('https://iam.googleapis.com/v1/'+role['name'])
+            need(live['etag']==role['etag'] and not live.get('deleted') and
+                 sorted(live['includedPermissions'])==sorted(want['includedPermissions']),'ROLE_DRIFT')
+
+    def environment(self):
+        return dict(PATH=str(self.root/'bin')+':/usr/bin:/bin',HOME=str(Path.home()),
+                    CLOUDSDK_CONFIG=os.environ.get('CLOUDSDK_CONFIG',str(Path.home()/'.config/gcloud')),
+                    CLOUDSDK_CORE_ACCOUNT=self.doc['operator'],CLOUDSDK_CORE_PROJECT=P,
+                    CLOUDSDK_CORE_DISABLE_PROMPTS='1',CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK='1',
+                    CLOUDSDK_CORE_DISABLE_USAGE_REPORTING='true')
+
+    def upload(self):
+        data=(self.out/'source.tgz').read_bytes()
+        need(proof['sha'](data)==self.doc['source'],'SOURCE_DRIFT')
+        meta=self.once('source',self.doc['upload']['url'],data)
+        generation=meta['generation']
+        need(meta['bucket']==BUCKET and meta['name']==self.src['object']
+             and re.fullmatch('[1-9][0-9]{0,18}',generation),'SOURCE_RESPONSE')
+        raw=self.api(self.object+'?alt=media&generation='+generation,raw=True)
+        return p['build_request'](self.release,generation,raw),generation
+
+    def grant(self,index):
+        if index==2:
+            before=self.project()
+            save(self.out/'before2',before)
+        else:
+            before=read(self.out/('before'+str(index)))
+            need(normalized(self.policy(index))==normalized(before),'POLICY_CHANGED')
+        change=p['policy_change'](before,self.grants[index]['addOnly'])
+        live=self.set_policy(index,change)
+        if index!=2:
+            m['resource_gate'](self.doc,('source','repository')[index],before,live,True)
+        else:
+            m['project_gate'](self.doc,live,self.actors,True)
+
+    def submit(self,request,generation,created):
+        self.stage='dispatch'
+        self.control()
+        self.builder(created)
+        self.verify_roles()
+        self.project(logs=True)
+        for i in range(3):
+            need(normalized(self.policy(i))==normalized(read(self.out/('grant'+str(i)+'.verified'))),
+                 'GRANT_DRIFT')
+        self.inventory({self.release['base']})
+        self.check(120*60)
+        dispatch=now()
+        need(dispatch+95*MIN<self.expiry,'LEASE_TOO_SHORT')
+        approval=read(self.out/'approval.json')
+        need(approval['scope']['ownerConsent']==sha(self.out/'consent.json') and approval['scope']['request']==request and approval['scope']['generation']==generation,'REQUEST_CHANGED')
+        save(self.out/'intent.json',dict(request=request,requestHash=digest(request),generation=generation,dispatch=dispatch.isoformat(),
+             packet=proof['PACKET'],approval=sha(self.out/'approval.json'),
+             grantStart=self.start.isoformat(),grantExpiry=self.expiry.isoformat()))
+        # No HTTP retries for the build POST. A missing acknowledgment blocks resubmission.
+        response=self.once('submit',BUILD,request)
+        job=response['metadata']['build']['id']
+        need(re.fullmatch(
+            '[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}',job),'BUILD_ID')
+        save(self.out/'accepted.json',dict(id=job,operation=response['name']))
+        self.stage='build'
+        print('Single build acknowledged. Keep monitoring. Ctrl-C or STOP file cancels.',flush=True)
+        def terminal():
+            need(now()+2*MIN<self.expiry,'LEASE_LIMIT')
+            result=self.api(BUILD+'/'+job)
+            need(result['id']==job and result['projectId']==P,'WRONG_JOB')
+            return result
+        result=self.poll(terminal,lambda r:r['status'] in ENDSTATES,5500)
+        save(self.out/'build.json',result)
+        need(result['status']=='SUCCESS','BUILD_TERMINAL')
+        need(len(result['results']['images'])==4,'IMAGE_COUNT')
+        return result
+
+    def evidence(self,result):
+        self.stage='provider-verification'
+        subjects=result['results']['images']
+        need(sorted(i['name'] for i in subjects)==sorted(self.release['build']['images']),'IMAGE_NAMES')
+        expected={self.release['base']}
+        for item in subjects:
+            self.check(120)
+            image=item['name'].split(':')[0]
+            ref=image+'@'+item['digest']
+            expected.add(ref)
+            need(re.fullmatch('sha256:[0-9a-f]{64}',item['digest']),'CHILD_ID')
+            folder=self.out/image.split('/')[-1]
+            folder.mkdir()
+            raw=self.registry(image,'manifests/'+item['digest'])
+            need('sha256:'+proof['sha'](raw)==item['digest'],'CHILD_DIGEST')
+            write_bytes(folder/'manifest.json',raw)
+            def bundle():
+                r=subprocess.run([str(executable(self.root)),'--quiet','--account='+self.doc['operator'],
+                    '--project='+P,'artifacts','docker','images','describe',ref,'--show-provenance','--format=json'],
+                    env=self.environment(),capture_output=True,stdin=subprocess.DEVNULL,timeout=75)
+                need(r.returncode==0,'PROVENANCE_READ')
+                return r.stdout
+            raw=self.poll(bundle,lambda data:bool(json.loads(data).get('provenance_summary',{}).get('provenance')),90)
+            write_bytes(folder/'provenance.json',raw)
+        self.inventory(expected)
+        receipt=verify_host(self.out)
+        need(receipt['job']==result['id'] and receipt['packet']==proof['PACKET'] and
+             receipt['archive']==self.doc['source'] and len(receipt['subjects'])==4,'PROVIDER_RECEIPT')
+        save(self.out/'provider.json',receipt)
+
+    def start_build(self):
+        self.stage='admission'
+        self.check(120*60)
+        self.project(allow_agents=False)
+        self.control(selectors='cloudbuild.googleapis.com' not in self.scope['apis'])
+        source=self.policy(0)
+        m['resource_gate'](self.doc,'source',source,source,False)
+        created=self.setup()
+        self.transfer()
+        self.project()
+        self.builder(created)
+        self.control()
+        request,generation=self.upload()
+        self.doc,self.start,self.expiry=grant_plan(self.doc,now(),self.end)
+        self.grants=self.doc['grants']
+        self.check(125*60)
+        # The one authorization binds only verified provider substitutions and this timing rule.
+        scope=dict(packet=proof['PACKET'],request=request,generation=generation,
+                   ownerConsent=sha(self.out/'consent.json'),grantStart=self.start.isoformat(),
+                   grantExpiry=self.expiry.isoformat(),grants=self.grants,uid=created['uniqueId'])
+        consent=read(self.out/'consent.json')
+        need(consent['scope']==self.scope and consent['phrase']=='BUILD AND RECOVER '+digest(self.scope)[:20],
+             'CONSENT_DRIFT')
+        save(self.out/'approval.json',dict(scope=scope))
+        for i in range(3):
+            self.grant(i)
+        # Allow propagation, then recheck all readbacks and selectors before claiming intent.
+        time.sleep(120)
+        result=self.submit(request,generation,created)
+        self.revoke()
+        self.evidence(result)
+
+    def cleanup_part(self,label,fn):
+        try:
+            self.check(60)
+            fn()
+        except (Exception,KeyboardInterrupt):
+            print('Recovery requires reconciliation:',label,flush=True)
+            self.pending.add(label)
+
+    def undo(self,i):
+        key='grant'+str(i)
+        undo='undo'+str(i)
+        if not (self.out/(key+'.intent')).exists() or (self.out/(undo+'.verified')).exists():
+            return
+        original=read(self.out/('before'+str(i)))
+        live=self.policy(i)
+        grant=read(self.out/'approval.json')['scope']['grants'][i]
+        need(grant['addOnly']['members']==[p['MEMBER']],'UNDO_MEMBER')
+        desired=p['policy_change'](original,grant['addOnly'])
+        if not (self.out/(key+'.response')).exists():
+            raise ValueError('UNACKNOWLEDGED_GRANT')
+        post=read(self.out/(key+'.response'))
+        need(post.get('etag') and post['etag']!=original['etag'] and
+             normalized(post)==normalized(dict(desired,etag=post['etag'])),'UNKNOWN_POSTIMAGE')
+        if (self.out/(undo+'.intent')).exists():
+            need(live['etag']!=post['etag'] and normalized(dict(live,etag=original['etag'],version=3))==
+                 normalized(dict(original,version=3)),'RECONCILE_UNDO')
+            save(self.out/(undo+'.verified'),live)
+            return
+        need(normalized(post)==normalized(live),'UNDO_ETAG_DRIFT')
+        self.set_policy(i,dict(original,etag=live['etag'],version=3,bindings=original.get('bindings',[])),True)
+
+    def revoke(self):
+        for i in (2,1,0):
+            self.cleanup_part('revoke'+str(i),lambda:self.undo(i))
+        if self.forward:
+            need(not self.pending,'REVOKE_PENDING')
+
+    def settle(self):
+        if not (self.out/'submit.intent').exists():
+            return
+        ack=read(self.out/'accepted.json')
+        job=ack['id']
+        need(re.fullmatch('[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}',job),'JOB')
+        url=BUILD+'/'+job
+        def fetch():
+            value=self.api(url)
+            need(value['id']==job and value['projectId']==P and value['serviceAccount']==self.doc['oneBuild']['body']['serviceAccount']
+                 and value['images']==self.doc['oneBuild']['body']['images']
+                 and value['source']==read(self.out/'intent.json')['request']['source'],'UNOWNED_JOB')
+            return value
+        value=fetch()
+        if value['status'] not in ENDSTATES:
+            if not (self.out/'cancel.intent').exists():
+                self.once('cancel',url+':cancel',{})
+            value=self.poll(fetch,lambda v:v['status'] in ENDSTATES,180)
+        if not (self.out/'settled.json').exists():
+            save(self.out/'settled.json',dict(id=job,status=value['status'],utc=now().isoformat()))
+
+    def retire_builder(self):
+        if not (self.out/'builder.intent').exists():
+            return
+        created=read(self.out/'builder.response')
+        current=self.api(ACCOUNT)
+        need(created['uniqueId']==current['uniqueId'] and created['email']==current['email']==SA,'BUILDER_DRIFT')
+        if not current.get('disabled'):
+            self.once('disable',b['IAM']+'/'+created['uniqueId']+':disable',{})
+        self.poll(lambda:self.api(ACCOUNT),lambda x:x.get('disabled') and x['uniqueId']==created['uniqueId'])
+
+    def retire_role(self,i):
+        key='role'+str(i)
+        if not (self.out/(key+'.intent')).exists():
+            return
+        role=read(self.out/(key+'.response'))
+        name=p['PROJECT']+'/roles/'+self.doc['setup'][3+i]['body']['roleId']
+        need(role['name']==name and role.get('etag'),'ROLE_NAME')
+        url='https://iam.googleapis.com/v1/'+name
+        live=self.api(url)
+        if live.get('deleted') and (self.out/(key+'-delete.intent')).exists():
+            return
+        need(live['etag']==role['etag'] and not live.get('deleted'),'ROLE_DRIFT')
+        result=self.once(key+'-delete',url+'?etag='+quote(role['etag'],safe=''),None,'DELETE')
+        need(result.get('deleted') and result.get('name')==name,'ROLE_RECONCILE')
+
+    def remove_source(self):
+        if not (self.out/'source.intent').exists():
+            return
+        meta=read(self.out/'source.response')
+        gen=meta['generation']
+        need(meta['bucket']==BUCKET and meta['name']==self.src['object']
+             and re.fullmatch('[1-9][0-9]{0,18}',gen),'SOURCE_OWNER')
+        url=self.object+'?generation='+gen
+        if not (self.out/'delete-source.intent').exists():
+            self.once('delete-source',url+'&ifGenerationMatch='+gen,None,'DELETE')
+        self.api(url,absent=True)
+
+    def outputs(self):
+        if (self.out/'provider.json').exists():
+            return  # inventory verified against all four provider subjects after revocation
+        images=self.api(AR+'/dockerImages?pageSize=20')
+        if not (self.out/'quarantine.json').exists():
+            save(self.out/'quarantine.json',images)
+        need(not images.get('nextPageToken') and
+             [i['uri'] for i in images.get('dockerImages',[])]==[self.release['base']],
+             'UNVERIFIED_OUTPUTS')
+
+    def recover(self):
+        self.forward=False
+        self.pending=set()
+        self.cleanup_part('build',self.settle)
+        self.revoke()
+        self.cleanup_part('disable-builder',self.retire_builder)
+        if (self.out/'submit.intent').exists():
+            self.cleanup_part('final-project',self.project)
+            self.cleanup_part('output-set',self.outputs)
+        if 'build' not in self.pending:
+            self.cleanup_part('source',self.remove_source)
+        for i in range(3):
+            if 'revoke'+str(i) not in self.pending:
+                self.cleanup_part('role'+str(i),lambda:self.retire_role(i))
+        for key in ('apis','repo','copy'):
+            if (self.out/(key+'.intent')).exists() and not (self.out/(key+'.verified')).exists():
+                self.pending.add(key)
+        if self.pending:
+            print('G8_PENDING',sorted(self.pending),'No forward retry or automatic unlink.')
+            raise ValueError('RECOVERY_PENDING')
+        if not (self.out/'cleanup.json').exists():
+            save(self.out/'cleanup.json',dict(utc=now().isoformat(),quarantine=['repository','images','apis','disabled builder'],
+                                            audit='retained under explicit handoff',deployment=False))
+        print('G8 resource settlement recorded. Quarantine retained images, API dependencies and disabled identity.')
+        print('Reconcile gross charges, pending activity, dependencies and original alert',self.old['alert'])
+        print('Keep monitoring through settlement. Recovery deadline',self.recover_by.isoformat())
+        # Reuse guarded recovery only. No alert deletion or automatic unlink on uncertain state.
+        setup=self.private/'setup/continue-7668508242'
+        if (setup/'unlink.intent').exists():
+            state=self.api(b['BILL'])
+            need(not state.get('billingEnabled') and not state.get('billingAccountName'),'UNLINK_UNRESOLVED')
+            if not (setup/'unlinked').exists():
+                save(setup/'unlinked',state)
+        else:
+            class Recovery(b['Run']):
+                def gate(inner,n):
+                    self.check(90)
+            recovery=Recovery(self.s,setup,self.old)
+            recovery.packet=dict(self.old,recoveryExpiry=self.recover_by.isoformat())
+            recovery.recover()
+        need((setup/'unlinked').exists(),'UNLINK_PENDING')
+        if not (self.out/'closed.json').exists():
+            save(self.out/'closed.json',dict(utc=now().isoformat(),unlink=sha(setup/'unlinked'),
+                buildVerified=(self.out/'provider.json').exists(),executionAllowed=False))
+        print('G8_UNLINK_VERIFIED',sha(self.out/'closed.json'),'Final cost review still required.')
+
+    def readiness(self):
+        self.stage='readiness'
+        self.project(allow_agents=False)
+        project=self.api(CRM)
+        need(project['projectNumber']==N and project['projectId']==P and not project.get('parent')
+             and project['lifecycleState']=='ACTIVE','PROJECT_PARENT')
+        b['verify'](self.old['requests'][0],self.api(b['BILL']))
+        missing=[]
+        for name in self.doc['setup'][0]['body']['serviceIds']:
+            service=self.api(b['SU']+'projects/'+N+'/services/'+name+'?fields=state')
+            need(service['state'] in ('ENABLED','DISABLED'),'API_STATE')
+            if service['state']=='DISABLED':
+                missing.append(name)
+        return missing
+
+    def authorize(self,missing,cost):
+        anchor=now().replace(microsecond=0)
+        self.end,self.recover_by=deadlines(anchor,self.doc)
+        self.scope=dict(actor=self.doc['operator'],project=P,number=N,packet=proof['PACKET'],
+            script=sha(HERE),preflight=sha(m['HERE']),verifier=sha(Path(proof['__file__'])),
+            audit=m['AUDIT_RECEIPT'],controllers=m['CONTROLLERS'],risk=p['RISK'],apis=missing,cost=cost,
+            start=anchor.isoformat(),end=self.end.isoformat(),recover=self.recover_by.isoformat(),
+            enable=dict(url=self.doc['setup'][0]['url'],body=dict(serviceIds=missing)) if missing else None,
+            permittedAgents=b['RELEASE'],inverseBilling=self.doc['inverseBilling'],
+            archive=self.doc['source'],setup=self.doc['setup'][1:],copy=self.doc['copy'],upload=self.doc['upload'],
+            grants=self.doc['grants'],replaceTimesOnly='from first grant preparation to min(+110min,end)',
+            build=self.doc['oneBuild'],generation='only generation-zero create response after SHA256 readback',
+            inverses=['cancel owned build','remove exact grants by ETag','disable owned UID','retire owned roles',
+                      'delete owned generation','quarantine immutable outputs','settle and guard unlink'],
+            auditHandoff='retain verified logging through G8 and quarantine, no restoration under stale ETag',
+            decisions=[7673827500,7674752215,7674783913],maxSubmissions=1,deployment=False)
+        save(self.out/'scope.json',self.scope)
+        print('Inspect scope.json before consenting. Historical grant timestamps are replaced by the relative rule.')
+        print('Private exact scope',self.out/'scope.json',digest(self.scope))
+        print('Approve missing APIs',missing,'one Mumbai repository, fresh keyless builder and three custom roles.')
+        print('Verified base transfer, exact source upload, temporary grants max 110 minutes, one private four-role build.')
+        print('Accept ONLY unchanged base 40 findings including 10 High, two unattributed base actions, shared control.')
+        print('Treat all eight historical identities as credentialed. Confirm the effective exclusion boundary,')
+        print('including Google agent selectors, exclusive owner administration and no external delegation,')
+        print('bearer, trigger, inherited, federation, alternate selector or competing writer path. Stop if uncertain.')
+        print('Hand off audit recovery NOW: retain logging and costs through settlement and quarantine. No stale inverse.')
+        print('Confirm current risk validity, alerts and continuous monitoring. Stop on any uncertainty or new finding.')
+        print('Gross INR rate/spent/forecast/reserve',cost,'trial only, USD12 stop / 3 reserve / 15 ceiling.')
+        print('Authorize the listed G8 inverses on success or failure. No runtime, signing, deployment or activation.')
+        print('UTC end',self.end.isoformat(),'recover by',self.recover_by.isoformat())
+        phrase='BUILD AND RECOVER '+digest(self.scope)[:20]
+        need(input('Yasmin only, type '+phrase+' to authorize or Enter to stop: ')==phrase,'NO_CONSENT')
+        need(now()<m['RECOVER'] and now()+125*MIN<self.end,'HANDOFF_OR_TIME')
+        save(self.out/'consent.json',dict(scope=self.scope,phrase=phrase,utc=now().isoformat()))
+
+
+def main():
+    os.umask(0o077)
+    need(len(sys.argv)==2 and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
+    root=Path(sys.argv[1]).resolve(strict=True)
+    home=Path.home()
+    private,old,doc,release=m['existing'](home,recovering=any(home.glob('step05-review-*/'+NAME+'/consent.json')))
+    out=private/NAME
+    need(not out.is_symlink(),'JOURNAL')
+    runner=Runner(None,root,private,old,doc,release,out)
+    resume=(out/'consent.json').exists()
+    if (out/'closed.json').exists():
+        print('G8 already recorded. No replay.',sha(out/'closed.json'))
+        return
+    if not resume:
+        deadlines(now(),doc)
+        need(sha(TOOLS)==b['TOOL'] and not TOOLS.is_symlink() and executable(root).is_file()
+             and (root/'bin/docker-credential-gcloud').is_file(),'TOOLCHAIN')
+        verify_host()
+        print('Use the current trial ledger including standby, lag, logging and retained artifacts.')
+        print('Confirm active original project alerts, trial-only coverage without upgrade and continuous recovery.')
+        costs=input('Four INR figures (rate, gross spent, remaining forecast, cleanup reserve) or Enter to stop: ').split()
+        need(len(costs)==4 and m['costs'](*costs),'COST_STOP')
+        print('Owner session readiness reads only until exact consent. No prior setup or permission replay.')
+    else:
+        print('Existing authorization consumed. Recovery only.')
+    actor,session=sdk['sdk'](sys.argv[1])
+    need(actor==doc['operator'],'OWNER')
+    runner.s=session
+    with session,(private/'owner.json').open('rb') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if resume:
+            saved=read(out/'consent.json')
+            scope=saved['scope']
+            need(saved['phrase']=='BUILD AND RECOVER '+digest(scope)[:20] and scope['packet']==proof['PACKET']
+                 and scope['actor']==actor and scope['script']==sha(HERE),'RECOVERY_AUTHORITY')
+            runner.end,runner.recover_by=deadlines(instant(scope['start']),doc)
+            need(runner.recover_by==instant(scope['recover']),'RECOVERY_BOUND')
+            need(input('Type RECOVER for only the authorized remaining inverses: ')=='RECOVER','NO_RECOVERY_CONFIRMATION')
+            runner.recover()
+            need((out/'provider.json').exists(),'BUILD_NOT_VERIFIED')
+            return
+        if out.exists():
+            need(not (out/'consent.json').exists() and
+                 {f.name for f in out.iterdir()}<={'scope.json','source.tgz','packet.json'},'JOURNAL_BUSY')
+            out.rename(private/(NAME+'-unapproved-'+str(time.time_ns())))
+        missing=runner.readiness()
+        out.mkdir(mode=0o700)
+        proposal,=[f.parent for f in private.glob('phase4-review-*/proposal.json') if sha(f)==p['PROPOSAL']]
+        file,=[f for f in private.glob('release-decision-*/packet.json') if sha(f)==proof['PACKET']]
+        write_bytes(out/'packet.json',pinned_source(file,proof['PACKET']))
+        write_bytes(out/'source.tgz',pinned_source(proposal/'source.tgz',doc['source']))
+        print('Monitor costs throughout. Ctrl-C or create STOP in',out,'to stop.')
+        runner.authorize(missing,costs)
+        runner.pending=set()
+        try:
+            runner.start_build()
+            print('PROVIDER_SIGNED_BUILD',sha(out/'provider.json'),'G2 scans and attachment remain gated.')
+        except (Exception,KeyboardInterrupt) as exc:
+            print('STOP',runner.stage,reason(exc),'No forward retry.')
+        finally:
+            runner.recover()
+        need((out/'provider.json').exists(),'BUILD_NOT_VERIFIED')
+
+
+def pinned_source(path,pin):
+    data=path.read_bytes()
+    need(proof['sha'](data)==pin,'PIN_DRIFT')
+    return data
+
+
+def reason(exc):
+    return str(exc) if isinstance(exc,ValueError) and re.fullmatch('[A-Z_0-9]{3,80}',str(exc)) else type(exc).__name__
+
+
+if __name__=='__main__':
+    try:
+        main()
+    except (Exception,KeyboardInterrupt) as exc:
+        sys.exit('HOLD '+reason(exc)+' Preserve journal. After consent re-enter for recovery only.')

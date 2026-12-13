@@ -124,12 +124,22 @@ def children(directory):
     generation=intent['generation']
     need(isinstance(generation,str) and generation.isascii() and generation.isdigit() and 0<int(generation)<2**63)
     req['source']['storageSource']['generation']=generation
-    need(intent['request']==req)
+    need(intent['request']==req and intent['requestHash']==sha(
+        json.dumps(req,sort_keys=True,separators=(',',':')).encode()))
     build=decode('build.json')
-    from datetime import datetime
+    from datetime import datetime,timedelta
     instant=lambda value:datetime.fromisoformat(value.replace('Z','+00:00'))
-    need(instant(packet['windows'][0])<=instant(build['createTime'])<=instant(build['startTime'])
-         <=instant(build['finishTime'])<instant(packet['windows'][1]))
+    grant=instant(intent['grantStart'])
+    dispatch=instant(intent['dispatch'])
+    expiry=instant(intent['grantExpiry'])
+    need(grant<=dispatch<=instant(build['createTime'])<=instant(build['startTime'])
+         <=instant(build['finishTime'])<expiry<=grant+timedelta(minutes=110))
+    need(expiry<=instant(packet['risk']['exclusiveEnd']) and expiry<=instant(packet['expiry'])
+         and intent['packet']==PACKET and intent['approval']==sha((directory/'approval.json').read_bytes()))
+    approval=decode('approval.json')
+    need(approval['scope']['packet']==PACKET and approval['scope']['generation']==generation
+         and approval['scope']['request']==req and approval['scope']['grantStart']==intent['grantStart']
+         and approval['scope']['grantExpiry']==intent['grantExpiry'])
     need(build['id']==decode('accepted.json')['id'] and p['UUID'].fullmatch(build['id']) and
          build['status']=='SUCCESS' and build['projectId']=='bajuto-step05-synth' and
          all(req[k]==build[k] for k in ('source','serviceAccount','images','timeout','queueTtl')))

@@ -34,7 +34,7 @@ def timing(t):
          'BASE_FRESHNESS')
 
 
-def existing(home):
+def existing(home,recovering=False):
     matches=[p for p in home.glob('step05-review-*/release-decision-*/packet.json')
              if not p.is_symlink() and not p.parent.is_symlink() and not p.parent.parent.is_symlink()
              and sha(p)==proof['PACKET']]
@@ -63,7 +63,7 @@ def existing(home):
          and doc['windows']==packet['WINDOW'] and doc['risk']==packet['RISK']
          and digest(old['unlink'])==doc['inverseBilling'] and digest(baseline)==doc['priorPolicy'],
          'RECOVERY_OR_POLICY')
-    need(not any((prior/f).exists() for f in ('unlink.intent','unlinked')),'SETTLEMENT_CHANGED')
+    need(recovering or not any((prior/f).exists() for f in ('unlink.intent','unlinked')),'SETTLEMENT_CHANGED')
     current,source_pin=post_audit(home,private,doc)
     # Preserve the historical packet. Only this in-memory view is valid for build comparisons.
     return private,old,dict(doc,historicalPriorPolicy=doc['priorPolicy'],priorPolicy=digest(current),

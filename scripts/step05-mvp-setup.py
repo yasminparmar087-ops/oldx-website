@@ -123,11 +123,44 @@ ORIGINAL='f9ed19b4081236b03d4ea45d6917f4036f849c9ec7c5a28de9ced22c4a8e36b3'
 IGM='roles/compute.instanceGroupManagerServiceAgent'
 GOOGLE='serviceAccount:'+N+'@cloudservices.gserviceaccount.com'
 # https://docs.cloud.google.com/iam/docs/service-agents
-PAIRS={IGM:GOOGLE}
-for role,agent in [('compute','compute-system'),('run','serverless-robot-prod'),
+PAIRS={IGM:GOOGLE,'roles/containerregistry.ServiceAgent':
+       'serviceAccount:service-'+N+'@containerregistry.iam.gserviceaccount.com'}
+for role,agent in [('pubsub','gcp-sa-pubsub'),('compute','compute-system'),('run','serverless-robot-prod'),
                    ('firestore','gcp-sa-firestore'),('identitytoolkit','gcp-sa-identitytoolkit'),
                    ('cloudkms','gcp-sa-cloudkms')]:
     PAIRS['roles/'+role+'.serviceAgent']='serviceAccount:service-'+N+'@'+agent+'.iam.gserviceaccount.com'
+
+
+DEFAULT=N+'-compute@developer.gserviceaccount.com'
+EDITOR=['roles/editor','serviceAccount:'+DEFAULT]
+POLICY_PIN='b0cdd98ab94744e90ab39a518978841a07f95e0a6a674e4ef7d709072aafafb9'
+BASE_ROLES=(IGM,'roles/compute.serviceAgent','roles/run.serviceAgent',
+            'roles/containerregistry.ServiceAgent','roles/pubsub.serviceAgent')
+LAZY={role:member for role,member in PAIRS.items() if role not in BASE_ROLES}
+# Recognized for release review only. Never authorized by setup consent.
+RELEASE={'roles/'+name+'.serviceAgent':'serviceAccount:service-'+N+'@gcp-sa-'+name+'.iam.gserviceaccount.com'
+         for name in ('artifactregistry','cloudbuild')}
+
+
+def baseline(actor):
+    return sorted([['roles/owner','user:'+actor]]+[[role,PAIRS[role]] for role in BASE_ROLES])
+
+
+def removal(policy,actor):
+    require(policy.get('etag') and len(policy['bindings'])>=7)
+    target={'role':EDITOR[0],'members':[EDITOR[1]]}
+    require(policy['bindings'].count(target)==1)
+    cleaned=dict(policy,bindings=[b for b in policy['bindings'] if b!=target])
+    pairs=classify(cleaned,actor)
+    require(all(pair in pairs for pair in baseline(actor)))
+    return dict(policy=cleaned,updateMask='bindings,etag')
+
+
+def compare_clean(policy,expected,actor):
+    pairs=classify(policy,actor)
+    require(policy.get('etag') and all(pair in pairs for pair in classify(expected,actor)))
+    require(policy.get('auditConfigs',[])==expected.get('auditConfigs',[]))
+    return pairs
 
 
 def classify(policy,actor):
@@ -175,8 +208,9 @@ def checkpoint(folder,record):
                     for suffix in ('.intent','.response','.verified')) and not (folder/'completed').exists())
     policy=read('api-agents.json')
     print('Private API policy',used['api-agents.json'],'bindings',len(policy['bindings']))
-    pairs=classify(policy,record['operator'])
-    require([IGM,GOOGLE] in pairs)
+    require(used['api-agents.json']==POLICY_PIN and len(policy['bindings'])==7)
+    pairs=classify(removal(policy,record['operator'])['policy'],record['operator'])
+    require(pairs==baseline(record['operator']))
     print('Retained provider pairs',len(pairs)-1,'matched. Effective access remains gated.')
     if not (folder/'unlinked').is_file():
         print('HOLD missing original UNLINK_VERIFIED. Finish original guarded recovery first.')
@@ -185,15 +219,17 @@ def checkpoint(folder,record):
     result=read('unlinked')
     require(result.get('projectId')==P and not result.get('billingAccountName')
             and result.get('billingEnabled',False) is False)
-    return dict(checkpoint=7667839979,prior=digest(old),journal=digest(used),pairs=pairs,
+    return dict(checkpoint=7668045174,audit=policy.get('auditConfigs',[]),prior=digest(old),journal=digest(used),pairs=pairs,
                 recovery=used['unlinked'],priorRate=old['rate'])
 
 
 def continuation(record,t,rate,evidence):
     packet=plan(record,t,rate)
     packet['requests']=[r for r in packet['requests'] if r['name']!='enable']
-    packet['alert']='Step05-7667839979'
+    packet['alert']='Step05-7668045174'
     packet['retained']=evidence
+    packet['permittedLazyAdditions']=LAZY
+    packet['excludedUntilReleaseReview']=RELEASE
     return packet
 
 
@@ -237,17 +273,109 @@ class Run:
     def gate(self,n):
         require(self.deadlines[0]<=now()<self.deadlines[n]-dt.timedelta(seconds=30))
 
+    def policy(self):
+        return self.call(m['CRM']+':getIamPolicy','POST',{'options':{'requestedPolicyVersion':3}})
+
+    def dependencies(self):
+        self.label='default-compute-dependencies'
+        sa=IAM+'/'+DEFAULT
+        local=self.call(sa+':getIamPolicy','POST',{'options':{'requestedPolicyVersion':3}})
+        require(not local.get('bindings'))
+        keys=self.call(sa+'/keys?keyTypes=USER_MANAGED&fields=keys(name)')
+        require(not keys.get('keys'))
+        # Project created Dec 13. Include service enablement as a positive visibility control.
+        query=dict(resourceNames=['projects/'+P],pageSize=100,
+                   filter=('log_id("cloudaudit.googleapis.com/activity") AND timestamp >= "2026-12-01T00:00:00Z" AND ('
+                           'protoPayload.serviceName="serviceusage.googleapis.com" OR '
+                           'protoPayload.authenticationInfo.principalEmail="'+DEFAULT+'" OR '
+                           'protoPayload.serviceName="run.googleapis.com" OR '
+                           'protoPayload.serviceName="cloudbuild.googleapis.com" OR '
+                           '(protoPayload.serviceName="compute.googleapis.com" AND '
+                           'protoPayload.methodName =~ "(?i)(instances|instancegroups|instancetemplates|machineimages|instanceconfigs)") OR '
+                           'protoPayload.methodName =~ "(CreateServiceAccountKey|UploadServiceAccountKey)")'))
+        enabled=False
+        events=[]
+        for _ in range(10):
+            page=self.call('https://logging.googleapis.com/v2/entries:list','POST',query)
+            for entry in page.get('entries',[]):
+                payload=entry['protoPayload']
+                method=payload['methodName']
+                service=payload['serviceName']
+                events.append([entry['timestamp'],service,method])
+                if (service!='serviceusage.googleapis.com' or
+                        payload.get('authenticationInfo',{}).get('principalEmail')==DEFAULT):
+                    print('HOLD dependency event',service,method)
+                    raise ValueError()
+                enabled |= method.endswith('BatchEnableServices') and not payload.get('status',{}).get('code')
+            if not page.get('nextPageToken'):
+                break
+            query['pageToken']=page['nextPageToken']
+        else:
+            raise ValueError()
+        if not enabled:
+            print('HOLD no batch visibility in target activity history')
+        require(enabled)
+        return dict(noDirectDelegates=True,noUserKeys=True,activity=digest(events),checked=now().isoformat())
+
+    def correct(self,evidence):
+        actor=self.packet['actor']
+        intent=self.folder/'editor.intent'
+        self.label='editor-correction'
+        if not intent.exists():
+            require(input('Targeted dependency reads only before IAM consent. Type CHECK: ')=='CHECK')
+            checks=self.dependencies()
+            self.label='editor-correction'
+            before=self.policy()
+            request=removal(before,actor)
+            require(before.get('auditConfigs',[])==evidence['audit'])
+            start=now().replace(microsecond=0)
+            window(start)
+            end=start+dt.timedelta(minutes=10)
+            change=dict(actor=actor,project=P,number=N,prior=evidence,checks=checks,script=sha(HERE),
+                        start=start.isoformat(),expiry=end.isoformat(),url=m['CRM']+':setIamPolicy',
+                        removeOnly=EDITOR,request=request,rollback='Freeze. No automatic Editor restoration.')
+            print(json.dumps(change,indent=2))
+            print('Confirm no default-account workloads, templates, schedules, builders, external dependencies,')
+            print('pending work or delegated issuance. Exclusive control through readback. Stop if uncertain.')
+            phrase='REMOVE ONLY DEFAULT EDITOR '+digest(change)[:16]
+            require(input('Yasmin only. To approve this one removal type '+phrase+' : ')==phrase)
+            require(start<=now()<end-dt.timedelta(seconds=30))
+            save(intent,change)
+            save(self.folder/'editor.approval',dict(phrase=phrase,utc=now().isoformat(),sha256=digest(change)))
+            require(start<=now()<end-dt.timedelta(seconds=30))
+            result=self.call(change['url'],'POST',request)
+            save(self.folder/'editor.response',result)
+            compare_clean(result,request['policy'],actor)
+        change=json.loads(intent.read_bytes())
+        require(change['prior']==evidence and change['actor']==actor and change['script']==sha(HERE))
+        approved=json.loads((self.folder/'editor.approval').read_bytes())
+        require(approved['sha256']==digest(change) and approved['phrase']=='REMOVE ONLY DEFAULT EDITOR '+digest(change)[:16])
+        readback=self.policy()
+        pairs=compare_clean(readback,change['request']['policy'],actor)
+        verified=self.folder/'editor.verified'
+        if verified.exists():
+            compare_clean(readback,json.loads(verified.read_bytes()),actor)
+        else:
+            save(verified,readback)
+        print('EDITOR_REMOVAL_VERIFIED',digest(readback),'No default workload authorized.')
+        return dict(evidence,pairs=pairs,correction=sha(intent),readback=digest(readback))
+
     def agents(self,tag):
         self.label=tag
-        policy=self.call(m['CRM']+':getIamPolicy','POST',{'options':{'requestedPolicyVersion':3}})
+        policy=self.policy()
         save(self.folder/(tag+'.json'),policy)
         pairs=classify(policy,self.packet['actor'])
-        require(pairs==self.packet['retained']['pairs'])
+        retained=self.packet['retained']
+        require('correction' in retained and policy.get('auditConfigs',[])==retained['audit'])
+        prior=getattr(self,'seen',retained['pairs'])
+        require(all(pair in pairs for pair in prior))
+        require(all(pair in prior or LAZY.get(pair[0])==pair[1] for pair in pairs))
+        self.seen=pairs
         print('Direct pairs matched. Effective isolation remains gated.')
 
     def execute(self):
         p=self.packet
-        require('retained' in p and not any(row['url'].startswith(SU) or row['name']=='enable'
+        require('correction' in p['retained'] and not any(row['url'].startswith(SU) or row['name']=='enable'
                                             for row in p['requests']))
         self.gate(1)
         self.agents('before-relink')
@@ -341,7 +469,8 @@ def main():
     record=json.loads(data)
     require(not record['unbound'] and record['phase1Review']=='READY_FOR_PRIVATE_REVIEW')
     prior=paths[0].parent/'setup'
-    folder=prior/'continue-7667839979'
+    require(not (prior/'continue-7667839979').exists())
+    folder=prior/'continue-7668045174'
     if not folder.exists():
         evidence=checkpoint(prior,record)
     account,session=m['sdk'](sys.argv[1])
@@ -357,7 +486,15 @@ def main():
         return
     require(sha(HERE.parent/'gcrane')==TOOL)
     print('Verified local copy tool',HERE.parent/'gcrane')
+    correction=Run(session,prior,dict(actor=account,utc=window(now()),recoveryExpiry=window(now())[-1]))
+    try:
+        evidence=correction.correct(evidence)
+    except Exception:
+        print('HOLD',correction.label,'No billing relink. Preserve intent, never replay a write.')
+        raise
     print('Confirm original alert removed, prior charges included, recovery settled, same trial and conversion.')
+    print('Check Compute templates and identity attachment, Run deploy/actAs and token paths,')
+    print('registry writes, Pub/Sub push/delegation, Firestore export, Auth and KMS controllers.')
     print('Review all printed agent pairs together. No untrusted IAM writers, delegated selectors,')
     print('VM/MIG/template or workload controllers, impersonation, key or token paths.')
     print('Unknowns stop. No acceptance of effective access, no population or runtime access.')
@@ -368,12 +505,12 @@ def main():
     print('Yasmin Parmar only. USD 6 alert, 12 manual stop, 15 ceiling including 3 recovery. No paid upgrade.')
     print('Confirm exclusive control, recovery now, no drift, issuer and private runner feasibility,')
     print('manual cost watch through release or recovery, empty persistent Auth/DB/KMS and residual charges,')
-    print('Relink after verified unlink. API batch omitted. Any changed IAM pair stops execution.')
+    print('Relink after verified unlink. API batch omitted. Only listed lazy agent additions allowed. No runtime authority accepted.')
     print('Any unexpected authority freezes setup for review. No acceptance or automatic IAM correction.')
     print('No workload grants, releases, signing or activation. Immediate recovery through recoveryExpiry, setup settlement by T+240 minutes.')
     print('Console alert only',packet['alert'],'monthly project gross INR',packet['grossINR'][1],
           '50% and 100% actual, no credits, owner email. Remove only this attempt alert on rollback.')
-    phrase='APPROVE REMAINDER 7667839979 AND RECOVERY '+digest(packet)[:16]
+    phrase='APPROVE REMAINDER 7668045174 AND RECOVERY '+digest(packet)[:16]
     require(input('To authorize this exact packet type '+phrase+' : ')==phrase)
     require(now()<dt.datetime.fromisoformat(packet['utc'][0])+dt.timedelta(minutes=10))
     folder.mkdir(mode=0o700)

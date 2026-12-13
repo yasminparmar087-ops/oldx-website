@@ -68,15 +68,19 @@ class Setup(unittest.TestCase):
         put('enable.verified',dict(name='ops/123',done=True))
         for api in rows[1]['body']['serviceIds']:
             put(api+'.state',dict(state='ENABLED',name='projects/'+x['N']+'/services/'+api))
-        agents=[dict(role=k,members=[v]) for k,v in x['PAIRS'].items()]
-        put('api-agents.json',dict(bindings=[dict(role='roles/owner',members=['user:example'])]+agents))
+        agents=[dict(role=k,members=[x['PAIRS'][k]]) for k in x['BASE_ROLES']]
+        agents.append(dict(role='roles/editor',members=[x['EDITOR'][1]]))
+        put('api-agents.json',dict(etag='old',bindings=[dict(role='roles/owner',members=['user:example'])]+agents))
         put('unlink.intent',old['unlink'])
         put('unlinked',dict(projectId=x['P'],billingEnabled=False))
-        return x['checkpoint'](root,r)
+        scope=x['checkpoint'].__globals__
+        with patch.dict(scope,POLICY_PIN=x['sha'](root/'api-agents.json')):
+            return dict(x['checkpoint'](root,r),correction='mock')
 
     def test_recovery_bound(self):
         self.evidence()
         root=self.runbook.folder
+        self.enterContext(patch.dict(x['checkpoint'].__globals__,POLICY_PIN=x['sha'](root/'api-agents.json')))
         for f in ['unlinked','enable.verified','compute.googleapis.com.state','approval.json']:
             with self.subTest(f=f):
                 prev=(root/f).read_bytes()
@@ -104,10 +108,60 @@ class Setup(unittest.TestCase):
                 x['classify'](dict(bindings=[policy['bindings'][0],bad]),'example')
         self.runbook.packet=x['continuation'](r,t,Decimal('80'),evidence)
         policy['bindings'].pop()
+        policy['bindings'].pop()
         with patch.object(self.runbook,'call',return_value=policy) as call,self.assertRaises(ValueError):
             self.runbook.execute()
         self.assertEqual(call.call_count,1)
         self.assertFalse((root/'before.json').exists())
+
+    def test_one_editor_write(self):
+        evidence=self.evidence()
+        root=self.runbook.folder
+        before=json.loads((root/'api-agents.json').read_bytes())
+        before['etag']='fresh'
+        before['auditConfigs']=evidence['audit']
+        after=dict(before,bindings=before['bindings'][:-1],etag='after')
+        writes=[]
+        def mock(url,method='GET',body=None):
+            if url.endswith(':setIamPolicy'):
+                writes.append(body)
+                return after
+            if url.endswith('entries:list'):
+                return dict(entries=[dict(timestamp='now',protoPayload=dict(
+                    methodName='ServiceUsage.BatchEnableServices',serviceName='serviceusage.googleapis.com'))])
+            if url.startswith(m['CRM']):
+                return after if writes else before
+            return {}
+        self.runbook.call=mock
+        def approve(prompt):
+            return 'CHECK' if 'Type CHECK' in prompt else prompt.split('type ')[1].split(' :')[0]
+        with patch('builtins.input',side_effect=approve):
+            self.runbook.correct(evidence)
+        self.runbook.correct(evidence)
+        self.assertEqual(writes,[dict(policy=dict(after,etag='fresh'),updateMask='bindings,etag')])
+        self.assertEqual(len(before['bindings']),7)
+        self.assertTrue((root/'editor.verified').exists())
+
+    def test_dependency_or_missing_history_stops(self):
+        for response in [dict(bindings=[1]),dict(keys=[1]),{},dict(entries=[
+                dict(timestamp='now',protoPayload=dict(methodName='instances.insert',serviceName='compute.googleapis.com'))])]:
+            with patch.object(self.runbook,'call',return_value=response),self.assertRaises(ValueError):
+                self.runbook.dependencies()
+
+    def test_exact_delta(self):
+        self.evidence()
+        before=json.loads((self.runbook.folder/'api-agents.json').read_bytes())
+        for change in [dict(condition={}),dict(members=[x['GOOGLE']]),dict(members=[x['EDITOR'][1],x['GOOGLE']])]:
+            with patch.dict(before['bindings'][-1],change),self.assertRaises(ValueError):
+                x['removal'](before,'example')
+        with patch.dict(before,etag=''),self.assertRaises(ValueError):
+            x['removal'](before,'example')
+        clean=x['removal'](before,'example')['policy']
+        for role,member in x['RELEASE'].items():
+            with self.assertRaises(ValueError):
+                x['compare_clean'](dict(clean,bindings=clean['bindings']+[dict(role=role,members=[member])]),clean,'example')
+        with self.assertRaises(ValueError):
+            x['compare_clean'](before,clean,'example')
 
     def test_success(self):
         self.runbook.packet=x['continuation'](r,t,Decimal('80'),self.evidence())
@@ -118,7 +172,11 @@ class Setup(unittest.TestCase):
             if absent:
                 return
             if method=='POST' and url.endswith(':getIamPolicy'):
-                return json.loads((self.runbook.folder.parent/'api-agents.json').read_bytes())
+                policy=json.loads((self.runbook.folder.parent/'api-agents.json').read_bytes())
+                policy['bindings'].pop()
+                if calls:
+                    policy['bindings'] += [dict(role=k,members=[v]) for k,v in x['LAZY'].items()]
+                return policy
             if method!='GET':
                 calls.append(url)
                 return dict(name='operation',done=True)

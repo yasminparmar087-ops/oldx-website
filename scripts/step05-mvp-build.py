@@ -139,6 +139,19 @@ def verify_host(directory=None):
             return json.loads(result.stdout)
 
 
+LEGACY='serviceAccount:'+N+'@cloudbuild.gserviceaccount.com'
+LEGACY_ROW=dict(role='roles/cloudbuild.builds.builder',members=[LEGACY])
+
+
+def legacy_change(doc,before):
+    policy=deepcopy(before)
+    need(policy['bindings'].count(LEGACY_ROW)==1 and
+         sum(len(row['members']) for row in policy['bindings'])==11,'LEGACY_DELTA')
+    policy['bindings'].remove(LEGACY_ROW)
+    m['project_gate'](doc,policy,['roles/cloudbuild.serviceAgent'])
+    return dict(policy=policy,updateMask='bindings,etag')
+
+
 def normalized(policy):
     value=deepcopy(policy)
     for row in value.get('bindings',[]):
@@ -176,6 +189,7 @@ def exclusion(operator,subjects,policies,roles,grants):
         trusted[role]=member
     old={'serviceAccount:'+email for email in subjects}
     need(len(old)==8 and old.isdisjoint({owner,builder,*trusted.values()}),'IDENTITY_COLLISION')
+    old.add(LEGACY)
     rights={}
     reviewed={}
     aliases={'projectOwner:'+P:{owner},'projectEditor:'+P:set(),'projectViewer:'+P:set()}
@@ -384,7 +398,7 @@ class Runner:
         audit=self.private.glob('build-preflight-*/audit-7674283661/enable/intent.json')
         intent,=audit
         since=instant(read(intent)['utc']).isoformat().replace('+00:00','Z')
-        callers=' OR '.join('"'+a+'"' for a in emails+[SA])
+        callers=' OR '.join('"'+a+'"' for a in emails+[SA,LEGACY.split(':')[1]])
         query=dict(resourceNames=['projects/'+P],pageSize=1,filter=(
             'timestamp >= "'+since+'" AND (protoPayload.authenticationInfo.principalEmail=('+callers+') OR '
             'protoPayload.authenticationInfo.serviceAccountDelegationInfo:* OR '
@@ -417,7 +431,7 @@ class Runner:
 
     def admit(self,label,project,created=None,granted=False):
         self.stage='access-'+label
-        need(self.forward and label in ('initial','enabled','copy','upload','grant','dispatch'),'ACCESS_STAGE')
+        need(self.forward and label in ('legacy','initial','enabled','copy','upload','grant','dispatch'),'ACCESS_STAGE')
         old=self.controllers['locals']
         # Scope the identity list to this project and fail on any extra local intermediary.
         def accounts():
@@ -893,7 +907,7 @@ class Runner:
                 missing.append(name)
         self.control(selectors='cloudbuild.googleapis.com' not in missing)
         self.admit('initial',project)
-        print('INITIAL_ADMISSION_PASS baseline=9 projected=11 excluded=8 receipt',self.access,flush=True)
+        print('INITIAL_ADMISSION_PASS baseline=9 projected=11 excluded=9 receipt',self.access,flush=True)
         return missing
 
     def exact_scope(self,missing,cost,anchor):
@@ -925,6 +939,11 @@ class Runner:
              scope['apis']==[a for a in self.doc['setup'][0]['body']['serviceIds'] if a in scope['apis']]
              and m['costs'](*scope['cost']) and scope==self.exact_scope(scope['apis'],scope['cost'],start),
              'RECOVERY_AUTHORITY')
+        if (self.out/'legacy.intent').exists() and not (self.out/'legacy.verified').exists():
+            # Unlink is independent of IAM success. Require explicit reconciliation,
+            # never infer that a lost IAM acknowledgement means no write occurred.
+            print('IAM unresolved. Do not retry. Reconcile the intent, settlement and dependencies first.')
+            need(input('After resolving pending writes type IAM SETTLED: ')=='IAM SETTLED','IAM_PENDING')
         self.check(60)
         need(input('Type RECOVER for only the authorized remaining inverses: ')=='RECOVER','NO_RECOVERY_CONFIRMATION')
         self.recover()
@@ -1006,6 +1025,78 @@ class Runner:
             save(path,dict(bindings=bindings,operation=op,service=state,utc=now().isoformat()))
         print('API_RECONCILED',sha(path),'No API enablement requested.')
 
+    def paused(self):
+        setup=self.private/'setup/continue-7668508242'
+        allowed={'apis.intent','apis.response','apis.verified','scope.json','consent.json','packet.json',
+                 'source.tgz','access-initial.json','cleanup.json','legacy-transfer.json','legacy-scope.json'}
+        need(all(f.name in allowed and f.is_file() and not f.is_symlink() for f in self.out.iterdir()),
+             'NOT_PAUSED')
+        need(not any((setup/name).exists() for name in ('unlink.intent','unlinked')) and
+             not any((self.out/name).exists() for name in ('STOP','closed.json','handoff.json','intent.json')) and
+             {f.name for f in self.out.glob('*.intent')}=={'apis.intent'},'NOT_PAUSED')
+        path=self.out/'cleanup.json'
+        cleanup=read(path)
+        need(cleanup==dict(utc=cleanup['utc'],quarantine=['repository','images','apis','disabled builder'],
+             audit='retained under explicit handoff',deployment=False) and
+             instant(self.prior['start'])<=instant(cleanup['utc'])<=now(),'CLEANUP_SCOPE')
+        return {name:sha(self.out/name) for name in ('cleanup.json','apis.verified','consent.json')}
+
+    def legacy_check(self):
+        self.control()
+        defaults={}
+        for loc in ('global','asia-south1'):
+            base='projects/'+P+'/locations/'+loc
+            obj=self.api('https://cloudbuild.googleapis.com/v1/'+base+'/defaultServiceAccount')
+            need(obj.get('name') in (base+'/defaultServiceAccount',
+                 'projects/'+N+'/locations/'+loc+'/defaultServiceAccount'),'DEFAULT_LOCATION')
+            defaults[loc]=default_builder(dict(obj,name=p['LOCATION']+'/defaultServiceAccount'))
+        need(self.doc['oneBuild']['body']['serviceAccount']==p['PROJECT']+'/serviceAccounts/'+SA,
+             'BUILD_SELECTOR')
+        return defaults
+
+    def correct_legacy(self):
+        # Independent owner operation. Never borrow build consent or move its deadlines.
+        self.forward=False
+        self.check(600)
+        journal=self.paused()
+        need(not any(self.out.glob('legacy*')),'CORRECTION_ALREADY_STARTED')
+        phrase='RETAIN FOR IAM '+digest(journal)[:20]
+        print('Retain billing, audit and alert through guarded recovery only until',self.recover_by)
+        print('Confirm sole custody, active alert, cost limits and monitoring. No build or extension.')
+        need(input('Owner type '+phrase+' to transfer recovery and check dependencies: ')==phrase,'NO_TRANSFER')
+        save(self.out/'legacy-transfer.json',dict(journal=journal,phrase=phrase,utc=now().isoformat()))
+        defaults=self.legacy_check()
+        before=self.api(CRM+':getIamPolicy',m['POLICY'])
+        body=legacy_change(self.doc,before)
+        scope=dict(journal=journal,script=sha(HERE),actor=self.doc['operator'],defaults=defaults,
+                   url=CRM+':setIamPolicy',body=body,expires=self.recover_by.isoformat(),checkpoint=7675545530)
+        save(self.out/'legacy-scope.json',scope)
+        print('Review legacy-scope.json in',self.out,'Defaults',defaults,'ETag',before['etag'])
+        print('Remove only',LEGACY_ROW,'permanently. Preserve service agent and audit. No automatic restore.')
+        print('Confirm no builds, triggers or dependencies anywhere including outside global and Mumbai.')
+        phrase='REMOVE LEGACY BUILDER '+digest(scope)[:20]
+        need(input('Owner type '+phrase+' or Enter to stop: ')==phrase,'NO_IAM_CONSENT')
+        need(defaults==self.legacy_check() and self.paused()==journal and
+             read(self.out/'legacy-scope.json')==scope and
+             self.api(CRM+':getIamPolicy',m['POLICY'])==before,'CORRECTION_DRIFT')
+        self.check(480)
+        save(self.out/'legacy-consent.json',dict(scope=digest(scope),phrase=phrase,utc=now().isoformat()))
+        post=self.once('legacy',scope['url'],body)
+        need(post.get('etag') and post['etag']!=before['etag'] and
+             normalized(post)==normalized(dict(body['policy'],etag=post['etag'])),'CORRECTION_RESPONSE')
+        for delay in (0,120):
+            if delay:
+                time.sleep(delay)
+            need(normalized(self.project())==normalized(post),'REGRANT_OR_DRIFT')
+            save(self.out/('legacy-read-'+str(delay)),dict(policy=digest(post),utc=now().isoformat()))
+        need(self.legacy_check()==defaults,'SELECTOR_DRIFT')
+        self.roles={}
+        self.consent=self.out/'legacy-consent.json'
+        self.admit('legacy',self.project())
+        need(normalized(self.project())==normalized(post),'REGRANT_OR_DRIFT')
+        save(self.out/'legacy.verified',dict(scope=digest(scope),access=self.access,utc=now().isoformat()))
+        print('Legacy excluded in reviewed scopes. No regrant observed at sampled reads. Recovery still required.')
+
     def delta(self):
         self.stage='release-delta'
         allowed={'apis.intent','apis.response','apis.verified','scope.json','consent.json','packet.json',
@@ -1079,7 +1170,7 @@ class Runner:
         self.forward=False
         handoff=self.out/'handoff.json'
         if not handoff.exists():
-            need({f.name for f in self.out.glob('*.intent')}=={'apis.intent'} and
+            need({f.name for f in self.out.glob('*.intent')}-{'legacy.intent'}=={'apis.intent'} and
                  not (self.out/'intent.json').exists(),'UNOWNED_ATTEMPT')
         else:
             saved=read(handoff)
@@ -1089,6 +1180,11 @@ class Runner:
                  instant(self.prior['start'])<=instant(saved['utc'])<self.end,'HANDOFF_AUTHORITY')
             self.scope=scope
             self.consent=handoff
+        if (self.out/'legacy.intent').exists() and not (self.out/'legacy.verified').exists():
+            # Unlink is independent of IAM success. Require explicit reconciliation,
+            # never infer that a lost IAM acknowledgement means no write occurred.
+            print('IAM unresolved. Do not retry. Reconcile the intent, settlement and dependencies first.')
+            need(input('After resolving pending writes type IAM SETTLED: ')=='IAM SETTLED','IAM_PENDING')
         self.check(60)
         need(input('Type RECOVER for guarded remaining recovery only: ')=='RECOVER','NO_RECOVERY_CONFIRMATION')
         self.recover()
@@ -1096,7 +1192,8 @@ class Runner:
 
 def main():
     os.umask(0o077)
-    need(len(sys.argv)==2 and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
+    correct=sys.argv[2:]==['--correct-legacy']
+    need((len(sys.argv)==2 or correct) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
     root=Path(sys.argv[1]).resolve(strict=True)
     private,old,doc,release=m['existing'](Path.home(),recovering=True)
     out=private/NAME
@@ -1113,6 +1210,11 @@ def main():
         runner.s=session
         with session:
             runner.reconcile_api(saved)
+            if correct:
+                runner.correct_legacy()
+                print('Build window unchanged. Proceed only with guarded settlement.')
+                runner.recovery_only()
+                return
             setup=private/'setup/continue-7668508242'
             if any((out/name).exists() for name in ('handoff.json','cleanup.json','STOP')) or any(
                     (setup/name).exists() for name in ('unlink.intent','unlinked')):

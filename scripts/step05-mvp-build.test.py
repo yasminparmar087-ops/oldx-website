@@ -178,6 +178,101 @@ class Dispatch(unittest.TestCase):
         self.assertFalse((self.out/'handoff.json').exists())
         x.recover.assert_called_once()
 
+    def paused_case(self):
+        x,saved=self.original_api()
+        x.reconcile_api(saved)
+        save(self.out/'cleanup.json',dict(utc=saved['utc'],quarantine=['repository','images','apis','disabled builder'],
+             audit='retained under explicit handoff',deployment=False))
+        baseline=dict(etag='old',bindings=[dict(role='roles/test'+str(i),members=['user:test']) for i in range(9)],
+                      auditConfigs=[dict(service='iam.googleapis.com',
+                          auditLogConfigs=[dict(logType='ADMIN_READ'),dict(logType='DATA_READ')])])
+        role='roles/cloudbuild.serviceAgent'
+        live=dict(baseline,etag='new',bindings=baseline['bindings']+[
+            dict(role=role,members=[r['b']['RELEASE'][role]]),r['LEGACY_ROW']])
+        x.doc.update(buildPolicy=baseline,buildReceipt=r['m']['AUDIT_RECEIPT'],
+                     priorPolicy=r['digest'](baseline),anticipatedOnly=r['b']['RELEASE'])
+        x.legacy_check=Mock(return_value={})
+        x.admit=Mock()
+        return x,live
+
+    def test_legacy_exact(self):
+        x,live=self.paused_case()
+        body=r['legacy_change'](x.doc,live)
+        self.assertEqual(body,dict(policy=dict(live,bindings=live['bindings'][:-1]),updateMask='bindings,etag'))
+        for bad in (dict(live,auditConfigs=[]),dict(live,etag=''),dict(live,bindings=live['bindings'][:-1]+[
+                     dict(r['LEGACY_ROW'],condition={})]),dict(live,bindings=live['bindings'][:-2]+[
+                     dict(role='roles/editor',members=['user:test']),r['LEGACY_ROW']])):
+            with self.assertRaises(ValueError):
+                r['legacy_change'](x.doc,bad)
+
+    def approve_legacy(self,prompt):
+        return prompt.split('type ')[1].split(' to transfer')[0].split(' or Enter')[0]
+
+    def test_legacy_retain_and_verify(self):
+        x,live=self.paused_case()
+        prior=x.paused()
+        post=dict(r['legacy_change'](x.doc,live)['policy'],etag='post')
+        x.api=Mock(side_effect=[live,live,post,post,post,post,post])
+        with patch('builtins.input',self.approve_legacy),patch('time.sleep') as wait:
+            x.correct_legacy()
+        wait.assert_called_once_with(120)
+        self.assertTrue((self.out/'legacy.verified').exists())
+        self.assertEqual(prior['cleanup.json'],r['sha'](self.out/'cleanup.json'))
+        self.assertEqual(sum(c.args[0].endswith(':setIamPolicy') for c in x.api.call_args_list),1)
+        with self.assertRaisesRegex(ValueError,'NOT_PAUSED'):
+            x.correct_legacy()
+
+    def test_legacy_regrant(self):
+        x,live=self.paused_case()
+        post=dict(r['legacy_change'](x.doc,live)['policy'],etag='post')
+        x.api=Mock(side_effect=[live,live,post,post,live])
+        with patch('builtins.input',self.approve_legacy),patch('time.sleep'),self.assertRaisesRegex(ValueError,'DEFAULT_BUILDER_GRANT'):
+            x.correct_legacy()
+        self.assertFalse((self.out/'legacy.verified').exists())
+
+    def test_legacy_stale_and_unlink(self):
+        x,live=self.paused_case()
+        x.api=Mock(side_effect=[live,dict(live,etag='changed')])
+        with patch('builtins.input',self.approve_legacy),self.assertRaisesRegex(ValueError,'CORRECTION_DRIFT'):
+            x.correct_legacy()
+        self.assertFalse((self.out/'legacy.intent').exists())
+        setup=self.out/'setup/continue-7668508242'
+        setup.mkdir(parents=True)
+        (setup/'unlink.intent').touch()
+        with self.assertRaisesRegex(ValueError,'NOT_PAUSED'):
+            x.paused()
+
+    def test_legacy_lost_response(self):
+        x,live=self.paused_case()
+        x.api=Mock(side_effect=[live,live,TimeoutError()])
+        with patch('builtins.input',self.approve_legacy),self.assertRaises(TimeoutError):
+            x.correct_legacy()
+        with self.assertRaisesRegex(ValueError,'NOT_PAUSED'):
+            x.correct_legacy()
+        self.assertFalse((self.out/'legacy.verified').exists())
+
+        x.recover=Mock()
+        with patch('builtins.input',return_value='RECOVER'),self.assertRaisesRegex(ValueError,'IAM_PENDING'):
+            x.recovery_only()
+        x.recover.assert_not_called()
+        with patch('builtins.input',side_effect=['IAM SETTLED','RECOVER']):
+            x.recovery_only()
+        x.recover.assert_called_once()
+
+    def test_legacy_transfer_is_not_consent(self):
+        x,live=self.paused_case()
+        x.api=Mock(return_value=live)
+        with patch('builtins.input',lambda q:self.approve_legacy(q) if 'transfer' in q else ''),self.assertRaisesRegex(ValueError,'NO_IAM_CONSENT'):
+            x.correct_legacy()
+        self.assertFalse((self.out/'legacy.intent').exists())
+        self.assertFalse((self.out/'handoff.json').exists())
+
+    def test_legacy_bucket_escape(self):
+        evaluate=self.closure()
+        self.policies['source']['bindings'][0]['members']=[r['LEGACY']]
+        with self.assertRaisesRegex(ValueError,'INDIRECT_AUTHORITY'):
+            evaluate()
+
     def closure(self):
         self.ag='roles/cloudbuild.serviceAgent'
         self.old=['old'+str(i) for i in range(8)]
@@ -194,7 +289,7 @@ class Dispatch(unittest.TestCase):
     def test_exclusion_and_indirect_selector(self):
         evaluate=self.closure()
         evidence=evaluate()
-        self.assertEqual(len(evidence['excluded']),8)
+        self.assertEqual(len(evidence['excluded']),9)
         self.assertIn(p['MEMBER'],evidence['graph'][r['b']['RELEASE'][self.ag]]['targets'])
         self.policies['project']['bindings'].append(dict(role=self.ag,members=['serviceAccount:old6'],
                                                         condition=dict(expression='false')))
@@ -322,7 +417,7 @@ class Dispatch(unittest.TestCase):
         self.expanded_preflight()
         record=r['read'](self.out/'access-initial.json')
         self.assertIsNone(record['consent'])
-        self.assertEqual(len(record['excluded']),8)
+        self.assertEqual(len(record['excluded']),9)
         self.assertEqual(len(record['graph']),9)
         projected=record['releaseProjection']
         self.assertEqual(len(projected['graph']),11)

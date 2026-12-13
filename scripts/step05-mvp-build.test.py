@@ -626,7 +626,7 @@ class Dispatch(unittest.TestCase):
     def test_creator_and_pair_exclusion(self):
         x=self.lease()
         self.closure()
-        self.roles[self.ag].append('artifactregistry.repositories.createOnPush')
+        self.roles[self.ag].append('artifactregistry.repositories.create')
         with self.assertRaisesRegex(ValueError,'OTHER_REPOSITORY_CREATOR'):
             r['creator_gate'](self.policies['project'],self.roles,'test')
         self.roles[self.ag].pop()
@@ -664,6 +664,7 @@ class Dispatch(unittest.TestCase):
     def test_lease_requires_settlement_and_rebinds_bucket_etag(self):
         x=self.lease()
         x.authenticate_grant=Mock()
+        x.prior=dict(start=start.isoformat())
         x.billing=x.out/'billing'
         x.billing.mkdir()
         with self.assertRaisesRegex(ValueError,'FINISH_GUARDED_UNLINK_FIRST'):
@@ -1069,6 +1070,170 @@ class Dispatch(unittest.TestCase):
             return dict(name=role,includedPermissions=roles[role])
         x.api=api
         x.readiness()
+
+    def test_expanded_project_creators_and_effective_paths(self):
+        self.expanded_preflight()
+        x=self.runner
+        project=x.api(r['CRM']+':getIamPolicy')
+        roles=x.roles
+        operator=x.doc['operator']
+        cb='roles/cloudbuild.serviceAgent'
+        run='roles/run.serviceAgent'
+        project['bindings'].extend(dict(role=role,members=[member]) for role,member in r['b']['RELEASE'].items())
+        creators=r['creator_gate'](project,roles,operator)
+        self.assertEqual({k:v['permission'] for k,v in creators.items()},
+                         {run:'artifactregistry.repositories.create',cb:'artifactregistry.repositories.createOnPush'})
+        evidence=r['exclusion'](operator,x.controllers['locals'],dict(project=project,repository={}),roles,{})
+        self.assertEqual(len(evidence['excluded']),9)
+        for role,entry in creators.items():
+            self.assertEqual(entry['expanded'],r['digest'](sorted(roles[role])))
+            self.assertEqual(evidence['reviewedProviderPaths'][entry['member']]['role'],role)
+            self.assertIn(entry['permission'],evidence['graph'][entry['member']]['scopes']['project'])
+            binding=next(row for row in project['bindings'] if row['role']==role)
+            for changed in (dict(binding,members=['user:other']),dict(binding,condition=dict(expression='true')),
+                            dict(binding,members=binding['members']+[p['MEMBER']])):
+                altered=dict(bindings=[changed if item is binding else item for item in project['bindings']])
+                with self.assertRaisesRegex(ValueError,'OTHER_REPOSITORY_CREATOR'):
+                    r['creator_gate'](altered,roles,operator)
+            extra={**roles,role:sorted(set(roles[role])|r['CREATORS'])}
+            with self.assertRaisesRegex(ValueError,'OTHER_REPOSITORY_CREATOR'):
+                r['creator_gate'](project,extra,operator)
+        with self.assertRaisesRegex(ValueError,'OTHER_REPOSITORY_CREATOR'):
+            r['creator_gate'](project,{**roles,'roles/pubsub.serviceAgent':['artifactregistry.repositories.create']},operator)
+
+    def provider_fixture(self):
+        x=self.lease()
+        x.selector_since=start.isoformat()
+        old=r['read'](Path(__file__).resolve().parents[1]/'deployment/four-role/v2-four-role-private-off-build.request.json')
+        build=dict(steps=[],images=[],serviceAccount=p['PROJECT']+'/serviceAccounts/'+p['SA'],
+                   source={},queueTtl='600s',timeout='4800s',options={})
+        proofs={}
+        for role in ('mediator','gateway','backend','reader'):
+            tag=p['REGISTRY']+'/'+role+':r'+'1'*24+'-off'
+            build['images'].append(tag)
+            step=next(s for s in old['steps'] if s['id']=='v2-build-'+role)
+            proofs[role]=dict(inventory='a'*64)
+            verify="cd /workspace/"+role+"\necho '"+'a'*64+"  SHA256SUMS' | sha256sum -c -\nsha256sum --quiet -c SHA256SUMS\n"
+            script=step['script'].replace(step['script'].splitlines()[2],verify+"image='"+tag+"'")
+            build['steps'].append(dict(step,script=script.replace('/v2-role-proof/'+role,'/workspace/'+role)))
+        x.release.update(proofs=proofs,build=build)
+        x.doc['oneBuild']=dict(body=build)
+        return x
+
+    def test_provider_push_destinations(self):
+        x=self.provider_fixture()
+        build=x.release['build']
+        self.assertEqual(r['build_destinations'](x.doc,x.release),r['digest'](build))
+        tag=build['images'][0]
+        build['images'][0]='gcr.io/'+p['P']+'/unexpected:tag'
+        with self.assertRaisesRegex(ValueError,'FOREIGN_PUSH'):
+            r['build_destinations'](x.doc,x.release)
+        build['images'][0]=tag
+        build['steps'][2]['script']+='\ndocker push unexpected'
+        with self.assertRaisesRegex(ValueError,'UNREVIEWED_BUILD_STEP'):
+            r['build_destinations'](x.doc,x.release)
+
+    def test_run_selector_or_hidden_locations_rejected(self):
+        x=self.provider_fixture()
+        for result in (dict(items=[{}]),dict(unreachable=['us-east1']),dict(metadata={'continue':'more'})):
+            x.api=Mock(return_value=result)
+            with self.assertRaisesRegex(ValueError,'RUN_SELECTOR_OR_PARTIAL'):
+                x.provider_selectors()
+        x.api=Mock(side_effect=[{},{},dict(entries=[{}])])
+        with self.assertRaisesRegex(ValueError,'PROVIDER_SELECTOR_ACTIVITY'):
+            x.provider_selectors()
+        x.api=Mock(return_value={})
+        self.assertEqual(set(x.provider_selectors()['run']),{'services','jobs'})
+
+    def test_prelink_denial_never_relinks(self):
+        x=self.lease()
+        x.forward=True
+        x.end=None
+        x.previous=self.out
+        x.unlinked=Mock()
+        x.retained_files=Mock()
+        x.destination=Mock()
+        x.pre_restore=Mock()
+        x.isolation=Mock(side_effect=ValueError('OTHER_REPOSITORY'))
+        role='roles/cloudbuild.serviceAgent'
+        x.api=Mock(return_value=dict(bindings=[dict(role=role,members=[r['b']['RELEASE'][role]])]))
+        with patch.dict(r['m'],project_gate=Mock()),patch('builtins.input',side_effect=AssertionError),self.assertRaisesRegex(
+                ValueError,'OTHER_REPOSITORY'):
+            x.restart_billing(self.out,self.out/'new')
+        x.pre_restore.assert_called_once()
+        x.isolation.assert_called_once_with('review')
+        x.api.assert_called_once_with(r['CRM']+':getIamPolicy',r['m']['POLICY'])
+        self.assertFalse((self.out/'new').exists())
+
+    def test_full_role_prelink_read_only(self):
+        self.expanded_preflight()
+        x=self.provider_fixture()
+        x.end=None
+        x.doc['operator']='owner@example.invalid'
+        x.archive=self.out/'archive'
+        x.previous=x.archive/'settled'
+        x.previous.mkdir(parents=True)
+        x.uid='9'*21
+        x.created=dict(email=p['SA'],uniqueId=x.uid,projectId=p['P'])
+        x.failed=dict(utc=start.isoformat())
+        x.before={'etag':'repo'}
+        x.release['base']=p['REGISTRY']+'/oldx-step05-v2-custom-base@sha256:'+p['BASE']
+        x.doc['copy']=['gcrane','cp','source',x.release['base'].split('@')[0]+':base-'+p['BASE'][:12]]
+        repo=dict(name=r['AR_NAMES'][0],createTime='one',format='DOCKER',dockerConfig=dict(immutableTags=True))
+        for name,value in [('repo.verified',repo),('before1',x.before),('builder.response',x.created),
+                           ('source.tgz',{}),('packet.json',{}),('base-manifest.json',{}),('copy.reconciled.json',{})]:
+            save(x.archive/name,value)
+        for name in ('handoff.json','closed.json'):
+            save(x.previous/name,{})
+        baseline=x.api
+        project=baseline(r['CRM']+':getIamPolicy')
+        project=dict(project,etag='new',bindings=project['bindings']+[
+             dict(role=k,members=[v]) for k,v in r['b']['RELEASE'].items()])
+        save(x.previous/'undo0.verified',baseline('bucket'))
+        x.grants[0]['read']='bucket'
+        x.doc['source']=r['sha'](x.archive/'source.tgz')
+        obj='step05/build/'+x.doc['source']+'.tgz'
+        x.release['build']['source']=dict(storageSource=dict(bucket=p['BUCKET'],object=obj))
+        x.grants[0]['addOnly']['condition']['expression']='time && resource.name == "projects/_/buckets/'+p['BUCKET']+'/objects/'+obj+'"'
+        x.saved_roles=[]
+        for i,row in enumerate(x.grants):
+            step=x.doc['setup'][3+i]['body']
+            step['roleId']=row['addOnly']['role'].split('/')[-1]
+            x.saved_roles.append(dict(step['role'],name=row['addOnly']['role'],etag='retired',deleted=True,stage='GA'))
+        def api(url,body=None):
+            if body is not None:
+                self.assertTrue(url.endswith((':getIamPolicy','entries:list')),url)
+            if url==r['b']['BILL']: return dict(projectId=p['P'],billingEnabled=False)
+            if url==r['CRM']+':getIamPolicy': return project
+            if url==r['AR']: return repo
+            if url.startswith(r['AR']+'/dockerImages'):
+                return dict(dockerImages=[dict(uri=x.release['base'],tags=['base-'+p['BASE'][:12]])])
+            if url.startswith(r['AR']+':getIamPolicy'): return x.before
+            if '/locations?pageSize=' in url:
+                return dict(locations=[dict(locationId=k) for k in ('us','eu','asia','asia-south1')])
+            if url.endswith('/repositories?pageSize=2'):
+                return dict(repositories=[repo] if 'asia-south1' in url else [])
+            if url==r['ACCOUNT']: return dict(x.created,disabled=True)
+            if url.startswith(r['ACCOUNT']+'/keys'): return {}
+            if url.startswith(r['b']['IAM']+'?'):
+                result=baseline(url)
+                result['accounts'].append(x.created)
+                return result
+            if url.endswith(('/services','/jobs','/builds','/triggers')): return {}
+            if url.endswith('/defaultServiceAccount'): return dict(name=url.split('/v1/')[1])
+            for role in x.saved_roles:
+                if url.endswith('/'+role['name']): return role
+            return baseline(url,body)
+        x.api=Mock(side_effect=api)
+        with patch.dict(p,BASE=r['sha'](x.archive/'base-manifest.json')),patch.dict(
+                r['proof'],PACKET=r['sha'](x.archive/'packet.json')):
+            x.release['base']=p['REGISTRY']+'/oldx-step05-v2-custom-base@sha256:'+p['BASE']
+            x.doc['copy'][3]=x.release['base'].split('@')[0]+':base-'+p['BASE'][:12]
+            result=x.prelink_admission(project)
+        self.assertEqual(set(result['creators']),set(r['PROVIDER_CREATORS']))
+        self.assertEqual(len(result['excluded']),9)
+        self.assertFalse(result['billingEnabled'])
+        self.assertFalse((self.out/'billing/link.intent').exists())
 
     def test_real_agent_preconsent(self):
         self.expanded_preflight()

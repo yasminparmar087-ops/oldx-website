@@ -111,10 +111,53 @@ def lease_project_gate(doc,live,agents):
     m['project_gate'](doc,without,agents,True)
 
 
+PROVIDER_CREATORS={
+    'roles/cloudbuild.serviceAgent':(b['RELEASE']['roles/cloudbuild.serviceAgent'],
+                                     'artifactregistry.repositories.createOnPush'),
+    'roles/run.serviceAgent':(b['PAIRS']['roles/run.serviceAgent'],'artifactregistry.repositories.create')
+}
+
+
 def creator_gate(project,roles,operator):
+    # This is a positive inventory of residual powers. Absence of a usable selector
+    # is checked separately. Never infer that either provider lacks permission.
+    creators={}
     for binding in project['bindings']:
-        if CREATORS.intersection(roles[binding['role']]):
-            need(binding==dict(role='roles/owner',members=['user:'+operator]),'OTHER_REPOSITORY_CREATOR')
+        role=binding['role']
+        powers=CREATORS.intersection(roles[role])
+        if not powers:
+            continue
+        if role=='roles/owner':
+            need(binding==dict(role=role,members=['user:'+operator]),'OTHER_REPOSITORY_CREATOR')
+            continue
+        member,permission=PROVIDER_CREATORS.get(role,(None,None))
+        need(powers=={permission} and binding==dict(role=role,members=[member]) and
+             role not in creators,'OTHER_REPOSITORY_CREATOR')
+        creators[role]=dict(member=member,permission=permission,expanded=digest(sorted(roles[role])))
+    need(set(creators)==set(PROVIDER_CREATORS),'CREATOR_BASELINE_CHANGED')
+    return creators
+
+
+def build_destinations(doc,release):
+    # Reconstruct the reviewed build scripts. The gcr.io Docker worker is a
+    # digest-pinned input. Only Cloud Build's four explicit images may be pushed.
+    build=release['build']
+    need(build==doc['oneBuild']['body'] and build['serviceAccount']==p['PROJECT']+'/serviceAccounts/'+SA and
+         set(build)=={'source','serviceAccount','images','steps','timeout','queueTtl','options'} and
+         len(build['steps'])==len(set(build['images']))==len(build['images'])==4,'BUILD_DESTINATIONS')
+    template=HERE.parents[1]/'deployment/four-role/v2-four-role-private-off-build.request.json'
+    need(sha(template)=='71f90d95348c3a8602ecafc015fadd5c7c269965c21953ed787a170619987434','WORKER_TEMPLATE')
+    old={s['id']:s for s in read(template)['steps']}
+    for role,tag,step in zip(('mediator','gateway','backend','reader'),build['images'],build['steps']):
+        need(re.fullmatch(re.escape(p['REGISTRY'])+r'/[a-z0-9-]+:r[a-f0-9]{24}-off',tag),'FOREIGN_PUSH')
+        prior=old['v2-build-'+role]
+        pin=release['proofs'][role]['inventory']
+        need(re.fullmatch('[a-f0-9]{64}',pin),'CONTEXT_PIN')
+        verify="cd /workspace/"+role+"\necho '"+pin+"  SHA256SUMS' | sha256sum -c -\nsha256sum --quiet -c SHA256SUMS\n"
+        script=re.sub('^image=.*$',verify+"image='"+tag+"'",prior['script'],count=1,flags=re.M)
+        script=script.replace('/v2-role-proof/'+role,'/workspace/'+role,1)
+        need(step==dict(prior,script=script),'UNREVIEWED_BUILD_STEP')
+    return digest(build)
 
 
 def unchanged(before,live):
@@ -539,7 +582,10 @@ class Runner:
         project=self.api(sdk['CRM'])
         need(project['projectNumber']==N and project['projectId']==P and not project.get('parent')
              and project['lifecycleState']=='ACTIVE','PROJECT_PARENT')
-        b['verify'](self.old['requests'][0],self.api(b['BILL']))
+        if getattr(self,'checking_unlinked',False):
+            self.unlinked()
+        else:
+            b['verify'](self.old['requests'][0],self.api(b['BILL']))
         # Only post-receipt changes and newly enabled service selectors matter.
         names=(*b['PRESERVE'],*b['REMAIN'])
         emails=[n+'@'+P+'.iam.gserviceaccount.com' for n in names]+[m['AGENT'],b['DEFAULT']]
@@ -567,6 +613,8 @@ class Runner:
         if not selectors:
             return
         self.selectors()
+        if self.paired:
+            self.controllers['providerSelectors']=self.provider_selectors()
 
     def selectors(self):
         for location in ['global','asia-south1']:
@@ -648,10 +696,16 @@ class Runner:
                      'CUSTOM_ROLE_DRIFT')
                 additions[name]=binding
         if self.paired:
-            creator_gate(project,expanded,self.doc['operator'])
+            creators=creator_gate(project,expanded,self.doc['operator'])
             if granted:
                 additions['project']=[additions.pop('repository'),additions['project']]
         result=exclusion(self.doc['operator'],old,policies,expanded,additions)
+        if self.paired:
+            need(self.controllers.get('providerSelectors') and
+                 self.controllers['providerSelectors']['build']==build_destinations(self.doc,self.release) and
+                 all(result['reviewedProviderPaths'].get(v['member'],{}).get('role')==k
+                     for k,v in creators.items()),'CREATOR_PATH_UNVERIFIED')
+            result['creatorBoundary']=creators
         if label=='initial':
             baseline=b['baseline'](self.doc['operator'])+[m['phase']['v']['MANAGEMENT'],
                 m['phase']['v']['a']['RULES'],['roles/firestore.serviceAgent',b['PAIRS']['roles/firestore.serviceAgent']]]
@@ -1248,6 +1302,8 @@ class Runner:
             defaults[loc]=default_builder(dict(obj,name=p['LOCATION']+'/defaultServiceAccount'))
         need(self.doc['oneBuild']['body']['serviceAccount']==p['PROJECT']+'/serviceAccounts/'+SA,
              'BUILD_SELECTOR')
+        if self.paired:
+            self.controllers['defaults']=defaults
         return defaults
 
     def correct_legacy(self):
@@ -1454,6 +1510,8 @@ class SettledRunner(Runner):
             return
         auth=self.billing/'authority.json'
         if (self.billing/'link.intent').exists():
+            if self.paired:
+                self.history_hashes['prelink']=digest(read(self.billing/'prelink.json'))
             saved=read(auth)
             scope=saved['scope']
             need(scope==self.authority(instant(scope['start']),scope['cost']) and
@@ -1470,6 +1528,12 @@ class SettledRunner(Runner):
             agents=sorted({row['role'] for row in before['bindings'] if row['role'] in b['RELEASE']})
             need('roles/cloudbuild.serviceAgent' in agents,'AGENT_DRIFT')
             m['project_gate'](self.doc,before,agents)
+            prelink=self.prelink_admission(before)
+            self.history_hashes['prelink']=digest(prelink)
+            print('PRELINK_READ_ONLY_PASS',self.history_hashes['prelink'],prelink['inventory']['only'])
+            print('Provider powers remain. Cloud Build can create on push. Cloud Run can create repositories.')
+            print('No Run deployment, source deploy, trigger, other push or provider action is authorized.')
+            print('Monitoring detects drift and cannot prevent creation. Decline if this residual is unacceptable.')
         elif LEGACY_ROW in before.get('bindings',[]):
             legacy_change(self.doc,before)
         else:
@@ -1490,6 +1554,8 @@ class SettledRunner(Runner):
         need(self.api(CRM+':getIamPolicy',m['POLICY'])==before,'PRELINK_POLICY_DRIFT')
         for name in ('packet.json','source.tgz','consent.json','apis.verified'):
             write_bytes(self.out/name,(parent/name).read_bytes())
+        if self.paired:
+            save(self.billing/'prelink.json',prelink)
         save(auth,dict(scope=scope,phrase=phrase,utc=now().isoformat()))
         self.bind_restart(scope)
         save(self.billing/'link.intent',scope['link'])
@@ -1723,8 +1789,9 @@ class CopyRunner(SettledRunner):
     def pre_restore(self):
         self.retired()
         self.legacy_check()
-        need(sha(self.out/'source.tgz')==self.doc['source'] and sha(self.out/'base-manifest.json')==p['BASE']
-             and sha(self.out/'packet.json')==proof['PACKET'],'RETAINED_INPUT')
+        inputs=self.archive if getattr(self,'checking_unlinked',False) else self.out
+        need(sha(inputs/'source.tgz')==self.doc['source'] and sha(self.out/'base-manifest.json')==p['BASE']
+             and sha(inputs/'packet.json')==proof['PACKET'],'RETAINED_INPUT')
         local=self.api(ACCOUNT+':getIamPolicy',m['POLICY'])
         keys=self.api(ACCOUNT+'/keys?keyTypes=USER_MANAGED&fields=keys(name)')
         need(not local.get('bindings') and not keys.get('keys') and not keys.get('nextPageToken'),'BUILDER_CONTROLLER')
@@ -1944,6 +2011,8 @@ class ProjectLease(GrantRecovery):
     paired=True
 
     def settled_inputs(self):
+        # Cover the original API activation onward, including earlier regions.
+        self.selector_since=self.prior['start']
         self.authenticate_grant()
         self.previous=self.out
         need((self.previous/'closed.json').is_file() and (self.billing/'unlinked').is_file(),
@@ -1990,6 +2059,53 @@ class ProjectLease(GrantRecovery):
         self.settled_inputs()
         self.restart_billing(self.archive,self.private/(NAME+'-7678288722'))
 
+    def provider_selectors(self,submitted=False):
+        run={}
+        for group,kind in [('serving.knative.dev','services'),('run.googleapis.com','jobs')]:
+            url='https://run.googleapis.com/apis/'+group+'/v1/namespaces/'+P+'/'+kind
+            result=self.api(url)
+            need(isinstance(result,dict) and not result.get('items') and not result.get('unreachable')
+                 and not result.get('metadata',{}).get('continue') and not result.get('nextPageToken'),
+                 'RUN_SELECTOR_OR_PARTIAL')
+            run[kind]=digest(result)
+        # Project-wide Admin Activity also covers regional operations outside
+        # the pinned global/Mumbai Cloud Build selector reads and Run worker pools.
+        activity='protoPayload.serviceName="run.googleapis.com" OR (protoPayload.serviceName="cloudbuild.googleapis.com"'
+        if submitted:
+            activity+=' AND protoPayload.methodName =~ "(Trigger|Connection|WorkerPool|Repository)"'
+        activity+=')'
+        query=dict(resourceNames=[p['PROJECT']],pageSize=1,filter=(
+            'logName="projects/'+P+'/logs/cloudaudit.googleapis.com%2Factivity" AND '
+            'timestamp >= "'+self.selector_since+'" AND ('+activity+')'))
+        events=self.api('https://logging.googleapis.com/v2/entries:list',query)
+        need(not events.get('entries') and not events.get('nextPageToken'),'PROVIDER_SELECTOR_ACTIVITY')
+        return dict(run=run,activity=digest(events),build=build_destinations(self.doc,self.release))
+
+    def prelink_admission(self,project):
+        # All checks run with billing still OFF. No persisted forward marker
+        # until the owner has reviewed the exact residual and relink scope.
+        prior_out,prior_consent=self.out,self.consent
+        self.checking_unlinked=True
+        try:
+            with tempfile.TemporaryDirectory(dir=self.private) as folder:
+                self.out=Path(folder)
+                self.consent=self.previous/'handoff.json'
+                self.retained_files()
+                self.destination()
+                self.pre_restore()
+                self.isolation('review')
+                access=read(self.out/'access-enabled.json')
+                need(access['policyHashes']['project']==digest(project) and
+                     self.project()==project,'PRELINK_POLICY_DRIFT')
+                self.unlinked()
+                return dict(creators=access['creatorBoundary'],project=digest(project),
+                    selectors=access['controls'],excluded=access['excluded'],roles=digest(access['roles']),
+                    inventory=read(self.out/'isolation-review.json')['inventory'],uid=self.uid,
+                    prior=sha(self.previous/'closed.json'),billingEnabled=False)
+        finally:
+            self.out,self.consent=prior_out,prior_consent
+            self.checking_unlinked=False
+
     def all_repositories(self):
         root=AR_ROOT+p['PROJECT']+'/locations'
         locations=set()
@@ -2022,6 +2138,8 @@ class ProjectLease(GrantRecovery):
 
     def isolation(self,label):
         inventory=self.all_repositories()
+        if label in ('monitor','after-revoke'):
+            self.provider_selectors(submitted=True)
         unchanged(self.before,self.policy(1))
         path=self.out/'isolation-review.json'
         if label!='review':
@@ -2044,22 +2162,28 @@ class ProjectLease(GrantRecovery):
         return dict(base,checkpoint=7678288722,previous=sha(self.previous/'handoff.json'),
             history=self.history_hashes,projectPolicy=sha(self.out/'project.preimage'),
             isolation=sha(self.out/'isolation-review.json'),access=sha(self.out/'access-enabled.json'),
+            providerResidual='Cloud Build createOnPush and Cloud Run direct create retained only on exact Google agents. No concurrent provider use. Monitoring is not prevention.',
             projectWide=True,projectPermissions=IMAGE_PERMS,repositoryIamWrites=False,
             projectChange='One ETag-bound ImageIO and BuildLog pair, request.time only, same automatic expiry',
             freeze='Sole owner, no concurrent creation, workloads, IAM or delegation through recovery',
             recovery='Remove both exact project bindings together against acknowledged ETag. Retain repository and base.',
             handoff='Fresh billing and recovery only for this isolated project lease')
 
-    def remaining_build(self):
+    def retained_files(self):
         for name in ('base-manifest.json','before1','builder.response'):
             write_bytes(self.out/name,(self.archive/name).read_bytes())
         write_bytes(self.out/'before0',(self.previous/'undo0.verified').read_bytes())
+
+    def remaining_build(self):
+        self.retained_files()
         self.destination()
         self.pre_restore()
         self.isolation('review')
         project=self.project()
         need(digest(project)==read(self.out/'access-enabled.json')['policyHashes']['project'],'PROJECT_PREIMAGE_DRIFT')
         save(self.out/'project.preimage',project)
+        print('Accept residual provider authority only if safe. Run retains direct create and Build retains createOnPush.')
+        print('No Run/source deploys, triggers, other builds or pushes. Monitoring cannot prevent creation.')
         print('Project-wide temporary Step05ImageIO on',P,'for UID',self.uid,IMAGE_PERMS)
         print('Applies to every repository including any newly created during the lease. Only',REPO,'observed.')
         print('Confirm sole control and freeze repository creation, unrelated workloads, IAM and delegation through recovery.')

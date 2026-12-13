@@ -24,6 +24,160 @@ class Dispatch(unittest.TestCase):
         self.runner=r['Runner'](None,None,self.out,{},self.doc,
             dict(build=dict(source=dict(storageSource=dict(object='a'))),base='base'),self.out)
 
+    def test_operation_endpoints(self):
+        x=self.runner
+        op=r['OPERATION']
+        self.assertEqual(op,'operations/acf.p2-888378486197-f93e35dd-3962-4521-8376-18ce46aca550')
+        self.assertEqual(r['operation_url'](r['b']['SU'],op),r['b']['SU']+op)
+        for loc in r['LOCATIONS']:
+            for leaf in ('f93e35dd-3962-4521-8376-18ce46aca550','operation-173.45_a','op:1+2'):
+                name=loc+'/operations/'+leaf
+                x.api=Mock(return_value=dict(name=name,done=True))
+                x.wait_op(dict(name=name),r['AR_ROOT'])
+                x.api.assert_called_once_with(r['AR_ROOT']+loc+'/operations/'+leaf.replace(':','%3A').replace('+','%2B'))
+        for path in ('operations/..','operations/.','operations/a%2Fb','operations/a?key',
+                     'operations/a/b','https://example.com/operations/id','operations/a#b'):
+            with self.assertRaises(ValueError):
+                r['operation_url'](r['b']['SU'],path)
+        for path in (op,'projects/other/locations/asia-south1/operations/a',
+                     'projects/'+p['P']+'/locations/us/operations/a'):
+            with self.assertRaises(ValueError):
+                r['operation_url'](r['AR_ROOT'],path)
+        x.api=Mock(return_value=dict(name='operations/other',done=True))
+        with self.assertRaisesRegex(ValueError,'OP_IDENTITY'):
+            x.wait_op(dict(name=op),r['b']['SU'])
+
+    def test_default_resource_names(self):
+        name=p['LOCATION']+'/defaultServiceAccount'
+        for email in (r['b']['DEFAULT'],p['N']+'@cloudbuild.gserviceaccount.com'):
+            for prefix in ('','projects/'+p['P']+'/serviceAccounts/','projects/'+p['N']+'/serviceAccounts/'):
+                self.assertEqual(r['default_builder'](dict(name=name,serviceAccountEmail=prefix+email)),email)
+        self.assertEqual(r['default_builder'](dict(name=name)),'')
+        with self.assertRaisesRegex(ValueError,'DEFAULT_ACCOUNT'):
+            r['default_builder'](dict(name=name,serviceAccountEmail='projects/foreign/serviceAccounts/'+r['b']['DEFAULT']))
+
+    def original_api(self):
+        x=self.runner
+        now=r['RECOVERY_LIMIT']-300*minute
+        clock=patch.dict(x.check.__globals__,now=lambda:now+10*minute)
+        clock.start()
+        self.addCleanup(clock.stop)
+        x.clock=(now+10*minute,x.clock[1])
+        (self.out/'packet.json').write_bytes(b'packet')
+        (self.out/'source.tgz').write_bytes(b'archive')
+        pin=patch.dict(r['proof'],PACKET=r['sha'](self.out/'packet.json'))
+        pin.start()
+        self.addCleanup(pin.stop)
+        x.doc.update(operator='test',setup=[dict(url=r['b']['SU']+'projects/'+p['N']+'/services:batchEnable',
+            body=dict(serviceIds=[r['SERVICE']]))],source=r['sha'](self.out/'source.tgz'),inverseBilling='pin',
+            copy=[],upload={},oneBuild=dict(body=dict(serviceAccount=p['PROJECT']+'/serviceAccounts/'+p['SA'])))
+        save(self.out/'access-initial.json',dict(step='initial',consent=None,audit=r['m']['AUDIT_RECEIPT'],
+             excluded=list(range(8)),graph=list(range(9)),releaseProjection=dict(graph=list(range(11))),
+             controls=dict(selectors={}),ids={},roles={}))
+        scope=x.exact_scope([r['SERVICE']],['85','1','20','255'],now)
+        scope['script']=r['PRIOR_SCRIPT']
+        save(self.out/'scope.json',scope)
+        save(self.out/'consent.json',dict(scope=scope,utc=now.isoformat(),
+             phrase='BUILD AND RECOVER '+r['digest'](scope)[:20]))
+        save(self.out/'apis.intent',dict(scope['enable'],method='POST',utc=now.isoformat()))
+        save(self.out/'apis.response',dict(name=r['OPERATION']))
+        x.api=Mock(side_effect=[dict(name=r['OPERATION'],done=True),
+            dict(name='projects/'+p['N']+'/services/'+r['SERVICE'],state='ENABLED')])
+        return x,x.original()
+
+    def test_consumed_api_receipt_and_handoff(self):
+        x,saved=self.original_api()
+        x.reconcile_api(saved)
+        self.assertEqual([c.args for c in x.api.call_args_list],[(r['b']['SU']+r['OPERATION'],),
+            (r['b']['SU']+'projects/'+p['N']+'/services/'+r['SERVICE']+'?fields=name,state',)])
+        x.reconcile_api(saved)
+        self.assertEqual(x.api.call_count,2)
+        x.forward=True
+        x.project=Mock(return_value={'etag':'next'})
+        save(self.out/'release-delta.json',dict(policy=r['digest'](x.project())))
+        x.access=r['sha'](self.out/'release-delta.json')
+        scope=x.continuation(['85','1','20','255'])
+        with patch('builtins.input',side_effect=['85 1 20 255','CONTINUE AND RECOVER '+r['digest'](scope)[:20]]):
+            self.assertTrue(x.continue_once())
+        self.assertEqual(x.recover_by,r['RECOVERY_LIMIT'])
+        self.assertEqual(x.scope['apis'],[])
+        self.assertIsNone(x.scope['enable'])
+        self.assertEqual(r['read'](self.out/'consent.json'),saved)
+        x.doc['setup'].append(dict(url='repo-url',body={'format':'DOCKER'}))
+        x.once=Mock(side_effect=TimeoutError)
+        with self.assertRaises(TimeoutError):
+            x.setup()
+        x.once.assert_called_once_with('repo','repo-url',{'format':'DOCKER'})
+        x.recover=Mock()
+        with patch('builtins.input',return_value='RECOVER'):
+            x.recovery_only()
+        x.recover.assert_called_once()
+        with self.assertRaisesRegex(ValueError,'RECOVERY_ONLY'):
+            x.start_build()
+
+    def test_new_provider_delta_only(self):
+        x,saved=self.original_api()
+        x.reconcile_api(saved)
+        x.forward=True
+        # Isolate the toolchain outside the private journal.
+        sdk=tempfile.TemporaryDirectory()
+        self.addCleanup(sdk.cleanup)
+        x.root=Path(sdk.name)
+        (x.root/'bin').mkdir()
+        for exe in ('gcloud','docker-credential-gcloud'):
+            (x.root/'bin'/exe).touch()
+        tool=x.root/'gcrane'
+        tool.write_bytes(b'copy')
+        x.old=dict(requests=[dict(name='link',body=dict(billingAccountName='bill'))])
+        baseline=dict(etag='old',bindings=[],auditConfigs=[dict(service='iam.googleapis.com',
+            auditLogConfigs=[dict(logType='ADMIN_READ'),dict(logType='DATA_READ')])])
+        role='roles/cloudbuild.serviceAgent'
+        live=dict(baseline,etag='new',bindings=[dict(role=role,members=[r['b']['RELEASE'][role]])])
+        x.doc.update(buildPolicy=baseline,buildReceipt=r['m']['AUDIT_RECEIPT'],
+                     priorPolicy=r['digest'](baseline),anticipatedOnly=r['b']['RELEASE'])
+        x.roles={role:['iam.serviceAccounts.getAccessToken']}
+        x.doc['setup']+= [{},{}]+[dict(body=dict(roleId='Test'+str(i))) for i in range(3)]
+        def api(url,body=None,absent=False):
+            if absent: return None
+            if url==r['b']['BILL']: return dict(billingEnabled=True,billingAccountName='bill')
+            if url==r['CRM']+':getIamPolicy': return live
+            if url.endswith('/'+role): return dict(name=role,includedPermissions=x.roles[role])
+            if url.endswith('/defaultServiceAccount'):
+                return dict(name=p['LOCATION']+'/defaultServiceAccount',serviceAccountEmail=r['b']['DEFAULT'])
+            self.assertTrue(url.endswith(('/builds','/triggers')),url)
+            return {}
+        x.api=api
+        with patch.dict(x.delta.__globals__,TOOLS=tool),patch.dict(r['b'],TOOL=r['sha'](tool)):
+            x.delta()
+        self.assertEqual(r['read'](self.out/'release-delta.json')['agents'],[role])
+        live['bindings'].append(dict(role='roles/cloudbuild.builds.builder',
+                                     members=['serviceAccount:'+p['N']+'@cloudbuild.gserviceaccount.com']))
+        with self.assertRaisesRegex(ValueError,'DEFAULT_BUILDER_GRANT'):
+            x.project()
+
+    def test_api_ambiguity(self):
+        x,saved=self.original_api()
+        for op in [dict(name='operations/other',done=True),dict(name=r['OPERATION'],done=False),
+                   dict(name=r['OPERATION'],done=True,error={}),dict(name=r['OPERATION'],done=True,response=dict(failures=[{}]))]:
+            x.api=Mock(side_effect=[op,dict(state='ENABLED')])
+            with self.assertRaisesRegex(ValueError,'API_OPERATION'):
+                x.reconcile_api(saved)
+        x.api=Mock(side_effect=TimeoutError)
+        with self.assertRaises(TimeoutError):
+            x.reconcile_api(saved)
+        self.assertFalse((self.out/'apis.verified').exists())
+        self.assertFalse((self.out/'handoff.json').exists())
+
+    def test_original_recovery_without_forward(self):
+        x,saved=self.original_api()
+        x.reconcile_api(saved)
+        x.recover=Mock()
+        with patch('builtins.input',return_value='RECOVER'):
+            x.recovery_only()
+        self.assertFalse(x.forward)
+        self.assertFalse((self.out/'handoff.json').exists())
+        x.recover.assert_called_once()
+
     def closure(self):
         self.ag='roles/cloudbuild.serviceAgent'
         self.old=['old'+str(i) for i in range(8)]

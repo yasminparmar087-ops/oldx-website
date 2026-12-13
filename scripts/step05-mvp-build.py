@@ -34,6 +34,42 @@ ENDSTATES={'SUCCESS','FAILURE','INTERNAL_ERROR','TIMEOUT','CANCELLED','EXPIRED'}
 instant=lambda s:datetime.fromisoformat(s.replace('Z','+00:00'))
 
 
+PRIOR_SCRIPT='9ee4be0b15c66192d2ebc83aceff50b170e899bd098d389f901139fb03c7df20'
+OPERATION='operations/acf.p2-888378486197-f93e35dd-3962-4521-8376-18ce46aca550'
+SERVICE='cloudbuild.googleapis.com'
+AR_ROOT='https://artifactregistry.googleapis.com/v1/'
+RECOVERY_LIMIT=instant('2026-12-13T20:47:06Z')
+LOCATIONS={p['LOCATION'],'projects/'+N+'/locations/asia-south1'}
+
+
+def operation_url(base,name):
+    # Service Usage and Artifact Registry have different resource templates.
+    need(isinstance(name,str) and base in (b['SU'],AR_ROOT),'OP_ENDPOINT')
+    parent,_,leaf=name.rpartition('/')
+    allowed={'operations'} if base==b['SU'] else {loc+'/operations' for loc in LOCATIONS}
+    need(parent in allowed and leaf not in ('.','..') and
+         re.fullmatch(r'[a-zA-Z0-9._~:@+-]{1,512}',leaf),'OP_NAME')
+    return base+'/'.join(quote(segment,safe='') for segment in name.split('/'))
+
+
+def api_result(op,state):
+    need(op['name']==OPERATION and op.get('done') is True and 'error' not in op
+         and not op.get('response',{}).get('failures'),'API_OPERATION')
+    need(state['name']=='projects/'+N+'/services/'+SERVICE and state['state']=='ENABLED','API_STATE')
+
+
+def default_builder(obj):
+    need(obj.get('name') in {loc+'/defaultServiceAccount' for loc in LOCATIONS},'DEFAULT_LOCATION')
+    # This is a fallback selector, never an authorized submitter or execution identity.
+    email=obj.get('serviceAccountEmail','')
+    for prefix in ('projects/'+P+'/serviceAccounts/','projects/'+N+'/serviceAccounts/'):
+        if email.startswith(prefix):
+            email=email[len(prefix):]
+            break
+    need(email in ('',b['DEFAULT'],N+'@cloudbuild.gserviceaccount.com'),'DEFAULT_ACCOUNT')
+    return email
+
+
 def deadlines(start,doc):
     # The existing audit authority must be handed over before it ends.
     need(start<m['RECOVER'],'AUDIT_HANDOFF_EXPIRED')
@@ -212,6 +248,7 @@ class Runner:
         self.doc=doc
         self.release=release
         self.out=folder
+        self.consent=folder/"consent.json"
         self.stage='initial'
         self.actors=[]
         self.roles={}
@@ -278,15 +315,21 @@ class Runner:
             delay=min(10,delay*2)
 
     def wait_op(self,op,base):
-        if not op.get('done'):
-            name=op['name']
-            need(re.fullmatch('[A-Za-z0-9/_-]+',name),'OP_NAME')
-            op=self.poll(lambda:self.api(base+name),lambda o:o.get('done'),240)
+        name=op['name']
+        url=operation_url(base,name)
+        def done(value):
+            need(value.get('name')==name and type(value.get('done',False)) is bool,'OP_IDENTITY')
+            return value.get('done',False)
+        if not done(op):
+            op=self.poll(lambda:self.api(url),done,240)
         need('error' not in op,'PROVIDER_OPERATION')
         return op
 
     def project(self,logs=False,allow_agents=True):
         live=self.api(CRM+':getIamPolicy',m['POLICY'])
+        defaults={'serviceAccount:'+b['DEFAULT'],'serviceAccount:'+N+'@cloudbuild.gserviceaccount.com'}
+        need(not any(defaults.intersection(row['members']) for row in live.get('bindings',[])),
+             'DEFAULT_BUILDER_GRANT')
         actors=sorted({r['role'] for r in live.get('bindings',[]) if r['role'] in b['RELEASE']})
         need(set(self.actors)<=set(actors) and (allow_agents or not actors),'AGENT_DRIFT')
         m['project_gate'](self.doc,live,actors,logs)
@@ -353,6 +396,9 @@ class Runner:
         self.controllers=dict(parent=digest(project),locals=local_hashes,audit=digest(events),selectors={})
         if not selectors:
             return
+        self.selectors()
+
+    def selectors(self):
         for location in ['global','asia-south1']:
             host='https://cloudbuild.googleapis.com/v1/projects/'+P+'/locations/'+location
             for collection,field in [('triggers','triggers'),('builds','builds')]:
@@ -442,33 +488,24 @@ class Runner:
             result['releaseProjection']=exclusion(self.doc['operator'],old,projected,expanded,{})
         record=dict(result,step=label,previous=self.access,controls=self.controllers,ids=ids,storage=cfg,
                     policyHashes={k:digest(v) for k,v in policies.items()},roles=expanded,
-                    consent=None if label=='initial' else sha(self.out/'consent.json'),audit=m['AUDIT_RECEIPT'],utc=now().isoformat())
+                    consent=None if label=='initial' else sha(self.consent),audit=m['AUDIT_RECEIPT'],utc=now().isoformat())
         path=self.out/('access-'+label+'.json')
         save(path,record)
         self.access=sha(path)
         return self.access
 
     def setup(self):
+        need(self.forward and self.consent==self.out/'handoff.json','MISSING_HANDOFF')
         steps=self.doc['setup']
-        if self.scope['apis']:
-            op=self.once('apis',steps[0]['url'],dict(serviceIds=self.scope['apis']))
-            self.wait_op(op,b['SU'])
-        for service in self.scope['apis']:
-            self.poll(lambda:self.api(b['SU']+'projects/'+N+'/services/'+service),lambda x:x['state']=='ENABLED')
-        if self.scope['apis']:
-            save(self.out/'apis.verified',self.scope['apis'])
-        project=self.project()
-        if 'cloudbuild.googleapis.com' in self.scope['apis']:
-            self.control()
-        if self.scope['apis']:
-            self.admit('enabled',project)
-        need(self.api(AR,absent=True) is None,'REPOSITORY_PRESENT')
-        self.api(ACCOUNT,absent=True)
-        for row in steps[3:]:
-            self.api(IAM+'/roles/'+row['body']['roleId'],absent=True)
+        need(self.scope['apis']==[] and self.scope['enable'] is None and
+             self.scope['apiReceipt']==sha(self.out/'apis.verified'),'NO_API_REPLAY')
         op=self.once('repo',steps[1]['url'],steps[1]['body'])
-        self.wait_op(op,'https://artifactregistry.googleapis.com/v1/')
-        repo=self.poll(lambda:self.api(AR),lambda x:x.get('name')==p['LOCATION']+'/repositories/'+REPO)
+        completed=self.wait_op(op,AR_ROOT)
+        target=p['LOCATION']+'/repositories/'+REPO
+        need(completed.get('response',{}).get('name',target) in
+             {loc+'/repositories/'+REPO for loc in LOCATIONS},'REPO_OPERATION_TARGET')
+        save(self.out/'repo.operation',completed)
+        repo=self.poll(lambda:self.api(AR),lambda x:x.get('name') in {loc+'/repositories/'+REPO for loc in LOCATIONS})
         need(repo['format']=='DOCKER' and repo['dockerConfig']['immutableTags'] is True
              and repo.get('vulnerabilityScanningConfig',{}).get('enablementState')!='SCANNING_ACTIVE','REPO_STATE')
         save(self.out/'repo.verified',repo)
@@ -601,7 +638,7 @@ class Runner:
         need(dispatch+95*MIN<self.expiry,'LEASE_TOO_SHORT')
         approval=read(self.out/'approval.json')
         need(approval['scope']['access']==prior and final==sha(self.out/'access-dispatch.json'),'ACCESS_CHAIN')
-        need(approval['scope']['ownerConsent']==sha(self.out/'consent.json') and approval['scope']['request']==request and approval['scope']['generation']==generation,'REQUEST_CHANGED')
+        need(approval['scope']['ownerConsent']==sha(self.consent) and approval['scope']['request']==request and approval['scope']['generation']==generation,'REQUEST_CHANGED')
         save(self.out/'intent.json',dict(request=request,requestHash=digest(request),generation=generation,dispatch=dispatch.isoformat(),
              packet=proof['PACKET'],access=final,approval=sha(self.out/'approval.json'),
              grantStart=self.start.isoformat(),grantExpiry=self.expiry.isoformat()))
@@ -658,7 +695,8 @@ class Runner:
         self.stage='admission'
         need(self.forward,'RECOVERY_ONLY')
         self.check(120*60)
-        need(self.access==self.scope['initialAdmission']==sha(self.out/'access-initial.json'),'ADMISSION_CHANGED')
+        need(self.access==self.scope['delta']==sha(self.out/'release-delta.json') and
+             self.consent==self.out/'handoff.json' and read(self.consent)['scope']==self.scope,'ADMISSION_CHANGED')
         created=self.setup()
         self.transfer()
         self.control()
@@ -672,10 +710,10 @@ class Runner:
         self.check(125*60)
         # The one authorization binds only verified provider substitutions and this timing rule.
         scope=dict(packet=proof['PACKET'],request=request,generation=generation,
-                   access=self.access,ownerConsent=sha(self.out/'consent.json'),grantStart=self.start.isoformat(),
+                   access=self.access,ownerConsent=sha(self.consent),grantStart=self.start.isoformat(),
                    grantExpiry=self.expiry.isoformat(),grants=self.grants,uid=created['uniqueId'])
-        consent=read(self.out/'consent.json')
-        need(consent['scope']==self.scope and consent['phrase']=='BUILD AND RECOVER '+digest(self.scope)[:20],
+        consent=read(self.consent)
+        need(consent['scope']==self.scope and consent['phrase']=='CONTINUE AND RECOVER '+digest(self.scope)[:20],
              'CONSENT_DRIFT')
         save(self.out/'approval.json',dict(scope=scope))
         for i in range(3):
@@ -703,9 +741,9 @@ class Runner:
         live=self.policy(i)
         approval=read(self.out/'approval.json')['scope']
         if not self.forward:
-            original_scope=read(self.out/'consent.json')['scope']
+            original_scope=read(self.consent)['scope']
             leased,begin,expiry=grant_plan(original_scope,instant(approval['grantStart']),self.end)
-            need(approval['ownerConsent']==sha(self.out/'consent.json') and
+            need(approval['ownerConsent']==sha(self.consent) and
                  instant(original_scope['start'])<=begin and expiry==instant(approval['grantExpiry'])
                  and approval['grants']==leased['grants'],'RECOVERY_GRANT_SCOPE')
         grant=approval['grants'][i]
@@ -878,7 +916,7 @@ class Runner:
 
     def resume_recovery(self,actor):
         self.forward=False
-        saved=read(self.out/'consent.json')
+        saved=read(self.consent)
         scope=saved['scope']
         start=instant(scope['start'])
         need(scope==read(self.out/'scope.json') and scope['actor']==actor and
@@ -922,71 +960,183 @@ class Runner:
         save(self.out/'consent.json',dict(scope=self.scope,phrase=phrase,utc=now().isoformat()))
 
 
+    def original(self):
+        self.forward=False
+        self.stage='original-journal'
+        saved=read(self.out/'consent.json')
+        scope=saved['scope']
+        start=instant(scope['start'])
+        expected=self.exact_scope([SERVICE],scope['cost'],start)
+        expected['script']=PRIOR_SCRIPT
+        need(scope==expected==read(self.out/'scope.json') and
+             saved['phrase']=='BUILD AND RECOVER '+digest(scope)[:20] and
+             start<=instant(saved['utc'])<min(m['RECOVER'],self.end) and
+             m['costs'](*scope['cost']) and self.recover_by==RECOVERY_LIMIT,'ORIGINAL_CONSENT')
+        self.check(60)
+        initial=read(self.out/'access-initial.json')
+        need(initial['step']=='initial' and initial['consent'] is None and
+             initial['audit']==m['AUDIT_RECEIPT'] and len(initial['excluded'])==8 and
+             len(initial['graph'])==9 and len(initial['releaseProjection']['graph'])==11 and
+             sha(self.out/'packet.json')==proof['PACKET'] and sha(self.out/'source.tgz')==scope['archive'],
+             'ORIGINAL_ADMISSION')
+        self.controllers=initial['controls']
+        self.identities=initial['ids']
+        self.roles=initial['roles']
+        self.access=scope['initialAdmission']
+        self.prior=scope
+        return saved
+
+    def reconcile_api(self,saved):
+        self.stage='api-reconciliation'
+        intent=read(self.out/'apis.intent')
+        ack=read(self.out/'apis.response')
+        need(intent==dict(self.prior['enable'],method='POST',utc=intent['utc']) and
+             instant(saved['utc'])<=instant(intent['utc'])<self.end and
+             ack['name']==OPERATION and 'error' not in ack,'API_OWNERSHIP')
+        bindings={k:sha(self.out/k) for k in ('apis.intent','apis.response','consent.json')}
+        path=self.out/'apis.verified'
+        if path.exists():
+            receipt=read(path)
+            need(receipt['bindings']==bindings,'API_RECEIPT')
+            api_result(receipt['operation'],receipt['service'])
+        else:
+            op=self.api(operation_url(b['SU'],ack['name']))
+            state=self.api(b['SU']+'projects/'+N+'/services/'+SERVICE+'?fields=name,state')
+            api_result(op,state)
+            save(path,dict(bindings=bindings,operation=op,service=state,utc=now().isoformat()))
+        print('API_RECONCILED',sha(path),'No API enablement requested.')
+
+    def delta(self):
+        self.stage='release-delta'
+        allowed={'apis.intent','apis.response','apis.verified','scope.json','consent.json','packet.json',
+                 'source.tgz','access-initial.json','release-delta.json'}
+        need(all(f.name in allowed or re.fullmatch('unconsumed-delta-[0-9]+[.]json',f.name)
+                 for f in self.out.iterdir()),'JOURNAL_CHANGED')
+        self.check(125*60)
+        need(sha(TOOLS)==b['TOOL'] and not TOOLS.is_symlink() and executable(self.root).is_file()
+             and (self.root/'bin/docker-credential-gcloud').is_file(),'TOOLCHAIN')
+        b['verify'](self.old['requests'][0],self.api(b['BILL']))
+        project=self.project()
+        need('roles/cloudbuild.serviceAgent' in self.actors,'BUILD_AGENT_TOKEN_PATH')
+        # Only refresh the new provider roles against the approved full projection.
+        for role in self.actors:
+            obj=self.api('https://iam.googleapis.com/v1/'+role)
+            need(obj['name']==role and not obj.get('deleted') and
+                 sorted(obj['includedPermissions'])==self.roles[role],'RELEASE_ROLE_DRIFT')
+        self.selectors()
+        default=self.api(BUILD.rsplit('/',1)[0]+'/defaultServiceAccount')
+        fallback=default_builder(default)
+        need(self.doc['oneBuild']['body']['serviceAccount']==p['PROJECT']+'/serviceAccounts/'+SA and
+             fallback!=SA,'BUILD_SELECTOR')
+        for url in [AR,ACCOUNT]+[IAM+'/roles/'+row['body']['roleId'] for row in self.doc['setup'][3:]]:
+            self.api(url,absent=True)
+        record=dict(previous=self.access,apiReceipt=sha(self.out/'apis.verified'),policy=digest(project),
+                    agents=self.actors,default=default,selectors=self.controllers['selectors'],
+                    explicitBuilder=SA,utc=now().isoformat())
+        path=self.out/'release-delta.json'
+        if path.exists():
+            path.rename(self.out/('unconsumed-delta-'+str(time.time_ns())+'.json'))
+        save(path,record)
+        self.access=sha(path)
+        print('RELEASE_DELTA_PASS',self.actors,'fallback',fallback or 'none','unused. Explicit builder required.')
+
+    def continuation(self,cost):
+        need(len(cost)==4 and m['costs'](*cost),'COST_STOP')
+        return dict(self.prior,script=sha(HERE),cost=cost,apis=[],enable=None,
+                    decisions=self.prior['decisions']+[7675363611],
+                    priorConsent=sha(self.out/'consent.json'),apiReceipt=sha(self.out/'apis.verified'),
+                    delta=sha(self.out/'release-delta.json'),
+                    handoff='Retain existing billing, alert and audit through guarded settlement. No extension.')
+
+    def continue_once(self):
+        self.stage='handoff'
+        print('Current Free Trial only. Monitor USD12 stop, USD3 reserve, USD15 ceiling. No upgrade.')
+        cost=input('INR rate, gross spend, remaining forecast, cleanup reserve or Enter for recovery: ').split()
+        if not cost:
+            return False
+        scope=self.continuation(cost)
+        print('Existing scope.json minus enablement. Review release-delta.json and apis.verified in',self.out)
+        print('Verify the original budget alert is active, no paid upgrade, and monitor through settlement.')
+        print('Confirm sole custody, unchanged risk validity and no conflicting activity. Stop if uncertain.')
+        print('Accept unchanged base risk and agent powers. Retain billing, alert and audit under G8.')
+        print('Only repository, builder, three roles, pinned copy/upload, three expiring grants and one four-role build.')
+        print('Original active end',self.end.isoformat(),'recovery expiry',self.recover_by.isoformat())
+        print('Preserve all inverses. No deployment or signing. Monitor costs. Ctrl-C or STOP file for recovery.')
+        phrase='CONTINUE AND RECOVER '+digest(scope)[:20]
+        if input('Yasmin only, type '+phrase+' or Enter for recovery: ')!=phrase:
+            return False
+        self.check(125*60)
+        need(self.access==scope['delta'] and scope==self.continuation(cost) and
+             digest(self.project())==read(self.out/'release-delta.json')['policy'],'HANDOFF_DRIFT')
+        self.check(125*60)
+        need(not (self.out/'submit.intent').exists() and not (self.out/'repo.intent').exists(),'ATTEMPT_CHANGED')
+        save(self.out/'handoff.json',dict(scope=scope,phrase=phrase,utc=now().isoformat()))
+        self.scope=scope
+        self.consent=self.out/'handoff.json'
+        return True
+
+    def recovery_only(self):
+        self.forward=False
+        handoff=self.out/'handoff.json'
+        if not handoff.exists():
+            need({f.name for f in self.out.glob('*.intent')}=={'apis.intent'} and
+                 not (self.out/'intent.json').exists(),'UNOWNED_ATTEMPT')
+        else:
+            saved=read(handoff)
+            scope=saved['scope']
+            need(scope==self.continuation(scope['cost']) and
+                 saved['phrase']=='CONTINUE AND RECOVER '+digest(scope)[:20] and
+                 instant(self.prior['start'])<=instant(saved['utc'])<self.end,'HANDOFF_AUTHORITY')
+            self.scope=scope
+            self.consent=handoff
+        self.check(60)
+        need(input('Type RECOVER for guarded remaining recovery only: ')=='RECOVER','NO_RECOVERY_CONFIRMATION')
+        self.recover()
+
+
 def main():
     os.umask(0o077)
     need(len(sys.argv)==2 and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
     root=Path(sys.argv[1]).resolve(strict=True)
-    home=Path.home()
-    private,old,doc,release=m['existing'](home,recovering=any(home.glob('step05-review-*/'+NAME+'/consent.json')))
+    private,old,doc,release=m['existing'](Path.home(),recovering=True)
     out=private/NAME
-    need(not out.is_symlink(),'JOURNAL')
+    need(out.is_dir() and not out.is_symlink(),'ORIGINAL_JOURNAL_REQUIRED')
     runner=Runner(None,root,private,old,doc,release,out)
-    resume=(out/'consent.json').exists()
-    if (out/'closed.json').exists():
-        print('G8 already recorded. No replay.',sha(out/'closed.json'))
-        return
-    if not resume:
-        deadlines(now(),doc)
-        need(sha(TOOLS)==b['TOOL'] and not TOOLS.is_symlink() and executable(root).is_file()
-             and (root/'bin/docker-credential-gcloud').is_file(),'TOOLCHAIN')
-        verify_host()
-        print('Use the current trial ledger including standby, lag, logging and retained artifacts.')
-        print('Confirm active original project alerts, trial-only coverage without upgrade and continuous recovery.')
-        costs=input('Four INR figures (rate, gross spent, remaining forecast, cleanup reserve) or Enter to stop: ').split()
-        need(len(costs)==4 and m['costs'](*costs),'COST_STOP')
-        print('Owner session readiness reads only until exact consent. No prior setup or permission replay.')
-    else:
-        print('Existing authorization consumed. Recovery only.')
-    actor,session=sdk['sdk'](sys.argv[1])
-    need(actor==doc['operator'],'OWNER')
-    runner.s=session
-    with session,(private/'owner.json').open('rb') as lock:
+    with (private/'owner.json').open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if resume:
-            runner.resume_recovery(actor)
-            need((out/'provider.json').exists(),'BUILD_NOT_VERIFIED')
+        if (out/'closed.json').exists():
+            print('G8 already recorded. No replay.',sha(out/'closed.json'))
             return
-        if out.exists():
-            need(not (out/'consent.json').exists() and
-                 {f.name for f in out.iterdir()}<={'scope.json','source.tgz','packet.json','access-initial.json','STOP'},'JOURNAL_BUSY')
-            out.rename(private/(NAME+'-unapproved-'+str(time.time_ns())))
-        out.mkdir(mode=0o700)
-        try:
-            missing=runner.readiness()
-        except (Exception,KeyboardInterrupt) as exc:
-            print('INITIAL_ADMISSION_HOLD',runner.stage,reason(exc),'No build consent consumed. No build recovery.')
-            raise
-        proposal,=[f.parent for f in private.glob('phase4-review-*/proposal.json') if sha(f)==p['PROPOSAL']]
-        file,=[f for f in private.glob('release-decision-*/packet.json') if sha(f)==proof['PACKET']]
-        write_bytes(out/'packet.json',pinned_source(file,proof['PACKET']))
-        write_bytes(out/'source.tgz',pinned_source(proposal/'source.tgz',doc['source']))
-        print('Monitor costs throughout. Ctrl-C or create STOP in',out,'to stop.')
-        runner.authorize(missing,costs)
-        runner.pending=set()
-        try:
-            runner.start_build()
-            print('PROVIDER_SIGNED_BUILD',sha(out/'provider.json'),'G2 scans and attachment remain gated.')
-        except (Exception,KeyboardInterrupt) as exc:
-            print('STOP',runner.stage,reason(exc),'No forward retry.')
-        finally:
-            runner.recover()
-        need((out/'provider.json').exists(),'BUILD_NOT_VERIFIED')
-
-
-def pinned_source(path,pin):
-    data=path.read_bytes()
-    need(proof['sha'](data)==pin,'PIN_DRIFT')
-    return data
+        saved=runner.original()
+        actor,session=sdk['sdk'](sys.argv[1])
+        need(actor==doc['operator'],'OWNER')
+        runner.s=session
+        with session:
+            runner.reconcile_api(saved)
+            setup=private/'setup/continue-7668508242'
+            if any((out/name).exists() for name in ('handoff.json','cleanup.json','STOP')) or any(
+                    (setup/name).exists() for name in ('unlink.intent','unlinked')):
+                runner.recovery_only()
+                return
+            try:
+                runner.forward=True
+                runner.delta()
+                proceed=runner.continue_once()
+            except (Exception,KeyboardInterrupt) as exc:
+                print('HOLD',runner.stage,reason(exc),'No forward retry.')
+                runner.recovery_only()
+                return
+            if not proceed:
+                runner.recovery_only()
+                return
+            try:
+                runner.start_build()
+                print('PROVIDER_SIGNED_BUILD',sha(out/'provider.json'),'G2 scans and attachment remain gated.')
+            except (Exception,KeyboardInterrupt) as exc:
+                print('STOP',runner.stage,reason(exc),'No forward retry.')
+            finally:
+                runner.recover()
+            need((out/'provider.json').exists(),'BUILD_NOT_VERIFIED')
 
 
 def reason(exc):

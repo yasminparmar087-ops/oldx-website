@@ -1,0 +1,318 @@
+"""Owner WSL only. One attempt, private write-ahead journal, recovery on re-entry."""
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import sys
+import time
+from decimal import Decimal
+
+HERE = Path(__file__).resolve()
+m = runpy.run_path(str(HERE.with_name('step05-mvp-owner-record.py')))
+P, N, require, digest = [m[k] for k in ('PROJECT','NUMBER','require','digest')]
+PIN = 'e5f399070cdc677583ca0585ebcdbfce2ca11fb79f851f59de85b277619217d0'
+BILL = 'https://cloudbilling.googleapis.com/v1/projects/'+P+'/billingInfo'
+REG = 'asia-south1'
+SU = 'https://serviceusage.googleapis.com/v1/'
+IAM = 'https://iam.googleapis.com/v1/projects/'+P+'/serviceAccounts'
+NET = 'https://compute.googleapis.com/compute/v1/projects/'+P
+LOC = '/v1/projects/'+P+'/locations/'+REG
+SEC = 'https://secretmanager.googleapis.com/v1/projects/'+P+'/secrets'
+KMS = 'https://cloudkms.googleapis.com'+LOC+'/keyRings'
+DB = 'https://firestore.googleapis.com/v1/projects/'+P+'/databases'
+AUTH = 'https://identitytoolkit.googleapis.com/v2/projects/'+P
+STORE = 'https://storage.googleapis.com/storage/v1/b'
+TOOL = 'c7d662822f636cfa90506b83b570a13848e3f9a90eaea8458a986b9b44478573'
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def window(t):
+    require(t+dt.timedelta(days=6) < m['TRIAL_STOP'])
+    return [(t+dt.timedelta(minutes=i)).isoformat() for i in (0,30,90,180,240)]
+
+
+def plan(record, t, rate):
+    require(rate.is_finite() and 1 <= rate < 1000 and rate==rate.quantize(Decimal('0.01')))
+    a,b,c = [p['scope']['forward'] for p in record['phases'][:3]]
+    link = record['linkProposal']
+    require(link['forward']['url'] == BILL and link['inverse']['body']=={'billingAccountName':''})
+    rows = []
+    def add(phase, name, url, body, read=None, method='POST'):
+        rows.append(dict(phase=phase,name=name,url=url,body=body,read=read,method=method))
+    add(1,'link',BILL,link['forward']['body'],BILL,'PUT')
+    add(2,'enable',SU+'projects/'+N+'/services:batchEnable',{'serviceIds':b['missingOnly']})
+    for name in b['keylessAccounts']:
+        add(2,name,IAM,dict(accountId=name,serviceAccount={}),IAM+'/'+name+'@'+P+'.iam.gserviceaccount.com')
+    net = NET+'/global/networks/'+c['vpc']
+    add(3,'network',NET+'/global/networks',dict(name=c['vpc'],autoCreateSubnetworks=False),net)
+    sub = NET+'/regions/'+REG+'/subnetworks'
+    add(3,'subnet',sub,dict(name=c['subnet'],network=net,ipCidrRange=c['proposedCidr'],
+                            privateIpGoogleAccess=True),sub+'/'+c['subnet'])
+    for bucket in c['emptyBuckets']:
+        add(3,bucket,STORE+'?project='+P,dict(name=bucket,location=REG,iamConfiguration=dict(
+            uniformBucketLevelAccess=dict(enabled=True),publicAccessPrevention='enforced')),STORE+'/'+bucket)
+    for secret in c['emptySecrets']:
+        add(3,secret,SEC+'?secretId='+secret,dict(replication=dict(userManaged=dict(
+            replicas=[dict(location=REG)]))),SEC+'/'+secret)
+    add(3,'database',DB+'?databaseId=(default)',dict(locationId=REG,type='FIRESTORE_NATIVE'),DB+'/(default)')
+    ring,key = c['kms'].split('/')[:2]
+    add(3,'ring',KMS+'?keyRingId='+ring,{},KMS+'/'+ring)
+    keys = KMS+'/'+ring+'/cryptoKeys'
+    add(3,'key',keys+'?cryptoKeyId='+key,dict(purpose='ASYMMETRIC_SIGN',versionTemplate=dict(
+        algorithm=c['algorithm'],protectionLevel='SOFTWARE')),keys+'/'+key)
+    add(3,'auth',AUTH+'/identityPlatform:initializeAuth',{},'https://identitytoolkit.googleapis.com/admin/v2/projects/'+P+'/config')
+    return dict(project=P,number=N,actor=record['operator'],receipt=PIN,script=sha(HERE),
+                utc=window(t),requests=rows,unlink=link['inverse'],currency='INR',rate=str(rate),
+                grossINR=[str((rate*i).quantize(Decimal('0.01'),rounding='ROUND_DOWN')) for i in (6,12,15)],
+                recoveryExpiry=(t+dt.timedelta(days=5,hours=5)).isoformat(),
+                budget=dict(project=P,period='monthly',excludeCredits=True,actualPercent=[50,100],
+                            recipient='owner',limitUSD=12,reserveUSD=3,ceilingUSD=15),
+                alert='Step05-'+PIN[:12],recovery='Immediate freeze, reconcile, remove owned alert and unlink. Quarantine empty resources. No deletes or IAM edits.',
+                noPaidUpgrade=True,releaseAuthorized=False)
+
+
+def verify(row, obj):
+    name, body = row['name'], row['body']
+    if name=='link':
+        require(obj.get('billingEnabled') is True and obj.get('billingAccountName')==body['billingAccountName'])
+    elif row['url']==IAM:
+        require(obj['uniqueId'] and obj['email']==row['read'].split('/')[-1] and not obj.get('disabled'))
+    elif name=='network':
+        require(obj['autoCreateSubnetworks'] is False and obj['name']==body['name'])
+    elif name=='subnet':
+        require(all(obj.get(k)==v for k,v in body.items()))
+    elif row['url'].startswith(STORE):
+        cfg=obj['iamConfiguration']
+        require(str(obj['projectNumber'])==N and obj['location'].lower()==REG and obj['name']==name
+                and cfg['uniformBucketLevelAccess']['enabled'] and cfg['publicAccessPrevention']=='enforced')
+    elif row['url'].startswith(SEC):
+        require(obj['replication']==body['replication'] and obj['name'].endswith('/'+name))
+    elif name=='database':
+        require(obj['locationId']==REG and obj['type']=='FIRESTORE_NATIVE')
+    elif name=='key':
+        require(obj['purpose']=='ASYMMETRIC_SIGN' and all(obj['versionTemplate'][k]==v for k,v in body['versionTemplate'].items()))
+    elif name=='auth':
+        require(not any(v.get('enabled') for v in obj.get('signIn',{}).values() if isinstance(v,dict)))
+    else:
+        require(name=='ring' and obj['name'].endswith('/'+body.get('name','oldx-c2-h2-signing')))
+
+
+def save(path, data):
+    with path.open('x') as f:
+        json.dump(data,f,sort_keys=True,indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+class Run:
+    def __init__(self, session, folder, packet):
+        self.session,self.folder,self.packet=session,folder,packet
+        self.deadlines=[dt.datetime.fromisoformat(t) for t in packet['utc']]
+        self.deadlines.append(dt.datetime.fromisoformat(packet['recoveryExpiry']))
+        self.label='preflight'
+
+    def call(self,url,method='GET',body=None,absent=False):
+        opts=dict(timeout=25,allow_redirects=False)
+        if body is not None:
+            opts['json']=body
+        r=self.session.request(method,url,**opts)
+        if absent:
+            require(r.status_code==404)
+            return
+        if r.status_code not in (200,201):
+            print('HTTP',r.status_code,self.label)
+            raise ValueError()
+        return r.json()
+
+    def wait(self,row,result):
+        name=row['name']
+        if name not in ('network','subnet','enable','database'):
+            return result
+        compute=name in ('network','subnet')
+        prefix=(NET+('/global/operations/' if name=='network' else '/regions/'+REG+'/operations/')
+                if compute else SU if name=='enable' else 'https://firestore.googleapis.com/v1/')
+        url=prefix+result['name']
+        for _ in range(100):
+            require('error' not in result and not result.get('httpErrorStatusCode'))
+            if result.get('done') or result.get('status')=='DONE':
+                return result
+            require(now()<self.deadlines[row['phase']])
+            time.sleep(3)
+            result=self.call(url)
+        raise TimeoutError()
+
+    def gate(self,n):
+        require(self.deadlines[0]<=now()<self.deadlines[n]-dt.timedelta(seconds=30))
+
+    def agents(self,tag):
+        policy=self.call(m['CRM']+':getIamPolicy','POST',{'options':{'requestedPolicyVersion':3}})
+        save(self.folder/(tag+'.json'),policy)
+        owner='user:'+self.packet['actor']
+        owners=[]
+        expected={'compute':'compute','serverless-robot-prod':'run','gcp-sa-firestore':'firestore',
+                  'gcp-sa-identitytoolkit':'identitytoolkit','gcp-sa-cloudkms':'cloudkms',
+                  'gcp-sa-secretmanager':'secretmanager'}
+        permitted={('roles/'+role+'.serviceAgent','serviceAccount:service-'+N+'@'+agent+'.iam.gserviceaccount.com')
+                   for agent,role in expected.items()}
+        for b in policy['bindings']:
+            require('condition' not in b)
+            for member in b['members']:
+                if b['role']=='roles/owner':
+                    owners.append(member)
+                else:
+                    print('Review',b['role'],member)
+                    require((b['role'],member) in permitted)
+        require(owners==[owner])
+        print('Direct IAM reviewed against exact agent pairs. Effective isolation remains gated.')
+
+    def execute(self):
+        p=self.packet
+        for row in p['requests']:
+            name,n=row['name'],row['phase']
+            self.label=name
+            print('Phase',n,name,flush=True)
+            self.gate(n)
+            if name=='link':
+                before=self.call(BILL)
+                require(not before.get('billingAccountName') and not before.get('billingEnabled'))
+                save(self.folder/'before.json',before)
+            elif name=='network':
+                require(input('No unexpected access, gross costs below stop, coverage intact? Type VERIFIED: ')=='VERIFIED')
+            if name!='link' and row['read']:
+                self.call(row['read'],absent=True)
+            save(self.folder/(name+'.intent'),row)
+            self.gate(n)
+            result=self.call(row['url'],row['method'],row['body'])
+            save(self.folder/(name+'.response'),result)
+            done=self.wait(row,result)
+            obj=self.call(row['read']) if row['read'] else done
+            if row['read']:
+                verify(row,obj)
+            save(self.folder/(name+'.verified'),obj)
+            if name=='link':
+                print('Billing console > Budgets & alerts. Create only',p['alert'],'project',P,
+                      'monthly INR',p['grossINR'][1],'exclude all credits, actual 50% and 100%, owner email.')
+                print('Verify saved scope, thresholds, recipient and manual monitoring. No API enablement.')
+                require(input('Type ALERT VERIFIED after readback: ')=='ALERT VERIFIED')
+                save(self.folder/'alert.json',dict(name=p['alert'],verified=now().isoformat()))
+            if name=='enable':
+                for service in row['body']['serviceIds']:
+                    state=self.call(SU+'projects/'+N+'/services/'+service)
+                    require(state['state']=='ENABLED')
+                    save(self.folder/(service+'.state'),dict(name=state['name'],state=state['state']))
+                self.agents('api-agents')
+            if name=='network':
+                networks=self.call(NET+'/global/networks')
+                require(not networks.get('nextPageToken'))
+                for v in networks['items']:
+                    require(v['name']==row['body']['name'] or
+                            (v['name']=='default' and v.get('autoCreateSubnetworks') is True))
+            if name=='key':
+                for _ in range(15):
+                    version=self.call(row['read']+'/cryptoKeyVersions/1')
+                    if version.get('state')!='PENDING_GENERATION':
+                        break
+                    time.sleep(2)
+                require(version['algorithm']==row['body']['versionTemplate']['algorithm']
+                        and version['state']=='ENABLED')
+                save(self.folder/'version.json',version)
+        self.label='final-agents'
+        self.agents('final-agents')
+        self.gate(3)
+        print('Setup readbacks recorded. No release authority. Monitor gross cost and residual KMS storage.')
+        require(input('Type MONITORED if coverage and cost remain within consent, else recover: ')=='MONITORED')
+        self.gate(3)
+        save(self.folder/'completed',dict(utc=now().isoformat()))
+        print('SETUP_RECORDED',digest(p),digest({f.name:sha(f) for f in self.folder.iterdir() if f.is_file()}),'OFF. Effective isolation and release still gated.')
+
+    def recover(self):
+        self.label='recovery'
+        print('Recovery UTC expiry',self.packet['recoveryExpiry'])
+        print('STOP. No forward retry. Preserve journal.',self.folder)
+        if not (self.folder/'link.intent').exists():
+            return
+        state=self.call(BILL)
+        if not state.get('billingAccountName') and not state.get('billingEnabled'):
+            print('Unlinked at readback. Reconcile any pending request and alert.')
+            return
+        verify(self.packet['requests'][0],state)
+        print('Reconcile pending writes and costs. Quarantine empty resources, no deletes.')
+        print('Remove only the matching new alert if present:',self.packet['alert'])
+        require(input('After confirming attempt ownership, settlement, no dependencies and safe unlink type UNLINK: ')=='UNLINK')
+        self.gate(5)
+        verify(self.packet['requests'][0],self.call(BILL))
+        save(self.folder/'unlink.intent',self.packet['unlink'])
+        self.gate(5)
+        self.call(BILL,'PUT',{'billingAccountName':''})
+        result=self.call(BILL)
+        require(not result.get('billingAccountName') and not result.get('billingEnabled'))
+        save(self.folder/'unlinked',result)
+        print('UNLINK_VERIFIED. Reconcile final charges and retained resources separately.')
+
+
+def main():
+    require(sys.stdin.isatty() and sys.stdout.isatty())
+    paths=[f for f in Path.home().glob('step05-review-*/owner.json') if not f.is_symlink() and sha(f)==PIN]
+    require(len(paths)==1)
+    lock=paths[0].open('rb')
+    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    data=lock.read()
+    require(hashlib.sha256(data).hexdigest()==PIN)
+    record=json.loads(data)
+    require(not record['unbound'] and record['phase1Review']=='READY_FOR_PRIVATE_REVIEW')
+    account,session=m['sdk'](sys.argv[1])
+    require(account==record['operator'])
+    folder=paths[0].parent/'setup'
+    if folder.exists():
+        packet=json.loads((folder/'consent.json').read_bytes())
+        require(packet['receipt']==PIN and packet['script']==sha(HERE))
+        require(packet==plan(record,dt.datetime.fromisoformat(packet['utc'][0]),Decimal(packet['rate'])))
+        print('Existing attempt. Recovery only. Never run concurrently.')
+        require(input('Confirm first process stopped. Type RECOVER: ')=='RECOVER')
+        Run(session,folder,packet).recover()
+        return
+    require(sha(HERE.parent/'gcrane')==TOOL)
+    print('Verified local copy tool',HERE.parent/'gcrane')
+    rate=Decimal(input('Conservative INR per USD at or below verified billing conversion: '))
+    packet=plan(record,now().replace(microsecond=0),rate)
+    print(json.dumps(packet,indent=2))
+    print('UTC entries = start, P1/P2/P3 deadlines, setup settlement target. Advance on verified success only.')
+    print('Yasmin Parmar only. USD 6 alert, 12 manual stop, 15 ceiling including 3 recovery. No paid upgrade.')
+    print('Confirm exclusive control, recovery now, no drift, issuer and private runner feasibility,')
+    print('manual cost watch through release or recovery, empty persistent Auth/DB/KMS and residual charges,')
+    print('API enablement can add a default network, provider agents or automatic Editor grants.')
+    print('Any unexpected authority freezes setup for review. No acceptance or automatic IAM correction.')
+    print('No workload grants, releases, signing or activation. Immediate recovery through recoveryExpiry, setup settlement by T+240 minutes.')
+    print('Console alert only',packet['alert'],'monthly project gross INR',packet['grossINR'][1],
+          '50% and 100% actual, no credits, owner email. Remove only this attempt alert on rollback.')
+    phrase='APPROVE 1-3 AND RECOVERY '+digest(packet)[:16]
+    require(input('To authorize this exact packet type '+phrase+' : ')==phrase)
+    require(now()<dt.datetime.fromisoformat(packet['utc'][0])+dt.timedelta(minutes=10))
+    folder.mkdir(mode=0o700)
+    save(folder/'consent.json',packet)
+    save(folder/'approval.json',dict(phrase=phrase,sha256=digest(packet),utc=now().isoformat()))
+    run=Run(session,folder,packet)
+    try:
+        run.execute()
+    except BaseException as exc:
+        print('HOLD',run.label,type(exc).__name__)
+        run.recover()
+        raise SystemExit(1)
+
+
+if __name__=='__main__':
+    os.umask(0o077)
+    try:
+        main()
+    except (Exception,KeyboardInterrupt) as exc:
+        sys.exit('HOLD '+type(exc).__name__+'. If linked, stop and reconcile immediately in Billing console. No blind retry.')

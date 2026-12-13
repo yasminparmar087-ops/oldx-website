@@ -1,10 +1,11 @@
-"""Owner WSL only. Missing-only after 7667839979, one attempt, private write-ahead journal, recovery on re-entry."""
+"""Owner WSL only. Missing-only after 7668508242, one attempt, private write-ahead journal, recovery on re-entry."""
 import datetime as dt
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import runpy
 import sys
 import time
@@ -233,6 +234,93 @@ def continuation(record,t,rate,evidence):
     return packet
 
 
+PREVIOUS='75686f842236957ec3e78eca91fe3cc3de923de4aa8e25594d46dff271dfbcb5'
+BACKEND_UID='109566566223624478429'
+PRESERVE=('oldx-c2-web-mediator','oldx-c2-private-gateway','oldx-c2-product-backend')
+REMAIN=('oldx-c2-kms-reader','oldx-step05-v2-client','oldx-step05-v2-publisher')
+
+
+def account_uid(row,obj):
+    verify(row,obj)
+    uid=obj['uniqueId']
+    require(obj['projectId']==P and isinstance(uid,str) and uid.isascii() and uid.isdigit())
+    require(obj['name'] in ('projects/'+P+'/serviceAccounts/'+obj['email'],
+                            'projects/'+P+'/serviceAccounts/'+uid))
+    return uid
+
+
+def resume_checkpoint(prior,record):
+    original=checkpoint(prior,record)
+    folder=prior/'continue-7668045174'
+    hashes={}
+    def read(path):
+        require(path.is_file() and not path.is_symlink())
+        data=path.read_bytes()
+        hashes[str(path.relative_to(prior))]=hashlib.sha256(data).hexdigest()
+        return json.loads(data)
+    def get(name):
+        return read(folder/name)
+    old=get('consent.json')
+    retained=old['retained']
+    expected=continuation(record,dt.datetime.fromisoformat(old['utc'][0]),Decimal(old['rate']),retained)
+    expected['script']=PREVIOUS
+    require(old==expected and old['rate']==original['priorRate'])
+    approval=get('approval.json')
+    require(approval['sha256']==digest(old) and
+            approval['phrase']=='APPROVE REMAINDER 7668045174 AND RECOVERY '+digest(old)[:16])
+    change=read(prior/'editor.intent')
+    require(change['prior']==original and change['script']==PREVIOUS and change['removeOnly']==EDITOR
+            and hashes['editor.intent']==retained['correction'])
+    require(read(prior/'editor.approval')['sha256']==digest(change))
+    clean=read(prior/'editor.verified')
+    require(compare_clean(clean,change['request']['policy'],record['operator'])==retained['pairs'])
+    require(retained==dict(original,pairs=retained['pairs'],correction=hashes['editor.intent'],
+                           readback=digest(clean)))
+    for tag in ('before-relink','after-relink'):
+        clean=get(tag+'.json')
+        require(classify(clean,record['operator'])==baseline(record['operator'])
+                and clean.get('auditConfigs',[])==original['audit'])
+    link,*rows=old['requests']
+    require(get('link.intent')==link and get('alert.json')['name']==old['alert'])
+    verify(link,get('link.verified'))
+    identities={}
+    for row,name in zip(rows[:3],PRESERVE):
+        require(row['name']==name and get(name+'.intent')==row)
+        uid=account_uid(row,get(name+'.response'))
+        if name==PRESERVE[-1]:
+            require(uid==BACKEND_UID)
+        else:
+            require(account_uid(row,get(name+'.verified'))==uid)
+        identities[name]=uid
+    require(len(set(identities.values()))==3)
+    print('BACKEND_UID_MATCH',BACKEND_UID,'three accounts preserved')
+    require(not (folder/'completed').exists() and not any(
+        (folder/(row['name']+suffix)).exists() for row in rows[3:]
+        for suffix in ('.intent','.response','.verified')))
+    if not (folder/'unlinked').is_file():
+        print('HOLD original continuation needs UNLINK_VERIFIED')
+        raise ValueError()
+    require(get('unlink.intent')==old['unlink'])
+    result=get('unlinked')
+    require(result.get('projectId')==P and not result.get('billingAccountName')
+            and result.get('billingEnabled',False) is False)
+    return dict(retained,checkpoint=7668508242,accounts=identities,previous=digest(old),
+                previousJournal=digest(hashes),lastRecovery=hashes['continue-7668045174/unlinked'])
+
+
+def remainder(record,t,rate,evidence):
+    packet=continuation(record,t,rate,evidence)
+    require(tuple(r['name'] for r in packet['requests'][1:4])==PRESERVE)
+    packet['requests']=packet['requests'][:1]+packet['requests'][4:]
+    packet['alert']='Step05-7668508242'
+    return packet
+
+
+class ReadStatus(ValueError):
+    def __init__(self,status):
+        self.status=status
+
+
 class Run:
     def __init__(self, session, folder, packet):
         self.session,self.folder,self.packet=session,folder,packet
@@ -240,35 +328,95 @@ class Run:
         self.deadlines.append(dt.datetime.fromisoformat(packet['recoveryExpiry']))
         self.label='preflight'
 
-    def call(self,url,method='GET',body=None,absent=False):
-        opts=dict(timeout=25,allow_redirects=False)
+    def call(self,url,method='GET',body=None,absent=False,timeout=25):
+        opts=dict(timeout=timeout,allow_redirects=False)
         if body is not None:
             opts['json']=body
         r=self.session.request(method,url,**opts)
         if absent:
             require(r.status_code==404)
             return
-        if r.status_code not in (200,201):
+        if r.status_code not in (200,201,204):
             print('HTTP',r.status_code,self.label)
+            if method=='GET':
+                raise ReadStatus(r.status_code)
             raise ValueError()
+        if method=='POST' and url==AUTH+'/identityPlatform:initializeAuth' and not r.content:
+            return {}
         return r.json()
+
+    def observe(self,row,url,pending=None,seconds=180):
+        # Only after a successful write acknowledgement. Never retry an existence check.
+        end=time.monotonic()+seconds
+        for i in range(18):
+            self.gate(row['phase'])
+            remaining=min(end-time.monotonic(),(self.deadlines[row['phase']]-now()).total_seconds()-30)
+            require(remaining>0)
+            try:
+                obj=self.call(url,timeout=min(25,remaining))
+                self.gate(row['phase'])
+                require(time.monotonic()<end)
+                if pending is None or not pending(obj):
+                    return obj
+            except ReadStatus as error:
+                if error.status not in (404,500,502,503,504):
+                    raise
+            delay=min(2**i+random.random(),32)
+            if i==17 or time.monotonic()+delay>=end or now()+dt.timedelta(seconds=delay+30)>=self.deadlines[row['phase']]:
+                break
+            time.sleep(delay)
+        raise TimeoutError('post-create GET deadline')
 
     def wait(self,row,result):
         name=row['name']
-        if name not in ('network','subnet','enable','database'):
+        if name not in ('network','subnet','database'):
             return result
-        compute=name in ('network','subnet')
-        prefix=(NET+('/global/operations/' if name=='network' else '/regions/'+REG+'/operations/')
-                if compute else SU if name=='enable' else 'https://firestore.googleapis.com/v1/')
-        url=prefix+result['name']
-        for _ in range(100):
-            require('error' not in result and not result.get('httpErrorStatusCode'))
-            if result.get('done') or result.get('status')=='DONE':
-                return result
-            require(now()<self.deadlines[row['phase']])
-            time.sleep(3)
-            result=self.call(url)
-        raise TimeoutError()
+        compute=name!='database'
+        op=result['name']
+        if compute:
+            require(op and '/' not in op and '?' not in op and '#' not in op)
+            url=NET+('/global/operations/' if name=='network' else '/regions/'+REG+'/operations/')+op
+        else:
+            require(op.startswith(('projects/'+P+'/','projects/'+N+'/')) and '/operations/' in op
+                    and not any(c in op for c in ('..','?','#')))
+            url='https://firestore.googleapis.com/v1/'+op
+        def pending(data):
+            require(data['name']==op and 'error' not in data and not data.get('httpErrorStatusCode'))
+            if compute:
+                require(data['status'] in ('PENDING','RUNNING','DONE'))
+                return data['status']!='DONE'
+            return data.get('done') is not True
+        return self.observe(row,url,pending,300) if pending(result) else result
+
+    def confirm(self,row,result):
+        name=row['name']
+        done=self.wait(row,result)
+        if row['url']==IAM:
+            uid=account_uid(row,result)
+            require(uid not in self.uids)
+        obj=self.observe(row,row['read'])
+        verify(row,obj)
+        if row['url']==IAM:
+            require(account_uid(row,obj)==uid)
+            self.uids.add(uid)
+        elif name in ('network','subnet'):
+            require(obj.get('id') and str(done['targetId'])==str(obj['id']))
+        elif name=='database':
+            expected='projects/'+P+'/databases/(default)'
+            require(obj['name'] in (expected,expected.replace(P,N)))
+            if done.get('response',{}).get('uid'):
+                require(obj['uid']==done['response']['uid'])
+        elif name=='auth':
+            require(obj['name'] in ('projects/'+P+'/config','projects/'+N+'/config'))
+        elif name!='link':
+            require(result['name']==obj['name'])
+            if row['url'].startswith(STORE):
+                require(result['timeCreated']==obj['timeCreated'])
+            else:
+                prefix='https://secretmanager.googleapis.com/v1/' if row['url'].startswith(SEC) else 'https://cloudkms.googleapis.com/v1/'
+                require(prefix+obj['name'] in (row['read'],row['read'].replace(P,N)))
+                require(result['createTime']==obj['createTime'])
+        return obj
 
     def gate(self,n):
         require(self.deadlines[0]<=now()<self.deadlines[n]-dt.timedelta(seconds=30))
@@ -375,6 +523,12 @@ class Run:
 
     def execute(self):
         p=self.packet
+        evidence=p['retained']
+        require(evidence['checkpoint']==7668508242 and set(evidence['accounts'])==set(PRESERVE)
+                and evidence['accounts'][PRESERVE[-1]]==BACKEND_UID and evidence['lastRecovery'])
+        self.uids=set(evidence['accounts'].values())
+        require(len(self.uids)==3 and tuple(r['name'] for r in p['requests'] if r['url']==IAM)==REMAIN
+                and len(p['requests'])==15 and not any(r['name'] in PRESERVE for r in p['requests']))
         require('correction' in p['retained'] and not any(row['url'].startswith(SU) or row['name']=='enable'
                                             for row in p['requests']))
         self.gate(1)
@@ -397,10 +551,8 @@ class Run:
             self.gate(n)
             result=self.call(row['url'],row['method'],row['body'])
             save(self.folder/(name+'.response'),result)
-            done=self.wait(row,result)
-            obj=self.call(row['read']) if row['read'] else done
-            if row['read']:
-                verify(row,obj)
+            self.label=name+'-readback'
+            obj=self.confirm(row,result)
             save(self.folder/(name+'.verified'),obj)
             if name=='link':
                 print('Billing console > Budgets & alerts. Create only',p['alert'],'project',P,
@@ -410,19 +562,17 @@ class Run:
                 save(self.folder/'alert.json',dict(name=p['alert'],verified=now().isoformat()))
                 self.agents('after-relink')
             if name=='network':
-                networks=self.call(NET+'/global/networks')
+                networks=self.observe(row,NET+'/global/networks')
                 require(not networks.get('nextPageToken'))
                 for v in networks['items']:
                     require(v['name']==row['body']['name'] or
                             (v['name']=='default' and v.get('autoCreateSubnetworks') is True))
             if name=='key':
-                for _ in range(15):
-                    version=self.call(row['read']+'/cryptoKeyVersions/1')
-                    if version.get('state')!='PENDING_GENERATION':
-                        break
-                    time.sleep(2)
-                require(version['algorithm']==row['body']['versionTemplate']['algorithm']
-                        and version['state']=='ENABLED')
+                version=self.observe(row,row['read']+'/cryptoKeyVersions/1',
+                                     lambda v:v.get('state')=='PENDING_GENERATION')
+                require(version['name']==obj['name']+'/cryptoKeyVersions/1'
+                        and version['algorithm']==row['body']['versionTemplate']['algorithm']
+                        and version['protectionLevel']=='SOFTWARE' and version['state']=='ENABLED')
                 save(self.folder/'version.json',version)
         self.label='final-agents'
         self.agents('final-agents')
@@ -470,15 +620,15 @@ def main():
     require(not record['unbound'] and record['phase1Review']=='READY_FOR_PRIVATE_REVIEW')
     prior=paths[0].parent/'setup'
     require(not (prior/'continue-7667839979').exists())
-    folder=prior/'continue-7668045174'
+    folder=prior/'continue-7668508242'
     if not folder.exists():
-        evidence=checkpoint(prior,record)
+        evidence=resume_checkpoint(prior,record)
     account,session=m['sdk'](sys.argv[1])
     require(account==record['operator'])
     if folder.exists():
         packet=json.loads((folder/'consent.json').read_bytes())
         require(packet['receipt']==PIN and packet['script']==sha(HERE))
-        require(packet==continuation(record,dt.datetime.fromisoformat(packet['utc'][0]),
+        require(packet==remainder(record,dt.datetime.fromisoformat(packet['utc'][0]),
                                      Decimal(packet['rate']),packet['retained']))
         print('Existing attempt. Recovery only. Never run concurrently.')
         require(input('Confirm first process stopped. Type RECOVER: ')=='RECOVER')
@@ -486,20 +636,14 @@ def main():
         return
     require(sha(HERE.parent/'gcrane')==TOOL)
     print('Verified local copy tool',HERE.parent/'gcrane')
-    correction=Run(session,prior,dict(actor=account,utc=window(now()),recoveryExpiry=window(now())[-1]))
-    try:
-        evidence=correction.correct(evidence)
-    except Exception:
-        print('HOLD',correction.label,'No billing relink. Preserve intent, never replay a write.')
-        raise
-    print('Confirm original alert removed, prior charges included, recovery settled, same trial and conversion.')
+    print('Confirm Step05-7668045174 alert removed, cumulative charges included, recovery settled, same trial and conversion.')
     print('Check Compute templates and identity attachment, Run deploy/actAs and token paths,')
     print('registry writes, Pub/Sub push/delegation, Firestore export, Auth and KMS controllers.')
     print('Review all printed agent pairs together. No untrusted IAM writers, delegated selectors,')
     print('VM/MIG/template or workload controllers, impersonation, key or token paths.')
     print('Unknowns stop. No acceptance of effective access, no population or runtime access.')
     require(input('If verified for empty setup only, type RECOVERED AND REVIEWED: ')=='RECOVERED AND REVIEWED')
-    packet=continuation(record,now().replace(microsecond=0),Decimal(evidence['priorRate']),evidence)
+    packet=remainder(record,now().replace(microsecond=0),Decimal(evidence['priorRate']),evidence)
     print(json.dumps(packet,indent=2))
     print('UTC entries = start, P1/P2/P3 deadlines, setup settlement target. Advance on verified success only.')
     print('Yasmin Parmar only. USD 6 alert, 12 manual stop, 15 ceiling including 3 recovery. No paid upgrade.')
@@ -510,7 +654,7 @@ def main():
     print('No workload grants, releases, signing or activation. Immediate recovery through recoveryExpiry, setup settlement by T+240 minutes.')
     print('Console alert only',packet['alert'],'monthly project gross INR',packet['grossINR'][1],
           '50% and 100% actual, no credits, owner email. Remove only this attempt alert on rollback.')
-    phrase='APPROVE REMAINDER 7668045174 AND RECOVERY '+digest(packet)[:16]
+    phrase='APPROVE REMAINDER 7668508242 AND RECOVERY '+digest(packet)[:16]
     require(input('To authorize this exact packet type '+phrase+' : ')==phrase)
     require(now()<dt.datetime.fromisoformat(packet['utc'][0])+dt.timedelta(minutes=10))
     folder.mkdir(mode=0o700)

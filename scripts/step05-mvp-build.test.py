@@ -3,7 +3,7 @@ import runpy
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 
 r=runpy.run_path(str(Path(__file__).with_name('step05-mvp-build.py')))
 p=r['p']
@@ -23,6 +23,131 @@ class Dispatch(unittest.TestCase):
             for i in range(3)])
         self.runner=r['Runner'](None,None,self.out,{},self.doc,
             dict(build=dict(source=dict(storageSource=dict(object='a'))),base='base'),self.out)
+
+    def closure(self):
+        self.ag='roles/cloudbuild.serviceAgent'
+        self.old=['old'+str(i) for i in range(8)]
+        self.policies=dict(project=dict(bindings=[
+            dict(role='roles/owner',members=['user:test']),
+            dict(role=self.ag,members=[r['b']['RELEASE'][self.ag]])]),
+            repository={},source=dict(bindings=[dict(role='roles/storage.legacyBucketOwner',
+                                              members=['projectOwner:'+p['P']])]))
+        self.roles={'roles/owner':['iam.serviceAccounts.actAs','cloudbuild.builds.create'],
+                    self.ag:['iam.serviceAccounts.getAccessToken'],
+                    'roles/storage.legacyBucketOwner':['storage.objects.create']}
+        return lambda:r['exclusion']('test',self.old,self.policies,self.roles,{})
+
+    def test_exclusion_and_indirect_selector(self):
+        evaluate=self.closure()
+        evidence=evaluate()
+        self.assertEqual(len(evidence['excluded']),8)
+        self.assertIn(p['MEMBER'],evidence['graph'][r['b']['RELEASE'][self.ag]]['targets'])
+        self.policies['project']['bindings'].append(dict(role=self.ag,members=['serviceAccount:old6'],
+                                                        condition=dict(expression='false')))
+        with self.assertRaisesRegex(ValueError,'INDIRECT_AUTHORITY'):
+            evaluate()
+
+    def test_unknown_or_missing_controller(self):
+        evaluate=self.closure()
+        self.roles[self.ag]=['iam.serviceAccounts.actAs']
+        with self.assertRaisesRegex(ValueError,'BUILD_AGENT_TOKEN_PATH'):
+            evaluate()
+        self.roles[self.ag].append('cloudbuild.builds.create')
+        with self.assertRaisesRegex(ValueError,'OTHER_SUBMITTER'):
+            evaluate()
+        self.policies['project']['bindings'][1]['members']=['group:opaque']
+        with self.assertRaisesRegex(ValueError,'UNKNOWN_CONTROLLER'):
+            evaluate()
+
+    def test_unknown_intermediary(self):
+        x=self.runner
+        x.controllers=dict(locals={})
+        x.api=Mock(return_value=dict(accounts=[],nextPageToken='incomplete'))
+        with self.assertRaisesRegex(ValueError,'UNKNOWN_INTERMEDIARY'):
+            x.admit('initial',{})
+
+    def test_builder_listing_lag_and_uid_change(self):
+        self.closure()
+        x=self.runner
+        x.doc.update(operator='test')
+        names=(*r['b']['PRESERVE'],*r['b']['REMAIN'])
+        emails=[n+'@'+p['P']+'.iam.gserviceaccount.com' for n in names]+[r['m']['AGENT'],r['b']['DEFAULT']]
+        ids={a:str(10**20+i) for i,a in enumerate(emails+[p['SA']])}
+        x.controllers=dict(locals=dict.fromkeys(emails,'hash'),builder='hash',selectors=dict.fromkeys(range(4)))
+        x.release['pinned']=dict(uids=dict(zip(('mediator','gateway','backend','reader','client','publisher'),ids.values())))
+        def api(url):
+            if 'pageSize' in url:
+                return dict(accounts=[dict(email=a,uniqueId=i,projectId=p['P']) for a,i in ids.items()])
+            if 'iamConfiguration' in url:
+                return dict(iamConfiguration=dict(uniformBucketLevelAccess=dict(enabled=True),
+                                                  publicAccessPrevention='enforced'))
+            role=url.split('/v1/')[1]
+            return dict(name=role,includedPermissions=self.roles[role])
+        x.identities={a:ids[a] for a in emails}
+        first=api('pageSize')
+        first['accounts'].pop()
+        x.api=Mock(side_effect=lambda url:first if x.api.call_count==1 else api(url))
+        obj='step05/build/abc.tgz'
+        x.doc.update(source='abc',oneBuild=dict(body=dict(source=dict(storageSource=dict(
+            bucket=p['BUCKET'],object=obj)))))
+        for i,n in enumerate(('Step05SourceGet','Step05ImageIO','Step05BuildLog')):
+            x.grants[i]['addOnly']['role']='projects/x/roles/'+n
+        x.grants[0]['addOnly']['condition']['expression']='x && resource.name == "projects/_/buckets/'+p['BUCKET']+'/objects/'+obj+'"'
+        x.policy=lambda i:self.policies[('source','repository')[i]]
+        for i in (0,1):
+            x.policy(i)['etag']='etag'
+            save(self.out/('before'+str(i)),x.policy(i))
+        x.doc['sourcePolicyPin']=r['digest'](x.policy(0))
+        save(self.out/'consent.json',{})
+        with patch('time.sleep') as wait:
+            h=x.admit('copy',self.policies['project'],dict(uniqueId=ids[p['SA']]))
+        wait.assert_called_once_with(1)
+        self.assertEqual(h,r['sha'](self.out/'access-copy.json'))
+        ids[emails[-1]]=str(10**20+99)
+        with self.assertRaisesRegex(ValueError,'SUBJECT_REPLACED'):
+            x.admit('upload',self.policies['project'],dict(uniqueId=ids[p['SA']]))
+
+    def consumed(self,tamper=False):
+        x=self.runner
+        x.doc.update(operator='test',setup=[dict(url='enable',body=dict(serviceIds=['api']))],
+                     source='archive',inverseBilling='pin',copy=[],upload={},oneBuild={})
+        scope=x.exact_scope(['api'],['85','1','20','255'],start)
+        if tamper:
+            scope['maxSubmissions']=2
+        save(self.out/'scope.json',scope)
+        save(self.out/'consent.json',dict(scope=scope,utc=start.isoformat(),
+                                         phrase='BUILD AND RECOVER '+r['digest'](scope)[:20]))
+        x.recover=Mock()
+        return x
+
+    def test_exact_consumed_recovery_only(self):
+        x=self.consumed()
+        with patch.dict(x.check.__globals__,now=lambda:start+200*minute),patch('builtins.input',return_value='RECOVER'):
+            x.resume_recovery('test')
+        x.recover.assert_called_once()
+        with self.assertRaisesRegex(ValueError,'RECOVERY_ONLY'):
+            x.start_build()
+
+    def test_recovery_rejects_substituted_inverse(self):
+        x=self.consumed()
+        x.forward=False
+        x.policy=Mock(return_value={})
+        x.set_policy=Mock()
+        save(self.out/'grant0.intent',{})
+        save(self.out/'before0',{})
+        leased,begin,expiry=r['grant_plan'](x.doc,start,x.end)
+        leased['grants'][0]['addOnly']['role']='roles/owner'
+        save(self.out/'approval.json',dict(scope=dict(grantStart=begin.isoformat(),
+            grantExpiry=expiry.isoformat(),grants=leased['grants'],ownerConsent=r['sha'](self.out/'consent.json'))))
+        with self.assertRaisesRegex(ValueError,'RECOVERY_GRANT_SCOPE'):
+            x.undo(0)
+        x.set_policy.assert_not_called()
+
+    def test_rehashed_noncanonical_recovery(self):
+        x=self.consumed(True)
+        with self.assertRaisesRegex(ValueError,'RECOVERY_AUTHORITY'):
+            x.resume_recovery('test')
+        x.recover.assert_not_called()
 
     def test_relative_after_old_end(self):
         end,recovery=r['deadlines'](start,self.doc)
@@ -45,12 +170,14 @@ class Dispatch(unittest.TestCase):
 
     def test_dispatch_lost_response_no_second_post(self):
         x=self.runner
-        x.control=x.builder=x.verify_roles=x.project=x.inventory=Mock()
+        x.control=x.builder=x.verify_roles=x.project=x.inventory=Mock(return_value={})
+        save(self.out/'access-dispatch.json',{})
+        x.admit=Mock(return_value=r['sha'](self.out/'access-dispatch.json'))
         x.policy=Mock(return_value={})
         for i in range(3):
             save(self.out/('grant'+str(i)+'.verified'),{})
         save(self.out/'consent.json',{})
-        save(self.out/'approval.json',dict(scope=dict(request={},generation='123',
+        save(self.out/'approval.json',dict(scope=dict(access=None,request={},generation='123',
              ownerConsent=r['sha'](self.out/'consent.json'))))
         x.start=r['now']()
         x.expiry=x.start+110*minute

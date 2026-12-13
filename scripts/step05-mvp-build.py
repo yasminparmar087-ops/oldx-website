@@ -118,6 +118,77 @@ def write_bytes(path,data):
         os.fsync(f.fileno())
 
 
+def exclusion(operator,subjects,policies,roles,grants):
+    """Upper bound on authority. Count conditional allows even when inactive.
+    No deny, PAB, expiry, audit silence or owner assertion is needed for exclusion.
+    Only the exact Google service identities from the reviewed project are roots.
+    """
+    owner='user:'+operator
+    builder=p['MEMBER']
+    trusted={**b['PAIRS'],**b['RELEASE']}
+    for role,member in (m['phase']['v']['MANAGEMENT'],m['phase']['v']['a']['RULES']):
+        trusted[role]=member
+    old={'serviceAccount:'+email for email in subjects}
+    need(len(old)==8 and old.isdisjoint({owner,builder,*trusted.values()}),'IDENTITY_COLLISION')
+    rights={}
+    aliases={'projectOwner:'+P:{owner},'projectEditor:'+P:set(),'projectViewer:'+P:set()}
+    # Exact project_gate already excludes editors, viewers, groups and federated grants.
+    for resource,policy in policies.items():
+        for row in policy.get('bindings',[]):
+            role=row['role']
+            permissions=roles[role]
+            need(permissions and row['members'],'EMPTY_ROLE')
+            for member in row['members']:
+                if member in old:
+                    # Include the entire binding, even a conditional or nominally
+                    # read-only one, in the reachable set before deciding.
+                    rights.setdefault(member,{}).setdefault(resource,set()).update(permissions)
+                    continue
+                if member==builder:
+                    need(row==grants.get(resource),'BUILDER_ESCAPE')
+                elif resource=='project':
+                    need('condition' not in row and
+                         (member==owner if role=='roles/owner' else member==trusted.get(role)),'UNKNOWN_CONTROLLER')
+                else:
+                    need(resource=='source' and member in aliases and 'condition' not in row and
+                         role in {'roles/storage.legacy'+v for v in
+                                  ('BucketOwner','BucketReader','ObjectOwner','ObjectReader')},'RESOURCE_CONTROLLER')
+                for principal in aliases.get(member,{member}):
+                    rights.setdefault(principal,{}).setdefault(resource,set()).update(permissions)
+    # Overapproximate every mint, key, delegation, policy and workload selector as
+    # control of all local accounts. Google-managed agents are external identities,
+    # never targets of this project's SA roles. No opaque principal may enter.
+    target=old|{builder}
+    graph={}
+    for principal,by_scope in rights.items():
+        project=by_scope.get('project',set())
+        control=sorted(q for q in project if q.startswith(('iam.serviceAccounts.','iam.serviceAccountKeys.',
+            'iam.roles.','cloudbuild.','run.','compute.instances.','pubsub.','serviceusage.services.'))
+            or q.endswith('.setIamPolicy'))
+        need(principal==owner or not project.intersection({
+            'cloudbuild.builds.create','iam.serviceAccountKeys.create','iam.serviceAccountKeys.upload',
+            'iam.serviceAccounts.setIamPolicy','resourcemanager.projects.setIamPolicy'}),'OTHER_SUBMITTER')
+        # Even a single service permission may be a selector. Assume all
+        # reviewed agents can be selected from any project-level grant.
+        reachable=(target|set(trusted.values())) if project else set()
+        graph[principal]=dict(selectors=control,targets=sorted(reachable & (target|set(rights))),
+                              scopes={k:sorted(v) for k,v in by_scope.items()})
+    need({'iam.serviceAccounts.actAs','cloudbuild.builds.create'}<=rights.get(owner,{}).get('project',set()),
+         'OWNER_SELECTOR')
+    if 'repository' in policies:
+        agent=b['RELEASE']['roles/cloudbuild.serviceAgent']
+        need('iam.serviceAccounts.getAccessToken' in rights.get(agent,{}).get('project',set()),
+             'BUILD_AGENT_TOKEN_PATH')
+    reached=set(old)
+    while True:
+        more={t for who in reached for t in graph.get(who,{}).get('targets',[])}-reached
+        if not more:
+            break
+        reached.update(more)
+    need(reached==old and reached.isdisjoint(rights),'INDIRECT_AUTHORITY')
+    return dict(graph=graph,excluded=sorted(old),potentiallyLive=True)
+
+
 class Runner:
     def __init__(self,session,root,private,old,doc,release,folder):
         self.s=session
@@ -129,6 +200,9 @@ class Runner:
         self.out=folder
         self.stage='initial'
         self.actors=[]
+        self.roles={}
+        self.access=None
+        self.identities={}
         self.end=self.recover_by=None
         self.expiry=None
         self.forward=True
@@ -242,9 +316,11 @@ class Runner:
         # Only post-receipt changes and newly enabled service selectors matter.
         names=(*b['PRESERVE'],*b['REMAIN'])
         emails=[n+'@'+P+'.iam.gserviceaccount.com' for n in names]+[m['AGENT'],b['DEFAULT']]
+        local_hashes={}
         for email in emails:
             local=self.api(b['IAM']+'/'+email+':getIamPolicy',m['POLICY'])
             need(not local.get('bindings'),'NEW_DELEGATION')
+            local_hashes[email]=digest(local)
         need(len(set(emails))==8,'ACCOUNT_SCOPE')
         # Detect new use or delegation since the verified audit change. Log silence
         # cannot establish expiry. Exclusion relies on exact policy and selector guards.
@@ -260,12 +336,14 @@ class Runner:
             'UpdateService$|RunJob$|CreateBuild$|CreateBuildTrigger$)")'))
         events=self.api('https://logging.googleapis.com/v2/entries:list',query)
         need(not events.get('entries') and not events.get('nextPageToken'),'NEW_CONTROLLER_ACTIVITY')
+        self.controllers=dict(parent=digest(project),locals=local_hashes,audit=digest(events),selectors={})
         if not selectors:
             return
         for location in ['global','asia-south1']:
             host='https://cloudbuild.googleapis.com/v1/projects/'+P+'/locations/'+location
             for collection,field in [('triggers','triggers'),('builds','builds')]:
                 result=self.api(host+'/'+collection)
+                self.controllers['selectors'][location+'/'+collection]=digest(result)
                 need(not result.get(field) and not result.get('nextPageToken'),'COMPETING_BUILD_OR_TRIGGER')
 
     def builder(self,created):
@@ -274,7 +352,74 @@ class Runner:
         keys=self.api(ACCOUNT+'/keys?keyTypes=USER_MANAGED&fields=keys(name)')
         m['builder_gate'](self.doc,identity,created,local,keys,
                           {g['read']:g['addOnly'] for g in self.grants})
+        self.controllers['builder']=digest([identity,local,keys])
         need(identity['uniqueId'] not in self.release['pinned']['uids'].values(),'UID_REUSE')
+
+    def admit(self,label,project,created=None,granted=False):
+        self.stage='access-'+label
+        need(self.forward and label in ('initial','enabled','copy','upload','grant','dispatch'),'ACCESS_STAGE')
+        old=self.controllers['locals']
+        # Scope the identity list to this project and fail on any extra local intermediary.
+        def accounts():
+            return self.api(b['IAM']+'?pageSize=100&fields=nextPageToken,accounts(email,uniqueId,projectId)')
+        def listed(obj):
+            # Retry only the exact pre-create roster during builder propagation.
+            rows=obj['accounts']
+            return (obj.get('nextPageToken') or len(rows)!=8 or
+                    {row['email']:row['uniqueId'] for row in rows}!=self.identities)
+        roster=self.poll(accounts,listed,90) if label=='copy' else accounts()
+        rows=roster['accounts']
+        ids={row['email']:row['uniqueId'] for row in rows}
+        need(not roster.get('nextPageToken') and len(rows)==len(set(ids.values()))==len(ids)
+             and all(row['projectId']==P and re.fullmatch('[1-9][0-9]{20}',row['uniqueId']) for row in rows)
+             and set(ids)==set(old)|({SA} if created else set()),'UNKNOWN_INTERMEDIARY')
+        need(self.identities.items()<=ids.items(),'SUBJECT_REPLACED')
+        self.identities=ids
+        names=(*b['PRESERVE'],*b['REMAIN'])
+        for k,n in zip(('mediator','gateway','backend','reader','client','publisher'),names):
+            need(ids[n+'@'+P+'.iam.gserviceaccount.com']==self.release['pinned']['uids'][k],'SUBJECT_UID')
+        if created:
+            need(ids[SA]==created['uniqueId'] and self.controllers.get('builder') and
+                 len(self.controllers['selectors'])==4,'INCOMPLETE_CONTROLLER')
+        cfg=self.api(STORAGE+'?fields=iamConfiguration')['iamConfiguration']
+        need(cfg['uniformBucketLevelAccess']['enabled'] is True and
+             cfg['publicAccessPrevention']=='enforced','ACL_OR_PUBLIC_PATH')
+        policies=dict(project=project)
+        for i,name in enumerate(('source','repository') if created else ('source',)):
+            live=self.policy(i)
+            before=read(self.out/('before'+str(i))) if created else live
+            m['resource_gate'](self.doc,name,before,live,granted)
+            if granted:
+                need(normalized(live)==normalized(read(self.out/('grant'+str(i)+'.verified'))),'GRANT_DRIFT')
+            policies[name]=live
+        # Expand each predefined role once per attempt, and refresh at dispatch.
+        expanded={}
+        for role in sorted({row['role'] for obj in policies.values() for row in obj.get('bindings',[])}):
+            if role not in self.roles or granted:
+                need(re.fullmatch('roles/[A-Za-z0-9_.]+',role) or
+                     role in {g['addOnly']['role'] for g in self.grants},'ROLE_SCOPE')
+                obj=self.api('https://iam.googleapis.com/v1/'+role)
+                perms=sorted(obj['includedPermissions'])
+                need(obj['name']==role and not obj.get('deleted') and perms and
+                     all(isinstance(q,str) and q and '*' not in q for q in perms),'ROLE_UNKNOWN')
+                need(role not in self.roles or self.roles[role]==perms,'ROLE_CHANGED')
+                self.roles[role]=perms
+            expanded[role]=self.roles[role]
+        additions={}
+        if granted:
+            for i,name in enumerate(('source','repository','project')):
+                binding=self.grants[i]['addOnly']
+                need(expanded[binding['role']]==sorted(self.doc['setup'][3+i]['body']['role']['includedPermissions']),
+                     'CUSTOM_ROLE_DRIFT')
+                additions[name]=binding
+        result=exclusion(self.doc['operator'],old,policies,expanded,additions)
+        record=dict(result,step=label,previous=self.access,controls=self.controllers,ids=ids,storage=cfg,
+                    policyHashes={k:digest(v) for k,v in policies.items()},roles=expanded,
+                    consent=sha(self.out/'consent.json'),audit=m['AUDIT_RECEIPT'],utc=now().isoformat())
+        path=self.out/('access-'+label+'.json')
+        save(path,record)
+        self.access=sha(path)
+        return self.access
 
     def setup(self):
         steps=self.doc['setup']
@@ -285,9 +430,11 @@ class Runner:
             self.poll(lambda:self.api(b['SU']+'projects/'+N+'/services/'+service),lambda x:x['state']=='ENABLED')
         if self.scope['apis']:
             save(self.out/'apis.verified',self.scope['apis'])
-        self.project()
+        project=self.project()
         if 'cloudbuild.googleapis.com' in self.scope['apis']:
             self.control()
+        if self.scope['apis']:
+            self.admit('enabled',project)
         need(self.api(AR,absent=True) is None,'REPOSITORY_PRESENT')
         self.api(ACCOUNT,absent=True)
         for row in steps[3:]:
@@ -309,11 +456,12 @@ class Runner:
             live=self.poll(lambda:self.api('https://iam.googleapis.com/v1/'+expected),lambda r:r.get('etag')==role['etag'])
             need(not live.get('deleted') and sorted(live['includedPermissions'])==sorted(body['role']['includedPermissions'])
                  and live['stage']=='GA','ROLE_PERMISSIONS')
-        self.project()
+        project=self.project()
         for i,k in enumerate(('source','repository')):
             initial=self.policy(i)
             m['resource_gate'](self.doc,k,initial,initial,False)
             save(self.out/('before'+str(i)),initial)
+        self.admit('copy',project,created)
         return created
 
     def registry(self,image,suffix):
@@ -412,21 +560,23 @@ class Runner:
 
     def submit(self,request,generation,created):
         self.stage='dispatch'
+        need(self.forward,'RECOVERY_ONLY')
         self.control()
         self.builder(created)
         self.verify_roles()
-        self.project(logs=True)
-        for i in range(3):
-            need(normalized(self.policy(i))==normalized(read(self.out/('grant'+str(i)+'.verified'))),
-                 'GRANT_DRIFT')
+        project=self.project(logs=True)
+        need(normalized(project)==normalized(read(self.out/'grant2.verified')),'GRANT_DRIFT')
+        prior=self.access
+        final=self.admit('dispatch',project,created,True)
         self.inventory({self.release['base']})
         self.check(120*60)
         dispatch=now()
         need(dispatch+95*MIN<self.expiry,'LEASE_TOO_SHORT')
         approval=read(self.out/'approval.json')
+        need(approval['scope']['access']==prior and final==sha(self.out/'access-dispatch.json'),'ACCESS_CHAIN')
         need(approval['scope']['ownerConsent']==sha(self.out/'consent.json') and approval['scope']['request']==request and approval['scope']['generation']==generation,'REQUEST_CHANGED')
         save(self.out/'intent.json',dict(request=request,requestHash=digest(request),generation=generation,dispatch=dispatch.isoformat(),
-             packet=proof['PACKET'],approval=sha(self.out/'approval.json'),
+             packet=proof['PACKET'],access=final,approval=sha(self.out/'approval.json'),
              grantStart=self.start.isoformat(),grantExpiry=self.expiry.isoformat()))
         # No HTTP retries for the build POST. A missing acknowledgment blocks resubmission.
         response=self.once('submit',BUILD,request)
@@ -479,23 +629,25 @@ class Runner:
 
     def start_build(self):
         self.stage='admission'
+        need(self.forward,'RECOVERY_ONLY')
         self.check(120*60)
-        self.project(allow_agents=False)
+        project=self.project(allow_agents=False)
         self.control(selectors='cloudbuild.googleapis.com' not in self.scope['apis'])
-        source=self.policy(0)
-        m['resource_gate'](self.doc,'source',source,source,False)
+        self.admit('initial',project)
         created=self.setup()
         self.transfer()
-        self.project()
-        self.builder(created)
         self.control()
+        self.builder(created)
+        self.admit('upload',self.project(),created)
         request,generation=self.upload()
+        self.builder(created)
+        self.admit('grant',self.project(),created)
         self.doc,self.start,self.expiry=grant_plan(self.doc,now(),self.end)
         self.grants=self.doc['grants']
         self.check(125*60)
         # The one authorization binds only verified provider substitutions and this timing rule.
         scope=dict(packet=proof['PACKET'],request=request,generation=generation,
-                   ownerConsent=sha(self.out/'consent.json'),grantStart=self.start.isoformat(),
+                   access=self.access,ownerConsent=sha(self.out/'consent.json'),grantStart=self.start.isoformat(),
                    grantExpiry=self.expiry.isoformat(),grants=self.grants,uid=created['uniqueId'])
         consent=read(self.out/'consent.json')
         need(consent['scope']==self.scope and consent['phrase']=='BUILD AND RECOVER '+digest(self.scope)[:20],
@@ -524,7 +676,14 @@ class Runner:
             return
         original=read(self.out/('before'+str(i)))
         live=self.policy(i)
-        grant=read(self.out/'approval.json')['scope']['grants'][i]
+        approval=read(self.out/'approval.json')['scope']
+        if not self.forward:
+            original_scope=read(self.out/'consent.json')['scope']
+            leased,begin,expiry=grant_plan(original_scope,instant(approval['grantStart']),self.end)
+            need(approval['ownerConsent']==sha(self.out/'consent.json') and
+                 instant(original_scope['start'])<=begin and expiry==instant(approval['grantExpiry'])
+                 and approval['grants']==leased['grants'],'RECOVERY_GRANT_SCOPE')
+        grant=approval['grants'][i]
         need(grant['addOnly']['members']==[p['MEMBER']],'UNDO_MEMBER')
         desired=p['policy_change'](original,grant['addOnly'])
         if not (self.out/(key+'.response')).exists():
@@ -675,8 +834,7 @@ class Runner:
                 missing.append(name)
         return missing
 
-    def authorize(self,missing,cost):
-        anchor=now().replace(microsecond=0)
+    def exact_scope(self,missing,cost,anchor):
         self.end,self.recover_by=deadlines(anchor,self.doc)
         self.scope=dict(actor=self.doc['operator'],project=P,number=N,packet=proof['PACKET'],
             script=sha(HERE),preflight=sha(m['HERE']),verifier=sha(Path(proof['__file__'])),
@@ -690,16 +848,34 @@ class Runner:
             inverses=['cancel owned build','remove exact grants by ETag','disable owned UID','retire owned roles',
                       'delete owned generation','quarantine immutable outputs','settle and guard unlink'],
             auditHandoff='retain verified logging through G8 and quarantine, no restoration under stale ETag',
-            decisions=[7673827500,7674752215,7674783913],maxSubmissions=1,deployment=False)
+            decisions=[7673827500,7674752215,7674783913,7675016848],maxSubmissions=1,deployment=False)
+        return self.scope
+
+    def resume_recovery(self,actor):
+        self.forward=False
+        saved=read(self.out/'consent.json')
+        scope=saved['scope']
+        start=instant(scope['start'])
+        need(scope==read(self.out/'scope.json') and scope['actor']==actor and
+             saved['phrase']=='BUILD AND RECOVER '+digest(scope)[:20] and
+             start<=instant(saved['utc'])<m['RECOVER'] and
+             scope['apis']==[a for a in self.doc['setup'][0]['body']['serviceIds'] if a in scope['apis']]
+             and m['costs'](*scope['cost']) and scope==self.exact_scope(scope['apis'],scope['cost'],start),
+             'RECOVERY_AUTHORITY')
+        self.check(60)
+        need(input('Type RECOVER for only the authorized remaining inverses: ')=='RECOVER','NO_RECOVERY_CONFIRMATION')
+        self.recover()
+
+    def authorize(self,missing,cost):
+        self.exact_scope(missing,cost,now().replace(microsecond=0))
         save(self.out/'scope.json',self.scope)
         print('Inspect scope.json before consenting. Historical grant timestamps are replaced by the relative rule.')
         print('Private exact scope',self.out/'scope.json',digest(self.scope))
         print('Approve missing APIs',missing,'one Mumbai repository, fresh keyless builder and three custom roles.')
         print('Verified base transfer, exact source upload, temporary grants max 110 minutes, one private four-role build.')
         print('Accept ONLY unchanged base 40 findings including 10 High, two unattributed base actions, shared control.')
-        print('Treat all eight historical identities as credentialed. Confirm the effective exclusion boundary,')
-        print('including Google agent selectors, exclusive owner administration and no external delegation,')
-        print('bearer, trigger, inherited, federation, alternate selector or competing writer path. Stop if uncertain.')
+        print('All eight historical identities are treated as credentialed. Technical exclusion is mandatory.')
+        print('Confirm sole owner custody. Stop for any known external delegation or exposed bearer material.')
         print('Hand off audit recovery NOW: retain logging and costs through settlement and quarantine. No stale inverse.')
         print('Confirm current risk validity, alerts and continuous monitoring. Stop on any uncertainty or new finding.')
         print('Gross INR rate/spent/forecast/reserve',cost,'trial only, USD12 stop / 3 reserve / 15 ceiling.')
@@ -742,14 +918,7 @@ def main():
     with session,(private/'owner.json').open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if resume:
-            saved=read(out/'consent.json')
-            scope=saved['scope']
-            need(saved['phrase']=='BUILD AND RECOVER '+digest(scope)[:20] and scope['packet']==proof['PACKET']
-                 and scope['actor']==actor and scope['script']==sha(HERE),'RECOVERY_AUTHORITY')
-            runner.end,runner.recover_by=deadlines(instant(scope['start']),doc)
-            need(runner.recover_by==instant(scope['recover']),'RECOVERY_BOUND')
-            need(input('Type RECOVER for only the authorized remaining inverses: ')=='RECOVER','NO_RECOVERY_CONFIRMATION')
-            runner.recover()
+            runner.resume_recovery(actor)
             need((out/'provider.json').exists(),'BUILD_NOT_VERIFIED')
             return
         if out.exists():

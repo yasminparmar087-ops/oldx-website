@@ -1,12 +1,10 @@
 """Owner-terminal reads only. No role grants, builds, billing changes or execution consent."""
 import datetime as dt
 from decimal import Decimal
-import os
 from pathlib import Path
 import re
 import runpy
 import sys
-import tempfile
 
 HERE=Path(__file__).resolve()
 ROOT=HERE.parents[1]
@@ -66,7 +64,10 @@ def existing(home):
          and digest(old['unlink'])==doc['inverseBilling'] and digest(baseline)==doc['priorPolicy'],
          'RECOVERY_OR_POLICY')
     need(not any((prior/f).exists() for f in ('unlink.intent','unlinked')),'SETTLEMENT_CHANGED')
-    return private,old,doc,release
+    current,source_pin=post_audit(home,private,doc)
+    # Preserve the historical packet. Only this in-memory view is valid for build comparisons.
+    return private,old,dict(doc,historicalPriorPolicy=doc['priorPolicy'],priorPolicy=digest(current),
+                            buildPolicy=current,buildReceipt=AUDIT_RECEIPT,sourcePolicyPin=source_pin),release
 
 
 def costs(rate,spent,forecast,reserve):
@@ -191,42 +192,96 @@ def collect(session,old,doc,out):
                 credentialClosureVerified=False,executionAllowed=False)
 
 
-def main():
-    os.umask(0o077)
-    timing(now())
-    need(len(sys.argv)==2 and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
-    private,old,doc,release=existing(Path.home())
-    print('UTC release 14:58–17:58 Dec 13. Submit before 15:58. Recovery by 19:58. No rollover.')
-    print('Private console: confirm trial without upgrade, monthly project alert',old['alert'],
-          'gross INR thresholds',old['grossINR'][:2],'owner email, settled setup, available recovery through 19:58.')
-    need(input('Type TRIAL ALERT RECOVERY CHECKED only if verified: ')=='TRIAL ALERT RECOVERY CHECKED','COVERAGE')
-    print('Enter four INR figures separated by spaces: USD rate, gross already used incl lag and standby,',
-          'upper build/retention estimate, cleanup reserve (at least USD 3).')
-    numbers=input().split()
-    need(len(numbers)==4 and costs(*numbers),'COST_STOP')
-    print('Only current project, source bucket and 8 account policies, user-key metadata,',
-          '2 release API states, owner permissions, billing link and bounded relevant audit reads.')
-    need(input('Authorize these reads only: READ BUILD 7673827500: ')=='READ BUILD 7673827500','NO_READ_CONSENT')
-    account,session=sdk['sdk'](sys.argv[1])
-    need(account==doc['operator'],'OWNER')
-    timing(now())
-    out=Path(tempfile.mkdtemp(prefix='build-preflight-',dir=private))
-    with session:
-        result=collect(session,old,doc,out)
-    result.update(utc=now().isoformat(),actor=account,costInputs=numbers,ownerConsoleAttested=True,
-                  proposal=packet['PROPOSAL'],packet=proof['PACKET'],policyDecision=7673827500,
-                  script=sha(HERE),mutationConsent=False)
-    save(out/'readback.json',result)
-    print('Private evidence',out)
-    print('BUILD_READ_ONLY',sha(out/'readback.json'),'unresolved',
-          sorted(k for k,v in result['checks'].items() if not v),'missing',result['missing'],
-          'events',result['eventCount'],'policyEvents',result['policyEvents'],'workloadEvents',result['workloadEvents'],'credentialSignals',result['observedExposureEvents'],
-          'NO_RELEASE_AUTHORITY')
+CONTROLLERS='275c63adf99b6b052364e2a1044bc400536f2d3ac195a3db40550ad5582faa78'
+AUDIT_SCOPE='7a020f5655b8ee4bcc62dceabc175f77744b86645587bd04d3f0a71d6ff4954c'
+AUDIT_RECEIPT='772df80ac4c9461992c7ebbc91e1c6925c5121fb8eceaea447b24f77d1374b68'
+
+
+def post_audit(home,private,doc):
+    a=runpy.run_path(str(HERE.with_name('step05-mvp-audit-only.py')))
+    directory,prior,before,events=a['evidence'](home)
+    journal=directory/'audit-7674283661'
+    applied=journal/'enable'
+    need(directory.parent==private and not journal.is_symlink() and not applied.is_symlink()
+         and not (journal/'restore'/'intent.json').exists(),'STALE_AUDIT')
+    need(packet['bound'](journal/'classification.json',CONTROLLERS)==events
+         and len(events['rows'])==22 and not events['unmatched'] and events['unattributedCurrentPairs']==0
+         and prior['actor']==doc['operator'] and digest(before)==doc['priorPolicy'],'CONTROL_RECEIPT')
+    intent=read(applied/'intent.json')
+    approval=intent['approval']
+    scope=approval['scope']
+    need(digest(scope)==AUDIT_SCOPE and scope['events']==digest(events)
+         and approval['phrase']=='ENABLE AUDIT ONLY '+AUDIT_SCOPE[:20]
+         and intent['request']==scope['request']==a['prior']['change'](before)
+         and intent['endpoint']==scope['endpoint']==a['SET'] and scope['recovery'] is False,'AUDIT_APPROVAL')
+    post=packet['bound'](applied/'verified.json',AUDIT_RECEIPT)
+    need(a['normalize'](read(applied/'response.json'))==a['normalize'](post)
+         and read(applied/'guarded-inverse.json')==a['reverse'](before,post)
+         and not any(audit_gap(post)),'AUDIT_DELTA')
+    return post,prior['requests']['sourceBucket']['hash']
+
+
+def resource_gate(doc,resource,before,live,granted):
+    # Compare the entire policy, not just a filtered list of intended recipients.
+    name={'source':'Step05SourceGet','repository':'Step05ImageIO'}[resource]
+    grant,=[g for g in doc['grants'] if g['addOnly']['role'].endswith('/'+name)]
+    addition=grant['addOnly']
+    need(addition['members']==[packet['MEMBER']] and before.get('etag') and live.get('etag'),'RESOURCE_ETAG')
+    if resource=='source':
+        need(digest(before)==doc['sourcePolicyPin'],'SOURCE_PREIMAGE')
+        obj=doc['oneBuild']['body']['source']['storageSource']
+        need(obj['bucket']==packet['BUCKET'] and obj['object']=='step05/build/'+doc['source']+'.tgz'
+             and addition['condition']['expression'].endswith(
+                 ' && resource.name == "projects/_/buckets/'+obj['bucket']+'/objects/'+obj['object']+'"'),
+             'SOURCE_CONDITION')
+    else:
+        need(not before.get('bindings'),'REPOSITORY_NOT_EMPTY')
+    expected=before
+    if granted:
+        need(live['etag']!=before['etag'],'RESOURCE_STALE')
+        expected=dict(before,etag=live['etag'],version=3,bindings=before.get('bindings',[])+[addition])
+    need(set(live)==set(expected) and
+         dict(live,bindings=sorted(map(digest,live.get('bindings',[]))))==
+         dict(expected,bindings=sorted(map(digest,expected.get('bindings',[])))),'RESOURCE_DRIFT')
+
+
+def project_gate(doc,live,agents=(),logs=False):
+    """Direct policy equality only. No proof of historical expiry or agent authorization."""
+    baseline=doc['buildPolicy']
+    need(doc['buildReceipt']==AUDIT_RECEIPT and digest(baseline)==doc['priorPolicy']
+         and not any(audit_gap(baseline)) and live.get('etag'),'BUILD_BASELINE')
+    need(len(set(agents))==len(agents) and set(agents)<=set(b['RELEASE'])
+         and doc['anticipatedOnly']==b['RELEASE'],'AGENT_SCOPE')
+    expected=list(baseline['bindings'])
+    for role in agents:
+        expected.append(dict(role=role,members=[b['RELEASE'][role]]))
+    if logs:
+        grant,=[g for g in doc['grants'] if g['addOnly']['role'].endswith('/Step05BuildLog')]
+        need(grant['addOnly']['members']==[packet['MEMBER']],'LOG_RECIPIENT')
+        expected.append(grant['addOnly'])
+    compare=lambda policy:dict(policy,bindings=sorted(map(digest,policy['bindings'])))
+    intended=dict(baseline,bindings=expected)
+    if agents or logs:
+        need(live['etag']!=baseline['etag'],'STALE_ETAG')
+        intended['etag']=live['etag']
+    if logs:
+        intended['version']=3
+    need(compare(live)==compare(intended),'UNAPPROVED_POLICY_CHANGE')
+
+
+def builder_gate(doc,account,created,local_policy,keys,role_bindings):
+    """Require create-response identity continuity. Never reuse a name-only match."""
+    name=packet['SA']
+    uid=account['uniqueId']
+    need(re.fullmatch('[1-9][0-9]{20}',uid) and uid==created['uniqueId']
+         and all(a['email']==name and a['projectId']==P and not a.get('disabled',False)
+                 for a in (created,account)),'BUILDER_UID')
+    need(isinstance(local_policy,dict) and not local_policy.get('bindings')
+         and isinstance(keys,dict) and not keys.get('keys') and not keys.get('nextPageToken'),'BUILDER_CONTROLLER')
+    need(len(role_bindings)==3 and all(g['addOnly']['members']==[packet['MEMBER']] for g in doc['grants'])
+         and role_bindings=={g['read']:g['addOnly'] for g in doc['grants']}
+         and doc['oneBuild']['body']['serviceAccount']=='projects/'+P+'/serviceAccounts/'+name,'BUILD_SELECTOR')
 
 
 if __name__=='__main__':
-    try:
-        main()
-    except Exception as exc:
-        code=str(exc)
-        sys.exit('HOLD '+(code if re.fullmatch('[A-Z_]{3,60}',code) else type(exc).__name__))
+    sys.exit('Preflight already completed. No replay. Use the verified post-audit baseline for build admission.')

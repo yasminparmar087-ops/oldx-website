@@ -122,6 +122,26 @@ class AuthRun(Run):
               'Effective access and release gated. Product and Production OFF.')
 
 
+def recovery_target(session,prior,folder,old,receipts):
+    approval=read(folder/'approval.json')
+    scope=approval.get('scope')
+    if scope is None:  # e8d8aee stored the scope fields alongside the phrase
+        scope={k:v for k,v in approval.items() if k!='phrase'}
+    require(isinstance(scope,dict) and type(scope.get('relink')) is bool)
+    relink=scope['relink']
+    require(approval['phrase']==('RELINK AND AUTH ' if relink else 'RETAIN AND AUTH ')+digest(scope)[:16])
+    require(scope['actor']==old['actor'] and scope['project']==P and scope['number']==N
+            and scope['prior']==digest(old) and scope['receipts']==receipts
+            and scope['recovery']==old['unlink'] and scope['recoveryExpiry']==old['recoveryExpiry']
+            and scope['script'] in (sha(HERE),'00ed465d190d1ba9692f16312ded5677a7bddd77a2a056f46ed0def6aadc79ed'))
+    target=folder if relink else prior
+    alert='Step05-7668866311' if relink else old['alert']
+    require(scope['alert']==alert and scope['billing']==(old['requests'][0] if relink else 'retain existing'))
+    if (target/'link.intent').exists():
+        require(read(target/'link.intent')==old['requests'][0])
+    return Run(session,target,dict(old,alert=alert))
+
+
 def main():
     require(len(sys.argv)==2 and sys.stdin.isatty() and sys.stdout.isatty())
     paths=[p for p in Path.home().glob('step05-review-*/owner.json') if not p.is_symlink() and sha(p)==base['PIN']]
@@ -129,76 +149,57 @@ def main():
     path=paths[0]
     prior=path.parent/'setup'/'continue-7668508242'
     folder=prior/'auth-7668866311'
-    record=read(path)
-    account,session=base['m']['sdk'](sys.argv[1])
-    require(account==record['operator'])
-    old,relink,pairs,receipts=retained(prior,record)
-    recovery=Run(session,prior,old)
-    if folder.exists():
-        with path.open('rb') as lock:
-            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            require(input('Existing attempt. Recovery only after all other processes exit. Type RECOVER: ')=='RECOVER')
-            if read(folder/'approval.json')['relink']:
-                recovery=Run(session,folder,dict(old,alert='Step05-7668866311'))
-            recovery.recover()
-        return
-    expiry=dt.datetime.fromisoformat(old['recoveryExpiry'])
-    require(now()+dt.timedelta(minutes=45)<expiry)
-    print('Yasmin only. Original recovery ends',old['recoveryExpiry'],'UTC. No extension.')
-    print('Confirm exclusive control, prior writes settled, cumulative gross USD below 12, USD 3 reserve,')
-    print('USD 15 ceiling, trial only, same conversion, recovery available now. No paid upgrade.')
-    if not relink:
-        print('Retain original billing and active alert',old['alert'],'with continuous stop and recovery coverage.')
-        require(input('Only if safe and old process paused at UNLINK, approve by typing RETAIN AND HANDOFF: ')=='RETAIN AND HANDOFF')
-        print('In the original UNLINK prompt type HANDOFF. This declines unlink and exits with HOLD.')
-        print('If this handoff stops, use the original pinned continuation for guarded recovery immediately.')
-        require(input('After the original process has exited, type EXITED here: ')=='EXITED')
     with path.open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        require(sha(path)==base['PIN'] and not folder.exists())
-        require((prior/'unlinked').is_file()==relink and (prior/'unlink.intent').exists()==relink)
-        require(not any((prior/f).exists() for f in ('auth.intent','auth.response','auth.verified','completed')))
+        data=lock.read()
+        require(hashlib.sha256(data).hexdigest()==base['PIN'])
+        record=json.loads(data)
+        old,relink,pairs,receipts=retained(prior,record)
+        account,session=base['m']['sdk'](sys.argv[1])
+        require(account==record['operator'])
+        recovery=Run(session,prior,old)
+        if folder.exists():
+            require(folder.is_dir() and not folder.is_symlink())
+            recovery=recovery_target(session,prior,folder,old,receipts)
+            require(input('Existing Auth attempt. Guarded recovery only. Type RECOVER: ')=='RECOVER')
+            recovery.recover()
+            return
+        require(not relink and not (prior/'unlink.intent').exists())
+        expiry=dt.datetime.fromisoformat(old['recoveryExpiry'])
+        print('Exclusive lock held. Previous process exited. Original recovery ends',old['recoveryExpiry'],'UTC.')
+        print('Confirm',old['alert'],'is active, gross spend below USD 12, USD 3 reserve, USD 15 ceiling,')
+        print('trial only, no upgrade, same conversion, prior work settled and continuous recovery coverage.')
+        choice=input('Type RETAIN if verified or RECOVER for original guarded recovery: ')
+        if choice=='RECOVER':
+            recovery.recover()
+            return
+        require(choice=='RETAIN')
         start=now().replace(microsecond=0)
         end=start+dt.timedelta(minutes=30)
         require(end+dt.timedelta(minutes=15)<expiry)
         row=old['requests'][-1]
         link=old['requests'][0]
-        alert='Step05-7668866311' if relink else old['alert']
         scope=dict(actor=account,project=P,number=N,prior=digest(old),receipts=receipts,script=sha(HERE),
                    start=start.isoformat(),end=end.isoformat(),recoveryExpiry=old['recoveryExpiry'],
-                   recovery=old['unlink'],alert=alert,relink=relink,billing=link if relink else 'retain existing',
+                   recovery=old['unlink'],alert=old['alert'],relink=False,billing='retain existing',
                    header=HEADER,initializeOnce=INIT,verify=[row['read'],*PROVIDERS,'direct IAM'],
-                   budget=old['budget'],grossINR=old['grossINR'],users=0)
-        if not relink:
-            scope['handoff']='RETAIN AND HANDOFF'
+                   budget=old['budget'],grossINR=old['grossINR'],users=0,handoff='already exited, exclusive lock')
         print(json.dumps(scope,indent=2))
         print('One empty Auth initialization only. Quarantine on failure. No IAM edits, users or activation.')
-        phrase=('RELINK AND AUTH ' if relink else 'RETAIN AND AUTH ')+digest(scope)[:16]
+        phrase='RETAIN AND AUTH '+digest(scope)[:16]
         require(input('Authorize this scope and immediate guarded recovery by typing '+phrase+' : ')==phrase)
         require(start<=now()<start+dt.timedelta(minutes=10))
         folder.mkdir(mode=0o700)
-        save(folder/'approval.json',dict(scope,phrase=phrase))
-        packet=dict(old,utc=[start.isoformat()]+[end.isoformat()]*4,alert=alert)
+        save(folder/'approval.json',dict(scope=scope,phrase=phrase))
+        packet=dict(old,utc=[start.isoformat()]+[end.isoformat()]*4)
         run=AuthRun(session,folder,packet)
         run.seen=pairs
-        if relink:
-            recovery=run
         try:
             from google.auth.transport.requests import AuthorizedSession
             run.auth_session=AuthorizedSession(session.credentials.with_quota_project(P),max_refresh_attempts=0)
             run.auth_session.trust_env=False
             run.label='billing-guard'
             state=run.call(BILL)
-            if relink:
-                require(not state.get('billingAccountName') and not state.get('billingEnabled'))
-                run.gate(1)
-                save(folder/'link.intent',link)
-                result=run.call(BILL,'PUT',link['body'])
-                save(folder/'link.response',result)
-                state=run.confirm(link,result)
-                print('Create only',alert,'monthly project gross INR',old['grossINR'][1],
-                      'exclude credits, actual 50%/100%, owner email.')
-                require(input('After review type ALERT VERIFIED: ')=='ALERT VERIFIED')
             base['verify'](link,state)
             save(folder/'billing.verified',state)
             run.agents('before-auth')

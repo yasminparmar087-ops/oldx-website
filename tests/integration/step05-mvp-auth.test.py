@@ -57,7 +57,7 @@ class Auth(unittest.TestCase):
             self.runbook.initialize(row)
         self.assertEqual(sum(c.args[0]=='POST' for c in self.request.call_args_list),1)
 
-    def test_retain_handoff(self):
+    def resume_fixture(self):
         scope=a['main'].__globals__
         self.enterContext(patch.object(Path,'home',return_value=self.folder))
         self.enterContext(patch.object(sys,'argv',['auth.py','sdk']))
@@ -71,22 +71,64 @@ class Auth(unittest.TestCase):
         session=Mock()
         self.enterContext(patch.dict(b,PIN=a['sha'](root/'owner.json')))
         self.enterContext(patch.dict(b['m'],sdk=lambda sdk:('owner',session)))
-        old=dict(utc=b['window'](t),recoveryExpiry=b['window'](t)[-1],alert='original',budget={},grossINR=[],
+        old=dict(actor='owner',utc=b['window'](t),recoveryExpiry=b['window'](t)[-1],alert='original',budget={},grossINR=[],
                  unlink={},requests=[dict(name='link',url=b['BILL'],body=dict(billingAccountName='billingAccounts/mock')),row])
         self.enterContext(patch.dict(scope,retained=lambda *args:(old,False,[],'receipts')))
         self.enterContext(patch.dict(sys.modules,{'google.auth.transport.requests':Mock()}))
         session.request.return_value=reply(200,dict(billingAccountName='billingAccounts/mock',billingEnabled=True))
+        return root,prior,session,old
+
+    def test_exited_and_recovery_only(self):
+        root,prior,session,old=self.resume_fixture()
         def answer(prompt):
-            if 'RETAIN AND HANDOFF' in prompt:
-                return 'RETAIN AND HANDOFF'
-            if 'EXITED' in prompt:
-                return 'EXITED'
+            self.assertNotIn('paused',prompt)
+            with (root/'owner.json').open('rb') as probe,self.assertRaises(BlockingIOError):
+                a['fcntl'].flock(probe,a['fcntl'].LOCK_EX|a['fcntl'].LOCK_NB)
+            if 'Type RETAIN' in prompt:
+                return 'RETAIN'
             return prompt.split('typing ')[1].split(' :')[0]
         with patch('builtins.input',side_effect=answer),patch.object(a['AuthRun'],'agents'),patch.object(a['AuthRun'],'initialize') as auth:
             a['main']()
         auth.assert_called_once_with(row)
         self.assertEqual([c.args for c in session.request.call_args_list],[('GET',b['BILL'])])
         self.assertFalse((prior/'unlink.intent').exists())
+
+        with patch('builtins.input',return_value='RECOVER'),patch.object(a['Run'],'recover',autospec=True) as recover,patch.object(a['AuthRun'],'initialize') as init:
+            a['main']()
+            init.assert_not_called()
+            self.assertEqual(recover.call_args.args[0].folder,prior)
+        folder=prior/'auth-7668866311'
+        saved=a['read'](folder/'approval.json')
+        scope=saved['scope']
+        scope['script']='00ed465d190d1ba9692f16312ded5677a7bddd77a2a056f46ed0def6aadc79ed'
+        scope['handoff']='RETAIN AND HANDOFF'
+        for relink in (False,True):
+            scope.update(relink=relink,alert='Step05-7668866311' if relink else old['alert'],
+                         billing=old['requests'][0] if relink else 'retain existing')
+            phrase=('RELINK AND AUTH ' if relink else 'RETAIN AND AUTH ')+a['digest'](scope)[:16]
+            (folder/'approval.json').write_text(a['json'].dumps(dict(scope,phrase=phrase)))
+            target=a['recovery_target'](session,prior,folder,old,'receipts')
+            self.assertEqual(target.folder,folder if relink else prior)
+            self.assertEqual(target.packet['recoveryExpiry'],old['recoveryExpiry'])
+        with self.assertRaises(ValueError):
+            a['recovery_target'](session,prior,folder,old,'changed')
+
+    def test_busy_lock_before_consent(self):
+        root,prior,session,old=self.resume_fixture()
+        with (root/'owner.json').open('rb') as other,patch('builtins.input') as prompt:
+            a['fcntl'].flock(other,a['fcntl'].LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                a['main']()
+            prompt.assert_not_called()
+            session.request.assert_not_called()
+
+    def test_unsafe_retention_original_recovery(self):
+        root,prior,session,old=self.resume_fixture()
+        with patch('builtins.input',return_value='RECOVER'),patch.object(a['Run'],'recover',autospec=True) as recover:
+            a['main']()
+            self.assertEqual(recover.call_args.args[0].folder,prior)
+            session.request.assert_not_called()
+            self.assertFalse((prior/'auth-7668866311').exists())
 
     def test_open_provider(self):
         self.request.side_effect=[self.absent,reply(200,{}),reply(200,self.config),

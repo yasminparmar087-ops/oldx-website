@@ -431,7 +431,8 @@ class Runner:
 
     def admit(self,label,project,created=None,granted=False):
         self.stage='access-'+label
-        need(self.forward and label in ('legacy','initial','enabled','copy','upload','grant','dispatch'),'ACCESS_STAGE')
+        need((label=='legacy' and created is None and not granted) or
+             (self.forward and label in ('initial','enabled','copy','upload','grant','dispatch')),'ACCESS_STAGE')
         old=self.controllers['locals']
         # Scope the identity list to this project and fail on any extra local intermediary.
         def accounts():
@@ -472,7 +473,7 @@ class Runner:
         if label=='initial':
             names.update(b['RELEASE'])
         for role in sorted(names):
-            if role not in self.roles or granted:
+            if role not in self.roles or granted or label in ('legacy','enabled'):
                 need(re.fullmatch('roles/[A-Za-z0-9_.]+',role) or
                      role in {g['addOnly']['role'] for g in self.grants},'ROLE_SCOPE')
                 obj=self.api('https://iam.googleapis.com/v1/'+role)
@@ -877,7 +878,7 @@ class Runner:
         print('Reconcile gross charges, pending activity, dependencies and original alert',self.old['alert'])
         print('Keep monitoring through settlement. Recovery deadline',self.recover_by.isoformat())
         # Reuse guarded recovery only. No alert deletion or automatic unlink on uncertain state.
-        setup=self.private/'setup/continue-7668508242'
+        setup=getattr(self,'billing',self.private/'setup/continue-7668508242')
         if (setup/'unlink.intent').exists():
             state=self.api(b['BILL'])
             need(not state.get('billingEnabled') and not state.get('billingAccountName'),'UNLINK_UNRESOLVED')
@@ -979,7 +980,7 @@ class Runner:
         save(self.out/'consent.json',dict(scope=self.scope,phrase=phrase,utc=now().isoformat()))
 
 
-    def original(self):
+    def original(self,archived=False):
         self.forward=False
         self.stage='original-journal'
         saved=read(self.out/'consent.json')
@@ -991,7 +992,8 @@ class Runner:
              saved['phrase']=='BUILD AND RECOVER '+digest(scope)[:20] and
              start<=instant(saved['utc'])<min(m['RECOVER'],self.end) and
              m['costs'](*scope['cost']) and self.recover_by==RECOVERY_LIMIT,'ORIGINAL_CONSENT')
-        self.check(60)
+        if not archived:
+            self.check(60)
         initial=read(self.out/'access-initial.json')
         need(initial['step']=='initial' and initial['consent'] is None and
              initial['audit']==m['AUDIT_RECEIPT'] and len(initial['excluded'])==8 and
@@ -1056,7 +1058,8 @@ class Runner:
 
     def correct_legacy(self):
         # Independent owner operation. Never borrow build consent or move its deadlines.
-        self.forward=False
+        if not hasattr(self,'billing'):
+            self.forward=False
         self.check(600)
         journal=self.paused()
         need(not any(self.out.glob('legacy*')),'CORRECTION_ALREADY_STARTED')
@@ -1079,7 +1082,7 @@ class Runner:
         need(defaults==self.legacy_check() and self.paused()==journal and
              read(self.out/'legacy-scope.json')==scope and
              self.api(CRM+':getIamPolicy',m['POLICY'])==before,'CORRECTION_DRIFT')
-        self.check(480)
+        self.check(125*60 if hasattr(self,'billing') else 480)
         save(self.out/'legacy-consent.json',dict(scope=digest(scope),phrase=phrase,utc=now().isoformat()))
         post=self.once('legacy',scope['url'],body)
         need(post.get('etag') and post['etag']!=before['etag'] and
@@ -1090,7 +1093,6 @@ class Runner:
             need(normalized(self.project())==normalized(post),'REGRANT_OR_DRIFT')
             save(self.out/('legacy-read-'+str(delay)),dict(policy=digest(post),utc=now().isoformat()))
         need(self.legacy_check()==defaults,'SELECTOR_DRIFT')
-        self.roles={}
         self.consent=self.out/'legacy-consent.json'
         self.admit('legacy',self.project())
         need(normalized(self.project())==normalized(post),'REGRANT_OR_DRIFT')
@@ -1101,6 +1103,10 @@ class Runner:
         self.stage='release-delta'
         allowed={'apis.intent','apis.response','apis.verified','scope.json','consent.json','packet.json',
                  'source.tgz','access-initial.json','release-delta.json'}
+        if hasattr(self,'billing'):
+            allowed.update({'billing','access-enabled.json','legacy-transfer.json','legacy-scope.json',
+                            'legacy-consent.json','legacy.intent','legacy.response','legacy-read-0','legacy-read-120',
+                            'access-legacy.json','legacy.verified'})
         need(all(f.name in allowed or re.fullmatch('unconsumed-delta-[0-9]+[.]json',f.name)
                  for f in self.out.iterdir()),'JOURNAL_CHANGED')
         self.check(125*60)
@@ -1146,12 +1152,12 @@ class Runner:
         if not cost:
             return False
         scope=self.continuation(cost)
-        print('Existing scope.json minus enablement. Review release-delta.json and apis.verified in',self.out)
+        print('Original scope minus enablement. Review release-delta.json and apis.verified in',self.out)
         print('Verify the original budget alert is active, no paid upgrade, and monitor through settlement.')
         print('Confirm sole custody, unchanged risk validity and no conflicting activity. Stop if uncertain.')
         print('Accept unchanged base risk and agent powers. Retain billing, alert and audit under G8.')
         print('Only repository, builder, three roles, pinned copy/upload, three expiring grants and one four-role build.')
-        print('Original active end',self.end.isoformat(),'recovery expiry',self.recover_by.isoformat())
+        print('Active end',self.end.isoformat(),'recovery expiry',self.recover_by.isoformat())
         print('Preserve all inverses. No deployment or signing. Monitor costs. Ctrl-C or STOP file for recovery.')
         phrase='CONTINUE AND RECOVER '+digest(scope)[:20]
         if input('Yasmin only, type '+phrase+' or Enter for recovery: ')!=phrase:
@@ -1170,7 +1176,7 @@ class Runner:
         self.forward=False
         handoff=self.out/'handoff.json'
         if not handoff.exists():
-            need({f.name for f in self.out.glob('*.intent')}-{'legacy.intent'}=={'apis.intent'} and
+            need({f.name for f in self.out.glob('*.intent')}-{'legacy.intent'}==(set() if hasattr(self,'billing') else {'apis.intent'}) and
                  not (self.out/'intent.json').exists(),'UNOWNED_ATTEMPT')
         else:
             saved=read(handoff)
@@ -1190,26 +1196,166 @@ class Runner:
         self.recover()
 
 
+class SettledRunner(Runner):
+    """New authority and recovery journal, never reopen the settled operation."""
+    def history(self):
+        parent=self.out
+        setup=self.private/'setup/continue-7668508242'
+        b['verify'](self.old['requests'][0],read(setup/'link.verified'))
+        closed=read(parent/'closed.json')
+        state=read(setup/'unlinked')
+        need(read(setup/'unlink.intent')==self.old['unlink'] and
+             closed==dict(utc=closed['utc'],unlink=sha(setup/'unlinked'),buildVerified=False,executionAllowed=False)
+             and instant(self.prior['start'])<=instant(closed['utc'])<=min(now(),RECOVERY_LIMIT)
+             and state.get('projectId')==P and not state.get('billingEnabled') and not state.get('billingAccountName')
+             and read(parent/'cleanup.json')['deployment'] is False,'UNSETTLED_HISTORY')
+        intents={f.name for f in parent.glob('*.intent')}
+        need(intents in ({'apis.intent'},{'apis.intent','legacy.intent'}) and
+             ('legacy.intent' not in intents or (parent/'legacy.verified').is_file()) and
+             not any((parent/f).exists() for f in ('handoff.json','intent.json','STOP','accepted.json','provider.json')),
+             'NOT_MISSING_ONLY')
+        return {f.name:sha(f) for f in [setup/'link.verified',setup/'unlinked',setup/'unlink.intent',parent/'closed.json',
+                parent/'cleanup.json',parent/'consent.json',parent/'apis.verified',parent/'access-initial.json']}
+
+    def authority(self,anchor,cost):
+        link=self.old['requests'][0]
+        need(link['name']=='link' and link['url']==b['BILL'] and link['method']=='PUT' and
+             set(link['body'])=={'billingAccountName'} and link['body']['billingAccountName'] and
+             len(cost)==4 and m['costs'](*cost),'LINK_OR_COST')
+        # Keep the full recovery reserve. Unused preparation slack need not fit.
+        limit=min(instant(self.doc['expiry']),instant(self.doc['risk']['exclusiveEnd']),sdk['TRIAL_STOP'])
+        self.recover_by=min(anchor+300*MIN,limit-timedelta(seconds=1))
+        self.end=self.recover_by-120*MIN
+        need(anchor+125*MIN<self.end and self.doc['risk']==p['RISK'],'RISK_OR_RECOVERY_LIMIT')
+        return dict(history=self.history_hashes,actor=self.doc['operator'],packet=proof['PACKET'],
+                    script=sha(HERE),risk=p['RISK'],start=anchor.isoformat(),end=self.end.isoformat(),
+                    recover=self.recover_by.isoformat(),link=link,unlink=self.old['unlink'],cost=cost,
+                    alert=self.old['alert'],checkpoint=7677479676,build=False,iam=False)
+
+    def unlinked(self):
+        state=self.api(b['BILL'])
+        need(state.get('projectId')==P and not state.get('billingEnabled') and
+             not state.get('billingAccountName'),'BILLING_CHANGED')
+
+    def paused(self):
+        # The parent is closed. Bind correction only to the new monitored link.
+        self.check(480)
+        need(not any((self.billing/f).exists() for f in ('unlink.intent','unlinked')) and
+             not any((self.out/f).exists() for f in ('STOP','closed.json','handoff.json','cleanup.json','intent.json'))
+             and not list(self.out.glob('*.intent')),'NOT_PAUSED')
+        return {f:sha(self.billing/f) for f in ('authority.json','link.verified','alert.json')}
+
+    def restart(self):
+        parent=self.out
+        self.history_hashes=self.history()
+        self.out=self.private/(NAME+'-7677479676')
+        self.billing=self.out/'billing'
+        self.consent=self.out/'consent.json'
+        need(not self.out.is_symlink() and not self.billing.is_symlink(),'JOURNAL_PATH')
+        if (self.out/'closed.json').exists():
+            print('Continuation closed. No replay.')
+            return
+        auth=self.billing/'authority.json'
+        if (self.billing/'link.intent').exists():
+            saved=read(auth)
+            scope=saved['scope']
+            need(scope==self.authority(instant(scope['start']),scope['cost']) and
+                 saved['phrase']=='RELINK AND RECOVER '+digest(scope)[:20] and
+                 read(self.billing/'link.intent')==scope['link'],'LINK_AUTHORITY')
+            self.bind_restart(scope)
+            self.recovery_only()
+            return
+        self.forward=True
+        self.end=None
+        self.unlinked()
+        before=self.api(CRM+':getIamPolicy',m['POLICY'])
+        if LEGACY_ROW in before.get('bindings',[]):
+            legacy_change(self.doc,before)
+        else:
+            m['project_gate'](self.doc,before,['roles/cloudbuild.serviceAgent'])
+        print('Confirm prior charges settled, alert reconciled, same Free Trial, no upgrade, sole custody.')
+        print('Review current risk evidence',p['RISK'],'Stop on new findings. USD12 stop, USD3 reserve, USD15 ceiling.')
+        cost=input('Current INR rate, cumulative gross spend, remaining forecast and cleanup reserve: ').split()
+        scope=self.authority(now(),cost)
+        self.out.mkdir(exist_ok=True)
+        self.billing.mkdir(exist_ok=True)
+        need(all(f==self.billing for f in self.out.iterdir()) and not any(self.billing.iterdir()),'JOURNAL_CHANGED')
+        print('Private billing link and recovery only. No IAM or build consent.',scope)
+        print('Confirm no outstanding billing requests, provider changes or outstanding dependencies.')
+        phrase='RELINK AND RECOVER '+digest(scope)[:20]
+        need(input('Owner confirms current evidence and monitoring. Type '+phrase+': ')==phrase,'NO_RELINK')
+        self.check(125*60)
+        self.unlinked()
+        need(self.api(CRM+':getIamPolicy',m['POLICY'])==before,'PRELINK_POLICY_DRIFT')
+        for name in ('packet.json','source.tgz','consent.json','apis.verified'):
+            write_bytes(self.out/name,(parent/name).read_bytes())
+        save(auth,dict(scope=scope,phrase=phrase,utc=now().isoformat()))
+        self.bind_restart(scope)
+        save(self.billing/'link.intent',scope['link'])
+        try:
+            response=self.api(b['BILL'],scope['link']['body'],method='PUT')
+            save(self.billing/'link.response',response)
+            live=self.api(b['BILL'])
+            b['verify'](scope['link'],live)
+            save(self.billing/'link.verified',live)
+            print('Verify only the matching project alert',scope['alert'],'monthly gross INR',self.old['grossINR'][1],
+                  '50% and 100% actual, no credits, owner email. Restore only if missing. Monitor manually.')
+            need(input('Type ALERT VERIFIED after readback: ')=='ALERT VERIFIED','ALERT')
+            save(self.billing/'alert.json',dict(name=scope['alert'],utc=now().isoformat()))
+            self.check(125*60)
+            state=self.api(b['SU']+'projects/'+N+'/services/'+SERVICE+'?fields=name,state')
+            api_result(read(self.out/'apis.verified')['operation'],state)
+            live=self.api(CRM+':getIamPolicy',m['POLICY'])
+            if LEGACY_ROW in live['bindings']:
+                legacy_change(self.doc,live)
+                self.correct_legacy()
+                self.forward=True
+                self.consent=self.out/'consent.json'
+            else:
+                self.legacy_check()
+                self.admit('enabled',self.project())
+            self.delta()
+            if self.continue_once():
+                self.start_build()
+                print('PROVIDER_SIGNED_BUILD',sha(self.out/'provider.json'))
+        finally:
+            self.forward=False
+            if (self.out/'legacy.intent').exists() and not (self.out/'legacy.verified').exists():
+                raise ValueError('IAM_PENDING')
+            self.recover()
+
+    def bind_restart(self,scope):
+        self.prior=dict(self.prior,start=scope['start'],end=scope['end'],recover=scope['recover'],
+                        restart=sha(self.billing/'authority.json'),decisions=self.prior['decisions']+[7677479676])
+        self.actors=['roles/cloudbuild.serviceAgent']
+
+
 def main():
     os.umask(0o077)
     correct=sys.argv[2:]==['--correct-legacy']
-    need((len(sys.argv)==2 or correct) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
+    settled=sys.argv[2:]==['--after-unlink']
+    need((len(sys.argv)==2 or correct or settled) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
     root=Path(sys.argv[1]).resolve(strict=True)
     private,old,doc,release=m['existing'](Path.home(),recovering=True)
     out=private/NAME
     need(out.is_dir() and not out.is_symlink(),'ORIGINAL_JOURNAL_REQUIRED')
-    runner=Runner(None,root,private,old,doc,release,out)
+    runner=(SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
     with (private/'owner.json').open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if (out/'closed.json').exists():
+        if settled:
+            need((out/'closed.json').is_file() and (out/'apis.verified').is_file(),'GUARDED_UNLINK_REQUIRED')
+        elif (out/'closed.json').exists():
             print('G8 already recorded. No replay.',sha(out/'closed.json'))
             return
-        saved=runner.original()
+        saved=runner.original(archived=settled)
         actor,session=sdk['sdk'](sys.argv[1])
         need(actor==doc['operator'],'OWNER')
         runner.s=session
         with session:
             runner.reconcile_api(saved)
+            if settled:
+                runner.restart()
+                return
             if correct:
                 runner.correct_legacy()
                 print('Build window unchanged. Proceed only with guarded settlement.')

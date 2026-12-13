@@ -273,6 +273,108 @@ class Dispatch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'INDIRECT_AUTHORITY'):
             evaluate()
 
+    def settled(self):
+        x,live=self.paused_case()
+        x.__class__=r['SettledRunner']
+        x.old=dict(requests=[dict(name='link',method='PUT',url=r['b']['BILL'],body=dict(billingAccountName='bill'))],
+                   unlink=dict(body=dict(billingAccountName='')),alert='alert',grossINR=['510','1020'])
+        setup=self.out/'setup/continue-7668508242'
+        setup.mkdir(parents=True)
+        save(setup/'link.verified',dict(billingEnabled=True,billingAccountName='bill'))
+        save(setup/'unlink.intent',x.old['unlink'])
+        save(setup/'unlinked',dict(projectId=p['P']))
+        save(x.out/'closed.json',dict(utc=x.prior['start'],unlink=r['sha'](setup/'unlinked'),
+             buildVerified=False,executionAllowed=False))
+        fresh=r['RECOVERY_LIMIT']+minute
+        clock=patch.dict(x.check.__globals__,now=lambda:fresh)
+        clock.start()
+        self.addCleanup(clock.stop)
+        x.clock=(fresh,x.clock[1])
+        x.original(archived=True)
+        gate=patch.dict(r['m'],project_gate=Mock())
+        gate.start()
+        self.addCleanup(gate.stop)
+        x.api=Mock()
+        return x
+
+    def ready_prompt(self,prompt):
+        if 'rate' in prompt: return '85 1 20 255'
+        if 'ALERT VERIFIED' in prompt: return 'ALERT VERIFIED'
+        if 'RELINK AND RECOVER' in prompt: return prompt.split('Type ')[1][:-2]
+        raise AssertionError(prompt)
+
+    def test_settled_missing_only(self):
+        x=self.settled()
+        before=x.history()
+        off=dict(projectId=p['P'])
+        on=dict(off,billingEnabled=True,billingAccountName='bill')
+        x.api.side_effect=[off,{},off,{},on,on,r['read'](self.out/'apis.verified')['service'],dict(bindings=[])]
+        x.project=Mock(return_value={})
+        x.delta=Mock()
+        x.continue_once=Mock(return_value=False)
+        x.start_build=Mock()
+        x.recover=Mock()
+        with patch('builtins.input',self.ready_prompt):
+            x.restart()
+        self.assertEqual(x.history_hashes,before)
+        self.assertEqual(x.end,r['RECOVERY_LIMIT']+181*minute)
+        self.assertEqual([c.args[0] for c in x.api.call_args_list if c.kwargs.get('method')=='PUT'],[r['b']['BILL']])
+        x.delta.assert_called_once()
+        x.start_build.assert_not_called()
+        x.recover.assert_called_once()
+        self.assertEqual(r['sha'](x.out/'source.tgz'),r['sha'](self.out/'source.tgz'))
+        self.assertFalse((x.out/'apis.intent').exists())
+
+    def test_recovery_access_is_exclusion_only(self):
+        x=self.runner
+        x.forward=False
+        x.controllers=dict(locals={})
+        x.api=Mock(side_effect=ValueError('ROSTER_READ'))
+        with self.assertRaisesRegex(ValueError,'ROSTER_READ'):
+            x.admit('legacy',{})
+        for label,created,granted in [('legacy',None,True),('legacy',{},False),('dispatch',None,False)]:
+            with self.assertRaisesRegex(ValueError,'ACCESS_STAGE'):
+                x.admit(label,{},created,granted)
+        x.api.assert_called_once()
+
+    def test_settled_prelink_drift(self):
+        x=self.settled()
+        off=dict(projectId=p['P'])
+        x.api.side_effect=[off,dict(etag='first'),off,dict(etag='second')]
+        with patch('builtins.input',self.ready_prompt),self.assertRaisesRegex(ValueError,'PRELINK_POLICY_DRIFT'):
+            x.restart()
+        self.assertFalse((x.billing/'link.intent').exists())
+
+    def test_settled_linked_stop(self):
+        x=self.settled()
+        x.api.return_value=dict(projectId=p['P'],billingEnabled=True)
+        with self.assertRaisesRegex(ValueError,'BILLING_CHANGED'):
+            x.restart()
+        self.assertFalse(x.out.exists())
+
+    def test_settled_lost_link_only_recovery(self):
+        x=self.settled()
+        off=dict(projectId=p['P'])
+        x.api.side_effect=[off,{},off,{},TimeoutError()]
+        x.recover=Mock()
+        with patch('builtins.input',self.ready_prompt),self.assertRaises(TimeoutError):
+            x.restart()
+        x.out=self.out
+        x.original(archived=True)
+        with patch('builtins.input',return_value='RECOVER'):
+            x.restart()
+        self.assertEqual(x.api.call_count,5)
+        self.assertEqual(x.recover.call_count,2)
+
+    def test_settled_reject_consumed_or_expired(self):
+        x=self.settled()
+        with self.assertRaisesRegex(ValueError,'RISK_OR_RECOVERY_LIMIT'):
+            x.authority(r['instant'](p['RISK']['exclusiveEnd'])-200*minute,['85','1','20','255'])
+        (x.out/'repo.intent').touch()
+        with self.assertRaisesRegex(ValueError,'NOT_MISSING_ONLY'):
+            x.restart()
+        x.api.assert_not_called()
+
     def closure(self):
         self.ag='roles/cloudbuild.serviceAgent'
         self.old=['old'+str(i) for i in range(8)]

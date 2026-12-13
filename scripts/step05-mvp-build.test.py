@@ -74,6 +74,7 @@ class Dispatch(unittest.TestCase):
         save(self.out/'access-initial.json',dict(step='initial',consent=None,audit=r['m']['AUDIT_RECEIPT'],
              excluded=list(range(8)),graph=list(range(9)),releaseProjection=dict(graph=list(range(11))),
              controls=dict(selectors={}),ids={},roles={}))
+        x.doc['setup'].extend(x.doc.get('extra',[]))
         scope=x.exact_scope([r['SERVICE']],['85','1','20','255'],now)
         scope['script']=r['PRIOR_SCRIPT']
         save(self.out/'scope.json',scope)
@@ -374,6 +375,152 @@ class Dispatch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'NOT_MISSING_ONLY'):
             x.restart()
         x.api.assert_not_called()
+
+    def test_redirect_origin_and_limit(self):
+        url='https://asia-south1-docker.pkg.dev/v2/repo/blobs/sha256:a'
+        self.assertEqual(r['redirect'](url,'?token=b'),(url+'?token=b',True))
+        self.assertEqual(r['redirect'](url,'/signed')[0],'https://asia-south1-docker.pkg.dev/signed')
+        storage='https://storage.googleapis.com/signed'
+        self.assertEqual(r['redirect'](url,storage),(storage,False))
+        for bad in ('//other.example/path','http://storage.googleapis.com/x','https://evil@storage.googleapis.com/x',
+                    'https://storage.googleapis.com:444/x','/bad\\path','//storage.googleapis.com.evil/a'):
+            with self.assertRaises(ValueError):
+                r['redirect'](url,bad)
+        with self.assertRaises(ValueError):
+            r['redirect'](storage,url)
+
+    def test_copy_primary_error_preserved(self):
+        cleanup=Mock(side_effect=ValueError('RECOVERY_PENDING'))
+        with self.assertRaisesRegex(ValueError,'BASE_BLOB'):
+            r['guarded'](Mock(side_effect=ValueError('BASE_BLOB')),cleanup)
+        cleanup.assert_called_once()
+        with self.assertRaisesRegex(ValueError,'RECOVERY_PENDING'):
+            r['guarded'](Mock(),cleanup)
+
+    def test_observation_must_match_in_order(self):
+        import json
+        items=[dict(digest='sha256:'+str(i)*64,size=100+i) for i in range(3)]
+        raw=json.dumps(dict(config=items[0],layers=items[1:])).encode()
+        sha=r['proof']['sha']
+        with patch.dict(p,BASE=sha(raw)):
+            for rows in (items,items[::-1],items[:2],[items[0],items[1],dict(items[2],size=99)]):
+                obs=json.dumps(rows).encode()
+                with patch.dict(r['descriptors'].__globals__,OBSERVATION=sha(obs)):
+                    if rows==items:
+                        self.assertEqual(r['descriptors'](raw,obs),items)
+                        with self.assertRaisesRegex(ValueError,'COPY_PIN'):
+                            r['descriptors'](raw,obs+b'x')
+                    else:
+                        with self.assertRaisesRegex(ValueError,'OBSERVATION_DESCRIPTOR'):
+                            r['descriptors'](raw,obs)
+
+    def test_restore_exact_existing_only(self):
+        x=self.runner
+        x.__class__=r['CopyRunner']
+        x.billing=self.out
+        x.uid='1'*21
+        x.created=dict(uniqueId=x.uid)
+        x.destination=Mock()
+        x.pre_restore=Mock()
+        x.finish_build=Mock()
+        x.scope=dict(enableBuilder='enable',restore=[])
+        x.doc['setup']=[{}, {}, {}]
+        roles=[]
+        for i in range(3):
+            name='role'+str(i)
+            step=dict(roleId=name,role=dict(stage='GA',includedPermissions=['p'+str(i)]))
+            x.doc['setup'].append(dict(body=step))
+            role=dict(step['role'],name=p['PROJECT']+'/roles/'+name,etag='active')
+            roles.append(role)
+            x.scope['restore'].append(dict(url='https://iam.googleapis.com/v1/'+role['name']+':undelete',
+                                           body=dict(etag='retired')))
+        x.api=Mock(side_effect=[roles[0],roles[0],roles[1],roles[1],roles[2],roles[2],*roles,{},x.created])
+        x.restore_build()
+        self.assertEqual([c.args[0] for c in x.api.call_args_list if c.kwargs.get('method')=='POST'],
+                         [item['url'] for item in x.scope['restore']]+['enable'])
+        x.finish_build.assert_called_once_with(x.created)
+        self.assertFalse((self.out/'copy.intent').exists())
+        self.assertFalse((self.out/'repo.intent').exists())
+        with self.assertRaises(FileExistsError):
+            x.restore_build()
+
+    def test_copy_receipt_separate(self):
+        import json
+        x=self.runner
+        x.__class__=r['CopyRunner']
+        x.archive=x.out
+        x.doc.update(operator='owner',copy=['gcrane','cp','old','new'])
+        x.uid='1'*21
+        x.saved_roles=[{}, {}, {}]
+        x.destination=Mock()
+        x.retired=Mock()
+        for k in ('handoff.json','copy.intent','repo.verified','builder.response','disable.response',
+                  'access-copy.json','legacy.verified'):
+            save(x.out/k,{})
+        items=[dict(digest='sha256:'+str(i)*64,size=100+i) for i in range(3)]
+        raw=json.dumps(dict(config=items[0],layers=items[1:])).encode()
+        obs=json.dumps(items).encode()
+        (x.out/'base-manifest.json').write_bytes(raw)
+        (x.out/'private-observation').write_bytes(obs)
+        sha=r['proof']['sha']
+        with patch.dict(p,BASE=sha(raw)),patch.dict(x.reconcile_copy.__globals__,OBSERVATION=sha(obs)),patch(
+                'builtins.input',return_value='OWNER OBSERVATION VERIFIED') as confirm:
+            x.reconcile_copy()
+            x.reconcile_copy()
+        confirm.assert_called_once()
+        self.assertFalse((x.out/'copy.verified').exists())
+        self.assertTrue((x.out/'copy.reconciled.json').is_file())
+
+    def test_copy_authenticates_historical_script_and_blocks_submit(self):
+        x=self.runner
+        for i in range(5):
+            x.doc.setdefault('extra',[]).append(dict(url='target'+str(i),body=dict(roleId='r'+str(i),
+                role=dict(includedPermissions=['test']))))
+        x=self.settled()
+        x.__class__=r['CopyRunner']
+        start=r['COPY_LIMIT']-300*minute
+        utc=start.isoformat()
+        cost=['85','1','20','255']
+        x.history_hashes=x.history()
+        x.out=x.private/(r['NAME']+'-7677479676')
+        x.billing=x.out/'billing'
+        x.billing.mkdir(parents=True)
+        for name in ('packet.json','source.tgz','consent.json','apis.verified'):
+            (x.out/name).write_bytes((self.out/name).read_bytes())
+        auth=dict(x.authority(start,cost),script=r['SETTLED_SCRIPT'])
+        save(x.billing/'authority.json',dict(scope=auth,phrase='RELINK AND RECOVER '+r['digest'](auth)[:20]))
+        save(x.billing/'link.intent',auth['link'])
+        save(x.billing/'link.verified',dict(billingAccountName='bill',billingEnabled=True))
+        save(x.billing/'alert.json',dict(name=auth['alert']))
+        x.bind_restart(auth)
+        save(x.out/'release-delta.json',{})
+        scope=dict(x.continuation(cost),script=r['SETTLED_SCRIPT'])
+        save(x.out/'handoff.json',dict(scope=scope,utc=utc,phrase='CONTINUE AND RECOVER '+r['digest'](scope)[:20]))
+        uid='1'*21
+        save(x.out/'access-copy.json',dict(ids={p['SA']:uid}))
+        save(x.out/'builder.response',dict(email=p['SA'],uniqueId=uid,projectId=p['P']))
+        save(x.out/'copy.intent',dict(argv=x.doc['copy'],utc=utc))
+        save(x.out/'legacy.intent',{})
+        def intent(key,url,body,method='POST'):
+            save(x.out/(key+'.intent'),dict(url=url,body=body,method=method,utc=utc))
+        for key,step in zip(['repo','builder','role0','role1','role2'],x.doc['setup'][1:]):
+            intent(key,step['url'],step['body'])
+            if key.startswith('role'):
+                role=dict(step['body']['role'],name=p['PROJECT']+'/roles/'+step['body']['roleId'],etag='e',stage='GA')
+                save(x.out/(key+'.response'),role)
+                intent(key+'-delete','https://iam.googleapis.com/v1/'+role['name']+'?etag=e',None,'DELETE')
+                save(x.out/(key+'-delete.response'),dict(role,deleted=True,etag='post'))
+        intent('disable',r['b']['IAM']+'/'+uid+':disable',{})
+        save(x.out/'disable.response',{})
+        x.out=self.out
+        x.prior=r['read'](self.out/'scope.json')
+        x.authenticate_copy()
+        self.assertEqual(x.recover_by,r['COPY_LIMIT'])
+        (x.out/'submit.intent').touch()
+        x.out=self.out
+        x.prior=r['read'](self.out/'scope.json')
+        with self.assertRaisesRegex(ValueError,'ATTEMPT_CHANGED'):
+            x.authenticate_copy()
 
     def closure(self):
         self.ag='roles/cloudbuild.serviceAgent'

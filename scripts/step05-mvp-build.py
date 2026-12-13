@@ -42,6 +42,72 @@ RECOVERY_LIMIT=instant('2026-12-13T20:47:06Z')
 LOCATIONS={p['LOCATION'],'projects/'+N+'/locations/asia-south1'}
 
 
+SETTLED_SCRIPT='053b1be4db87d04fc352424b5c9f070cf29d2a698c171a0539d4dfc4dfdb6f51'
+OBSERVATION='1fa8e8f1a239d8e5ad4a4b203fcbffed4cb2f3f3227c931dd25d304c6ca329a5'
+COPY_LIMIT=instant('2026-12-13T23:14:58.767520Z')
+REGISTRY_HOST='asia-south1-docker.pkg.dev'
+
+
+def redirect(url,location):
+    from urllib.parse import urljoin,urlsplit
+    need(location and not re.search(r'[\x00-\x20\\]',location),'UNEXPECTED_REDIRECT')
+    link=urljoin(url,location)
+    target=urlsplit(link)
+    need(target.scheme=='https' and target.netloc in (REGISTRY_HOST,'storage.googleapis.com')
+         and not target.fragment and (urlsplit(url).netloc==REGISTRY_HOST or
+         target.netloc=='storage.googleapis.com'),'UNEXPECTED_REDIRECT')
+    return link,target.netloc==REGISTRY_HOST
+
+
+def guarded(action,cleanup):
+    try:
+        result=action()
+    except BaseException as primary:
+        print('PRIMARY_FAILURE',reason(primary),flush=True)
+        try:
+            cleanup()
+        except BaseException as secondary:
+            print('RECOVERY_HOLD',reason(secondary),flush=True)
+        raise
+    cleanup()
+    return result
+
+
+def observation(private):
+    def match(path):
+        if path.is_symlink() or not path.is_file():
+            return False
+        info=path.stat()
+        return (info.st_uid==os.getuid() and info.st_size<=1048576 and
+                not info.st_mode & 0o022 and sha(path)==OBSERVATION)
+    for root in [private,*Path.home().glob('step05-*')]:
+        if root.is_symlink():
+            continue
+        for path in ([root] if root.is_file() else root.rglob('*')):
+            if match(path):
+                return path
+    path=Path(input('Absolute path to existing private observation: ')).expanduser()
+    need(path.is_absolute() and match(path),'OBSERVATION_PIN')
+    return path
+
+
+def descriptors(raw,observed):
+    need(proof['sha'](raw)==p['BASE'] and proof['sha'](observed)==OBSERVATION,'COPY_PIN')
+    manifest=json.loads(raw)
+    items=[manifest['config'],*manifest['layers']]
+    need(len(items)==3,'BLOB_COUNT')
+    # The owner diagnostic is hash pinned, not a new independent blob measurement.
+    text=observed.decode('utf-8')
+    cursor=0
+    for item in items:
+        h=item['digest']
+        need(re.fullmatch('sha256:[0-9a-f]{64}',h) and type(item['size']) is int and item['size']>0,'BLOB_DESCRIPTOR')
+        pos=text.find(h[7:],cursor)
+        need(pos>=cursor and re.search(r'(?<![0-9])'+str(item['size'])+r'(?![0-9])',text),'OBSERVATION_DESCRIPTOR')
+        cursor=pos+64
+    return [dict(digest=i['digest'],size=i['size']) for i in items]
+
+
 def operation_url(base,name):
     # Service Usage and Artifact Registry have different resource templates.
     need(isinstance(name,str) and base in (b['SU'],AR_ROOT),'OP_ENDPOINT')
@@ -254,6 +320,9 @@ def exclusion(operator,subjects,policies,roles,grants):
 
 
 class Runner:
+    role_prefix='role'
+    builder_action='builder'
+
     def __init__(self,session,root,private,old,doc,release,folder):
         self.s=session
         self.root=root
@@ -280,6 +349,8 @@ class Runner:
     def check(self,margin=0):
         t=now()
         if self.forward:
+            if hasattr(self,'archive'):
+                need(not (self.archive/'STOP').exists(),'MANUAL_STOP')
             need(not (self.out/'STOP').exists(),'MANUAL_STOP')
             need(abs((t-self.clock[0]).total_seconds()-(time.monotonic()-self.clock[1]))<30,'CLOCK_SHIFT')
             if self.end:
@@ -548,17 +619,19 @@ class Runner:
         need(image.startswith(p['REGISTRY']+'/') and re.fullmatch(r'[a-z0-9-]+',image.split('/')[-1]),'REGISTRY')
         url='https://asia-south1-docker.pkg.dev/v2/'+image.split('/',1)[1]+'/'+suffix
         headers={'Accept':'application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'}
-        r=self.s.get(url,headers=headers,allow_redirects=False,timeout=40)
-        if r.status_code in (302,307) and suffix.startswith('blobs/'):
-            # Never forward an owner Authorization header to a redirect target.
-            from requests import Session
-            link=r.headers['Location']
-            need(link.startswith('https://storage.googleapis.com/'),'UNEXPECTED_REDIRECT')
-            with Session() as plain:
-                plain.trust_env=False
-                r=plain.get(link,allow_redirects=False,timeout=45)
-        need(r.status_code==200,'REGISTRY_READ')
-        return r.content
+        from requests import Session
+        with Session() as plain:
+            plain.trust_env=False
+            authenticated=True
+            for hop in range(4):
+                self.check(45)
+                client=self.s if authenticated else plain
+                r=client.get(url,headers=headers,allow_redirects=False,timeout=40)
+                if r.status_code==200:
+                    return r.content
+                need(hop<3 and r.status_code in (302,307) and suffix.startswith('blobs/'),'REGISTRY_READ')
+                url,authenticated=redirect(r.url,r.headers.get('Location'))
+        raise ValueError('REGISTRY_READ')
 
     def inventory(self,expected):
         def complete(result):
@@ -600,7 +673,7 @@ class Runner:
 
     def verify_roles(self):
         for i,row in enumerate(self.doc['setup'][3:]):
-            role=read(self.out/('role'+str(i)+'.response'))
+            role=read(self.out/(self.role_prefix+str(i)+'.response'))
             want=row['body']['role']
             live=self.api('https://iam.googleapis.com/v1/'+role['name'])
             need(live['etag']==role['etag'] and not live.get('deleted') and
@@ -714,6 +787,9 @@ class Runner:
              self.consent==self.out/'handoff.json' and read(self.consent)['scope']==self.scope,'ADMISSION_CHANGED')
         created=self.setup()
         self.transfer()
+        self.finish_build(created)
+
+    def finish_build(self,created):
         self.control()
         self.builder(created)
         self.admit('upload',self.project(),created)
@@ -805,7 +881,7 @@ class Runner:
             save(self.out/'settled.json',dict(id=job,status=value['status'],utc=now().isoformat()))
 
     def retire_builder(self):
-        if not (self.out/'builder.intent').exists():
+        if not (self.out/(self.builder_action+'.intent')).exists():
             return
         created=read(self.out/'builder.response')
         current=self.api(ACCOUNT)
@@ -815,7 +891,7 @@ class Runner:
         self.poll(lambda:self.api(ACCOUNT),lambda x:x.get('disabled') and x['uniqueId']==created['uniqueId'])
 
     def retire_role(self,i):
-        key='role'+str(i)
+        key=self.role_prefix+str(i)
         if not (self.out/(key+'.intent')).exists():
             return
         role=read(self.out/(key+'.response'))
@@ -874,6 +950,9 @@ class Runner:
         if not (self.out/'cleanup.json').exists():
             save(self.out/'cleanup.json',dict(utc=now().isoformat(),quarantine=['repository','images','apis','disabled builder'],
                                             audit='retained under explicit handoff',deployment=False))
+        self.close_billing()
+
+    def close_billing(self):
         print('G8 resource settlement recorded. Quarantine retained images, API dependencies and disabled identity.')
         print('Reconcile gross charges, pending activity, dependencies and original alert',self.old['alert'])
         print('Keep monitoring through settlement. Recovery deadline',self.recover_by.isoformat())
@@ -1292,7 +1371,7 @@ class SettledRunner(Runner):
         save(auth,dict(scope=scope,phrase=phrase,utc=now().isoformat()))
         self.bind_restart(scope)
         save(self.billing/'link.intent',scope['link'])
-        try:
+        def execute():
             response=self.api(b['BILL'],scope['link']['body'],method='PUT')
             save(self.billing/'link.response',response)
             live=self.api(b['BILL'])
@@ -1318,11 +1397,12 @@ class SettledRunner(Runner):
             if self.continue_once():
                 self.start_build()
                 print('PROVIDER_SIGNED_BUILD',sha(self.out/'provider.json'))
-        finally:
+        def cleanup():
             self.forward=False
             if (self.out/'legacy.intent').exists() and not (self.out/'legacy.verified').exists():
                 raise ValueError('IAM_PENDING')
             self.recover()
+        guarded(execute,cleanup)
 
     def bind_restart(self,scope):
         self.prior=dict(self.prior,start=scope['start'],end=scope['end'],recover=scope['recover'],
@@ -1330,16 +1410,231 @@ class SettledRunner(Runner):
         self.actors=['roles/cloudbuild.serviceAgent']
 
 
+class CopyRunner(SettledRunner):
+    """Authenticate the fbb51aa journal without ever entering its forward path."""
+    role_prefix='restore'
+    builder_action='enable-builder'
+
+    def authenticate_copy(self):
+        self.history_hashes=self.history()
+        parent=self.out
+        self.out=self.private/(NAME+'-7677479676')
+        self.billing=self.out/'billing'
+        need(self.out.is_dir() and not self.out.is_symlink() and not self.billing.is_symlink(),'COPY_PATH')
+        for name in ('packet.json','source.tgz','consent.json','apis.verified'):
+            need(sha(parent/name)==sha(self.out/name),'HISTORICAL_INPUT')
+        saved=read(self.billing/'authority.json')
+        scope=saved['scope']
+        expected=self.authority(instant(scope['start']),scope['cost'])
+        need(scope==dict(expected,script=SETTLED_SCRIPT) and self.recover_by==COPY_LIMIT and
+             saved['phrase']=='RELINK AND RECOVER '+digest(scope)[:20] and
+             read(self.billing/'link.intent')==scope['link'] and
+             read(self.billing/'alert.json')['name']==scope['alert'],'COPY_AUTHORITY')
+        b['verify'](scope['link'],read(self.billing/'link.verified'))
+        self.bind_restart(scope)
+        saved=read(self.out/'handoff.json')
+        scope=saved['scope']
+        need(scope==dict(self.continuation(scope['cost']),script=SETTLED_SCRIPT) and
+             saved['phrase']=='CONTINUE AND RECOVER '+digest(scope)[:20] and
+             instant(scope['start'])<=instant(saved['utc'])<self.end,'COPY_HANDOFF')
+        self.check(90)
+        self.prior=scope
+        self.archive=self.out
+        self.next=self.archive/'remaining-7677859460'
+        need(not self.next.is_symlink(),'JOURNAL_PATH')
+        allowed={'legacy','builder','disable','repo','copy',*[f'role{i}{s}' for i in range(3) for s in ('','-delete')]}
+        need({f.stem for f in self.out.glob('*.intent')}==allowed and
+             not any((self.out/k).exists() for k in ('copy.verified','intent.json','accepted.json','provider.json')),
+             'ATTEMPT_CHANGED')
+        intent=read(self.out/'copy.intent')
+        need(intent==dict(argv=self.doc['copy'],utc=intent['utc']) and
+             instant(saved['utc'])<=instant(intent['utc'])<self.end,'COPY_INTENT')
+        self.created=read(self.out/'builder.response')
+        self.uid=self.created['uniqueId']
+        need(re.fullmatch('[1-9][0-9]{20}',self.uid) and self.created['email']==SA and
+             self.created['projectId']==P and read(self.out/'access-copy.json')['ids'][SA]==self.uid,'BUILDER_RECEIPT')
+        self.saved_roles=[]
+        for i,step in enumerate(self.doc['setup'][1:]):
+            key=['repo','builder','role0','role1','role2'][i]
+            self.intent(key,step['url'],step['body'])
+        self.intent('disable',b['IAM']+'/'+self.uid+':disable',{})
+        need(read(self.out/'disable.response')=={},'DISABLE_RESPONSE')
+        for i in range(3):
+            key='role'+str(i)
+            role=read(self.out/(key+'.response'))
+            self.role_shape(i,role,False)
+            self.intent(key+'-delete','https://iam.googleapis.com/v1/'+role['name']+'?etag='+quote(role['etag'],safe=''),None,'DELETE')
+            deleted=read(self.out/(key+'-delete.response'))
+            self.role_shape(i,deleted,True)
+            self.saved_roles.append(deleted)
+
+    def intent(self,key,url,body,method='POST'):
+        item=read(self.archive/(key+'.intent'))
+        need(item==dict(url=url,method=method,body=body,utc=item['utc']) and
+             instant(self.prior['start'])<=instant(item['utc'])<self.recover_by,'INTENT_CHANGED')
+
+    def role_shape(self,i,role,deleted):
+        step=self.doc['setup'][3+i]['body']
+        need(role['name']==p['PROJECT']+'/roles/'+step['roleId'] and role['etag'] and
+             role.get('deleted',False) is deleted and role['stage']=='GA' and
+             sorted(role['includedPermissions'])==sorted(step['role']['includedPermissions']),'ROLE_SHAPE')
+
+    def retired(self):
+        identity=self.api(ACCOUNT)
+        need(identity['uniqueId']==self.uid and identity['email']==SA and identity['projectId']==P and
+             identity.get('disabled') is True,'DISABLE_UNSETTLED')
+        for i,role in enumerate(self.saved_roles):
+            current=self.api('https://iam.googleapis.com/v1/'+role['name'])
+            self.role_shape(i,current,True)
+            need(current['etag']==role['etag'],'RETIREMENT_DRIFT')
+
+    def destination(self):
+        repo=read(self.archive/'repo.verified')
+        live=self.api(AR)
+        need(live['name']==repo['name'] and live['name'] in {loc+'/repositories/'+REPO for loc in LOCATIONS}
+             and live['createTime']==repo['createTime'] and live['format']=='DOCKER' and
+             live['dockerConfig']['immutableTags'] is True,'REPOSITORY_CHANGED')
+        image,tag=self.doc['copy'][3].split(':')
+        need(image+'@sha256:'+p['BASE']==self.release['base'] and tag=='base-'+p['BASE'][:12],'DESTINATION')
+        images=self.api(AR+'/dockerImages?pageSize=20')
+        rows=images.get('dockerImages',[])
+        need(not images.get('nextPageToken') and len(rows)==1 and rows[0]['uri']==self.release['base']
+             and rows[0].get('tags')==[tag],'DESTINATION_INVENTORY')
+
+    def reconcile_copy(self):
+        self.destination()
+        self.retired()
+        path=observation(self.private)
+        items=descriptors((self.archive/'base-manifest.json').read_bytes(),path.read_bytes())
+        record=dict(observation=OBSERVATION,manifest=p['BASE'],descriptors=items,owner=self.doc['operator'],
+                    destination=self.doc['copy'][3],base=self.release['base'],uid=self.uid,
+                    retired=[digest(role) for role in self.saved_roles],checkpoint=7677859460,
+                    evidence='Subsequent owner observation, not original copy completion or independent verification',
+                    inputs={k:sha(self.archive/k) for k in ('handoff.json','copy.intent','repo.verified',
+                            'builder.response','disable.response','access-copy.json','legacy.verified')})
+        receipt=self.archive/'copy.reconciled.json'
+        if receipt.exists():
+            need(read(receipt)['record']==record,'RECONCILIATION_DRIFT')
+        else:
+            print('Confirm custody of original diagnostic, all three hashes/sizes and linux/amd64.',OBSERVATION)
+            need(input('Type OWNER OBSERVATION VERIFIED: ')=='OWNER OBSERVATION VERIFIED','CUSTODY')
+            save(receipt,dict(record=record,utc=now().isoformat()))
+        print('COPY_RECONCILED',sha(receipt),'Builder disabled. Three roles retired. Repository and base retained.')
+
+    def remaining_scope(self,cost):
+        need(len(cost)==4 and m['costs'](*cost),'COST_STOP')
+        return dict(self.prior,script=sha(HERE),cost=cost,copy=None,setup=[],checkpoint=7677859460,
+                    reconciled=sha(self.archive/'copy.reconciled.json'),previous=sha(self.archive/'handoff.json'),
+                    enableBuilder=b['IAM']+'/'+self.uid+':enable',
+                    restore=[dict(url='https://iam.googleapis.com/v1/'+role['name']+':undelete',
+                                  body=dict(etag=role['etag'])) for role in self.saved_roles],
+                    handoff='Transfer existing billing, alert, audit and G8 recovery without extension')
+
+    def resume_copy(self):
+        self.authenticate_copy()
+        if any((folder/'closed.json').exists() for folder in (self.archive,self.next)):
+            print('Already closed. No replay.')
+            return
+        if (self.next/'handoff.json').exists():
+            self.out=self.next
+            self.consent=self.out/'handoff.json'
+            saved=read(self.consent)
+            scope=saved['scope']
+            need(scope==self.remaining_scope(scope['cost']) and
+                 saved['phrase']=='CONTINUE AND RECOVER '+digest(scope)[:20] and
+                 instant(self.prior['start'])<=instant(saved['utc'])<self.end,'TRANSFER_AUTHORITY')
+            self.scope=scope
+            need(read(self.out/'builder.response')==self.created,'RECOVERY_UID')
+            need(input('Type RECOVER for remaining guarded cleanup only: ')=='RECOVER','RECOVERY_ONLY')
+            self.recover()
+            return
+        if (self.billing/'unlink.intent').exists():
+            need((self.archive/'copy.reconciled.json').is_file(),'UNRECONCILED')
+            self.close_billing()
+            return
+        need(not (self.billing/'unlinked').exists(),'UNLINK_DRIFT')
+        need(input('Owner type RECONCILE for receipt and live readbacks only: ')=='RECONCILE','NO_READBACK')
+        self.reconcile_copy()
+        print('Recovery deadline',self.recover_by.isoformat(),'No new build authority yet.')
+        if (now()+125*MIN>=self.end or (self.archive/'STOP').exists() or self.next.exists() or
+            (self.archive/'cleanup.json').exists() or
+            input('Type REVIEW to consider exact remaining build work, Enter for guarded settlement: ')!='REVIEW'):
+            self.close_billing()
+            return
+        self.forward=True
+        self.check(125*60)
+        self.next.mkdir()
+        self.out=self.next
+        for name in ('source.tgz','packet.json','base-manifest.json','before0','before1','builder.response'):
+            write_bytes(self.out/name,(self.archive/name).read_bytes())
+        self.consent=self.archive/'handoff.json'
+        self.pre_restore()
+        print('Confirm current risk',p['RISK'],'sole custody, alert active, no upgrade, no other use or credentials.')
+        print('USD12 stop, USD3 reserve, USD15 ceiling. Original end',self.end,'recovery by',self.recover_by)
+        cost=input('INR rate, cumulative spend, forecast, reserve or Enter for settlement: ').split()
+        if not cost:
+            self.out=self.archive
+            self.forward=False
+            self.close_billing()
+            return
+        scope=self.remaining_scope(cost)
+        save(self.out/'review.json',scope)
+        print('Review',self.out/'review.json','Transfer recovery. Undelete three exact roles, enable owned UID,')
+        print('upload pinned source once, three expiring grants, one four-role build and guarded recovery. No deployment.')
+        phrase='CONTINUE AND RECOVER '+digest(scope)[:20]
+        if input('Owner type '+phrase+' or Enter for guarded settlement: ')!=phrase:
+            self.out=self.archive
+            self.forward=False
+            self.close_billing()
+            return
+        self.check(125*60)
+        need(not (self.archive/'STOP').exists() and read(self.out/'review.json')==self.remaining_scope(cost)==scope,'DRIFT')
+        self.scope=scope
+        self.consent=self.out/'handoff.json'
+        save(self.consent,dict(scope=scope,phrase=phrase,utc=now().isoformat()))
+        guarded(self.restore_build,self.recover)
+
+    def pre_restore(self):
+        self.retired()
+        self.legacy_check()
+        need(sha(self.out/'source.tgz')==self.doc['source'] and sha(self.out/'base-manifest.json')==p['BASE']
+             and sha(self.out/'packet.json')==proof['PACKET'],'RETAINED_INPUT')
+        local=self.api(ACCOUNT+':getIamPolicy',m['POLICY'])
+        keys=self.api(ACCOUNT+'/keys?keyTypes=USER_MANAGED&fields=keys(name)')
+        need(not local.get('bindings') and not keys.get('keys') and not keys.get('nextPageToken'),'BUILDER_CONTROLLER')
+        self.controllers['builder']=digest([self.uid,local,keys])
+        self.access=sha(self.archive/'copy.reconciled.json')
+        self.admit('copy' if self.consent==self.out/'handoff.json' else 'enabled',self.project(),self.created)
+        for i,g in enumerate(self.grants):
+            need(g['addOnly']['role']==self.saved_roles[i]['name'],'ROLE_TARGET')
+
+    def restore_build(self):
+        self.check(125*60)
+        need(not (self.billing/'unlink.intent').exists() and not (self.billing/'unlinked').exists(),'BILLING_CHANGED')
+        self.destination()
+        self.pre_restore()
+        for i,step in enumerate(self.scope['restore']):
+            role=self.once('restore'+str(i),step['url'],step['body'])
+            self.role_shape(i,role,False)
+            self.poll(lambda:self.api(step['url'].split(':undelete')[0]),lambda x:x==role)
+        self.verify_roles()
+        self.check(125*60)
+        self.once('enable-builder',self.scope['enableBuilder'],{})
+        self.poll(lambda:self.api(ACCOUNT),lambda a:a['uniqueId']==self.uid and not a.get('disabled'))
+        self.finish_build(self.created)
+
+
 def main():
     os.umask(0o077)
     correct=sys.argv[2:]==['--correct-legacy']
-    settled=sys.argv[2:]==['--after-unlink']
+    reconcile=sys.argv[2:]==['--reconcile-copy']
+    settled=reconcile or sys.argv[2:]==['--after-unlink']
     need((len(sys.argv)==2 or correct or settled) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
     root=Path(sys.argv[1]).resolve(strict=True)
     private,old,doc,release=m['existing'](Path.home(),recovering=True)
     out=private/NAME
     need(out.is_dir() and not out.is_symlink(),'ORIGINAL_JOURNAL_REQUIRED')
-    runner=(SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
+    runner=(CopyRunner if reconcile else SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
     with (private/'owner.json').open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if settled:
@@ -1353,6 +1648,9 @@ def main():
         runner.s=session
         with session:
             runner.reconcile_api(saved)
+            if reconcile:
+                runner.resume_copy()
+                return
             if settled:
                 runner.restart()
                 return
@@ -1377,13 +1675,10 @@ def main():
             if not proceed:
                 runner.recovery_only()
                 return
-            try:
+            def execute():
                 runner.start_build()
                 print('PROVIDER_SIGNED_BUILD',sha(out/'provider.json'),'G2 scans and attachment remain gated.')
-            except (Exception,KeyboardInterrupt) as exc:
-                print('STOP',runner.stage,reason(exc),'No forward retry.')
-            finally:
-                runner.recover()
+            guarded(execute,runner.recover)
             need((out/'provider.json').exists(),'BUILD_NOT_VERIFIED')
 
 

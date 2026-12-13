@@ -1,4 +1,4 @@
-"""One Auth initialization after 7668866311. Reuse the pinned owner's recovery and journal."""
+"""One Auth initialization after 7669111159. Reuse the pinned owner's recovery and journal."""
 import datetime as dt
 import fcntl
 import hashlib
@@ -69,7 +69,69 @@ def retained(folder,record):
     return packet,relink,pairs,digest(receipts)
 
 
+PREVIOUS='400e2a4e450496f155c38528f4ca9bc21b8d2b5d8b15b40cbc22149bb2d7998e'
+RULES=['roles/firebaserules.system','serviceAccount:service-'+N+'@firebase-rules.iam.gserviceaccount.com']
+IDENTITY=['roles/identitytoolkit.serviceAgent','serviceAccount:service-'+N+'@gcp-sa-identitytoolkit.iam.gserviceaccount.com']
+
+
+def direct(policy,actor,retained,prior):
+    # Only the exact unconditional Rules pair is additional to the pinned setup classifier.
+    bindings=policy['bindings']
+    expected={'role':RULES[0],'members':[RULES[1]]}
+    require(bindings.count(expected)==1 and all(b['members'] for b in bindings))
+    rest=dict(policy,bindings=[b for b in bindings if b!=expected])
+    pairs=sorted(base['classify'](rest,actor)+[RULES])
+    require('correction' in retained and policy.get('auditConfigs',[])==retained['audit'])
+    require(all(pair in pairs for pair in prior))
+    require(all(pair in prior or pair==RULES or base['LAZY'].get(pair[0])==pair[1] for pair in pairs))
+    print('IAM_RULES_EXACT_MATCH',len(pairs),'direct pairs. Effective isolation remains gated.')
+    return pairs
+
+
+def held_attempt(prior):
+    folder=prior/'auth-7668866311'
+    require(folder.is_dir() and not folder.is_symlink())
+    allowed={'approval.json','billing.verified','before-auth.json'}
+    require({f.name for f in folder.iterdir()}==allowed)
+    approval=read(folder/'approval.json')
+    scope=approval['scope']
+    require(scope['script']==PREVIOUS and scope['relink'] is False and scope['initializeOnce']==INIT
+            and scope['header']==HEADER and approval['phrase']=='RETAIN AND AUTH '+digest(scope)[:16])
+    require(not (prior/'unlink.intent').exists() and not (prior/'unlinked').exists())
+    return digest({f:sha(folder/f) for f in allowed})
+
+
+def acquire(lock,prior,folder):
+    flags=fcntl.LOCK_EX|fcntl.LOCK_NB
+    try:
+        fcntl.flock(lock,flags)
+        return 'already exited'
+    except BlockingIOError:
+        if folder.exists() or not (prior/'auth-7668866311'/'before-auth.json').is_file():
+            raise
+    # Local inspection only. Never release another process's lock or change its journal.
+    pin=held_attempt(prior)
+    packet=read(prior/'consent.json')
+    require(now()+dt.timedelta(minutes=45)<dt.datetime.fromisoformat(packet['recoveryExpiry']))
+    print('Only if the previous a4fd333 process is paused at UNLINK after HOLD before-auth,')
+    print('confirm exclusive ownership, no pending work, active',packet['alert'],'and same billing.')
+    print('Gross spend below USD 12, USD 3 reserve, trial only. Keep original recovery until',packet['recoveryExpiry'])
+    require(input('To retain billing and transfer recovery type RETAIN AND HANDOFF: ')=='RETAIN AND HANDOFF')
+    print('At the previous UNLINK prompt enter HANDOFF. Expected HOLD exits without unlink.')
+    require(input('Only after the previous process exits type EXITED here: ')=='EXITED')
+    fcntl.flock(lock,flags)
+    require(not folder.exists() and held_attempt(prior)==pin)
+    return 'RETAIN AND HANDOFF, prior exited'
+
+
 class AuthRun(Run):
+    def agents(self,tag):
+        self.label=tag
+        policy=self.policy()
+        save(self.folder/(tag+'.json'),policy)
+        self.seen=direct(policy,self.packet['actor'],self.packet['retained'],self.seen)
+
+
     def auth_request(self,url,method,timeout):
         require((method=='POST' and url==INIT) or
                 (method=='GET' and url in [ADMIN+'/'+s for s in ('config',*PROVIDERS)]))
@@ -133,7 +195,7 @@ def recovery_target(session,prior,folder,old,receipts):
     require(scope['actor']==old['actor'] and scope['project']==P and scope['number']==N
             and scope['prior']==digest(old) and scope['receipts']==receipts
             and scope['recovery']==old['unlink'] and scope['recoveryExpiry']==old['recoveryExpiry']
-            and scope['script'] in (sha(HERE),'00ed465d190d1ba9692f16312ded5677a7bddd77a2a056f46ed0def6aadc79ed'))
+            and scope['script'] in (sha(HERE),PREVIOUS,'00ed465d190d1ba9692f16312ded5677a7bddd77a2a056f46ed0def6aadc79ed'))
     target=folder if relink else prior
     alert='Step05-7668866311' if relink else old['alert']
     require(scope['alert']==alert and scope['billing']==(old['requests'][0] if relink else 'retain existing'))
@@ -148,9 +210,9 @@ def main():
     require(len(paths)==1)
     path=paths[0]
     prior=path.parent/'setup'/'continue-7668508242'
-    folder=prior/'auth-7668866311'
+    folder=prior/'auth-7669111159'
     with path.open('rb') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        handoff=acquire(lock,prior,folder)
         data=lock.read()
         require(hashlib.sha256(data).hexdigest()==base['PIN'])
         record=json.loads(data)
@@ -165,6 +227,14 @@ def main():
             recovery.recover()
             return
         require(not relink and not (prior/'unlink.intent').exists())
+        previous=prior/'auth-7668866311'
+        held=held_attempt(prior)
+        recovery_target(session,prior,previous,old,receipts)
+        base['verify'](old['requests'][0],read(previous/'billing.verified'))
+        pairs=direct(read(previous/'before-auth.json'),account,old['retained'],pairs)
+        require(pairs==sorted(base['baseline'](account)+[RULES,
+                ['roles/firestore.serviceAgent',base['PAIRS']['roles/firestore.serviceAgent']]]))
+        print('PRIOR_BEFORE_AUTH_HOLD_VERIFIED. No previous Auth dispatch.')
         expiry=dt.datetime.fromisoformat(old['recoveryExpiry'])
         print('Exclusive lock held. Previous process exited. Original recovery ends',old['recoveryExpiry'],'UTC.')
         print('Confirm',old['alert'],'is active, gross spend below USD 12, USD 3 reserve, USD 15 ceiling,')
@@ -183,12 +253,15 @@ def main():
                    start=start.isoformat(),end=end.isoformat(),recoveryExpiry=old['recoveryExpiry'],
                    recovery=old['unlink'],alert=old['alert'],relink=False,billing='retain existing',
                    header=HEADER,initializeOnce=INIT,verify=[row['read'],*PROVIDERS,'direct IAM'],
-                   budget=old['budget'],grossINR=old['grossINR'],users=0,handoff='already exited, exclusive lock')
+                   budget=old['budget'],grossINR=old['grossINR'],users=0,handoff=handoff,checkpoint=7669111159,
+                   heldReceipt=held,rulesAgent=RULES,identityPlatformAgent=IDENTITY)
         print(json.dumps(scope,indent=2))
+        print('Rules has broad data and Pub/Sub permissions. Empty synthetic scope only. Effective access stays gated.')
         print('One empty Auth initialization only. Quarantine on failure. No IAM edits, users or activation.')
         phrase='RETAIN AND AUTH '+digest(scope)[:16]
         require(input('Authorize this scope and immediate guarded recovery by typing '+phrase+' : ')==phrase)
         require(start<=now()<start+dt.timedelta(minutes=10))
+        require(held_attempt(prior)==held)
         folder.mkdir(mode=0o700)
         save(folder/'approval.json',dict(scope=scope,phrase=phrase))
         packet=dict(old,utc=[start.isoformat()]+[end.isoformat()]*4)

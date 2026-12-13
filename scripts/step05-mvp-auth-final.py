@@ -69,54 +69,193 @@ def receipts(prior,record):
     return old,pin,verified['configDigest'],final
 
 
+# Config v2. Only the empty, inactive staging state is eligible.
+USERS='https://identitytoolkit.googleapis.com/v1/projects/'+P+'/accounts:batchGet?maxResults=1&fields=users(disabled),nextPageToken'
+TOP=set('name signIn notification quota monitoring multiTenant authorizedDomains subtype client mfa blockingFunctions smsRegionConfig emailPrivacyConfig mobileLinksConfig defaultHostingSite'.split())
+
+
+def assess(config):
+    errors=[]
+    def check(label,ok):
+        if not ok:
+            errors.append(label)
+
+    def fields(label,val,keys):
+        if not isinstance(val,dict):
+            check(label+'.type',False)
+            return {}
+        check(label+'.schema',set(val)<=set(keys.split()))
+        return val
+
+    def child(obj,key,keys):
+        return fields(key,obj.get(key,{}),keys)
+
+    def flags(obj,names,off=False):
+        for name in names.split():
+            value=obj.get(name,False)
+            check(name,value is False if off else type(value) is bool)
+
+    check('config.schema',set(config)==TOP)
+    check('name',config.get('name') in ('projects/'+P+'/config','projects/'+N+'/config'))
+    check('subtype',config.get('subtype')=='IDENTITY_PLATFORM')
+    signin=child(config,'signIn','email phoneNumber anonymous allowDuplicateEmails hashConfig')
+    flags(signin,'allowDuplicateEmails',True)
+    for key,extra in [('email','passwordRequired'),('phoneNumber','testPhoneNumbers'),('anonymous','')]:
+        method=child(signin,key,'enabled '+extra)
+        check(key+'.enabled',method.get('enabled',False) is False)
+        if key=='email':
+            flags(method,'passwordRequired')
+        if key=='phoneNumber':
+            check('phone.tests',method.get('testPhoneNumbers',{})=={})
+    # Output-only hash material is never copied into evidence or displayed.
+    child(signin,'hashConfig','signerKey saltSeparator memoryCost algorithm rounds')
+    tenant=child(config,'multiTenant','allowTenants defaultTenantLocation')
+    flags(tenant,'allowTenants',True)
+    check('tenant.location',tenant.get('defaultTenantLocation','')=='')
+    mfa=child(config,'mfa','state providerConfigs enabledProviders')
+    check('mfa',mfa.get('state','DISABLED')=='DISABLED' and mfa.get('enabledProviders',[])==[]
+          and mfa.get('providerConfigs',[])==[])
+    blocking=child(config,'blockingFunctions','triggers forwardInboundCredentials')
+    check('triggers',blocking.get('triggers',{})=={})
+    flags(child(blocking,'forwardInboundCredentials','idToken accessToken refreshToken'),
+          'idToken accessToken refreshToken',True)
+    hosts=(P+'.firebaseapp.com',P+'.web.app')
+    domains=config.get('authorizedDomains')
+    check('domains',isinstance(domains,list) and all(v in hosts for v in domains))
+    check('hosting',config.get('defaultHostingSite') in (P,'projects/'+P+'/sites/'+P,'projects/'+N+'/sites/'+P))
+    client=child(config,'client','firebaseSubdomain permissions apiKey')
+    check('client.domain',client.get('firebaseSubdomain',P) in (P,hosts[0]))
+    check('client.keyType',isinstance(client.get('apiKey',''),str))
+    perms=child(client,'permissions','disabledUserSignup disabledUserDeletion')
+    flags(perms,'disabledUserSignup disabledUserDeletion')
+    # Both switch positions are documented. Record absence of these extra restrictions
+    # explicitly. Neither can substitute for closed providers and zero accounts.
+    note=child(config,'notification','sendEmail sendSms defaultLocale')
+    check('locale',isinstance(note.get('defaultLocale',''),str))
+    templates='changeEmailTemplate legacyResetPasswordTemplate resetPasswordTemplate verifyEmailTemplate revertSecondFactorAdditionTemplate'
+    mail=child(note,'sendEmail','method smtp dnsInfo callbackUri '+templates)
+    check('email.transport',mail.get('method','DEFAULT')=='DEFAULT' and mail.get('smtp',{})=={})
+    check('callback',mail.get('callbackUri','') in ('','https://'+hosts[0]+'/__/auth/action'))
+    dns=child(mail,'dnsInfo','customDomainState pendingCustomDomain customDomain useCustomDomain domainVerificationRequestTime')
+    flags(dns,'useCustomDomain',True)
+    check('dns',dns.get('customDomain','')==dns.get('pendingCustomDomain','')==''
+          and dns.get('customDomainState','NOT_STARTED') in ('NOT_STARTED','VERIFICATION_STATE_UNSPECIFIED')
+          and 'domainVerificationRequestTime' not in dns)
+    for name in templates.split():
+        template=child(mail,name,'senderLocalPart subject senderDisplayName bodyFormat replyTo body customized')
+        check(name,template.get('customized',False) is False and template.get('replyTo','') in
+              ('','noreply@'+hosts[0]) and template.get('senderLocalPart','noreply')=='noreply'
+              and template.get('bodyFormat','HTML') in ('HTML','PLAIN_TEXT','BODY_FORMAT_UNSPECIFIED')
+              and all(isinstance(template.get(k,''),str) for k in ('subject','senderDisplayName','body')))
+    sms=child(note,'sendSms','useDeviceLocale smsTemplate')
+    flags(sms,'useDeviceLocale')
+    check('sms.template',isinstance(child(sms,'smsTemplate','content').get('content',''),str))
+    region=child(config,'smsRegionConfig','allowlistOnly allowByDefault')
+    check('sms.regions',region in ({},{'allowlistOnly':{}},{'allowlistOnly':{'allowedRegions':[]}},
+                                 {'allowByDefault':{}},{'allowByDefault':{'disallowedRegions':[]}}))
+    check('quota',child(config,'quota','signUpQuotaConfig').get('signUpQuotaConfig',{})=={})
+    logging=child(child(config,'monitoring','requestLogging'),'requestLogging','enabled')
+    flags(logging,'enabled')
+    privacy=child(config,'emailPrivacyConfig','enableImprovedEmailPrivacy')
+    check('email.privacy',privacy.get('enableImprovedEmailPrivacy') is True)
+    domain=child(config,'mobileLinksConfig','domain').get('domain','DOMAIN_UNSPECIFIED')
+    check('mobile.domain',domain in ('DOMAIN_UNSPECIFIED','HOSTING_DOMAIN','FIREBASE_DYNAMIC_LINK_DOMAIN'))
+    return sorted(set(errors)),dict(signupDisabled=perms.get('disabledUserSignup') is True,
+        deletionDisabled=perms.get('disabledUserDeletion') is True,requestLogging=logging.get('enabled') is True,
+        smsAllowByDefault='allowByDefault' in region,legacyMobileLinks=domain=='FIREBASE_DYNAMIC_LINK_DOMAIN')
+
+
 def live(session,auth,old,config_hash,previous):
-    # Fixed GET destinations. The only POST is the read-only Resource Manager method.
-    def fetch(url):
+    errors=[]
+    def fetch(url,label):
         opts=dict(timeout=25,allow_redirects=False)
-        if url==IAM_READ:
-            res=session.post(IAM_READ,json={'options':{'requestedPolicyVersion':3}},**opts)
-        elif url==BILL:
-            res=session.get(BILL,**opts)
-        else:
-            require(url in (CONFIG,*PROVIDERS))
-            res=auth.get(url,headers=a['HEADER'].copy(),**opts)
-        if res.status_code!=200:
-            print('HOLD HTTP',res.status_code,url.rsplit('/',1)[-1])
-            raise ValueError()
-        obj=res.json()
-        require(isinstance(obj,dict))
-        return obj
-    b['verify'](old['requests'][0],fetch(BILL))
-    config=fetch(CONFIG)
-    require(config.get('name') in ('projects/'+P+'/config','projects/'+N+'/config') and digest(config)==config_hash)
-    b['verify'](old['requests'][-1],config)
-    require(isinstance(config.get('signIn',{}),dict) and not config.get('multiTenant',{}).get('allowTenants'))
+        try:
+            if url==IAM_READ:
+                res=session.post(IAM_READ,json={'options':{'requestedPolicyVersion':3}},**opts)
+            elif url==BILL:
+                res=session.get(BILL,**opts)
+            else:
+                require(url in (CONFIG,USERS,*PROVIDERS))
+                res=auth.get(url,headers=a['HEADER'].copy(),**opts)
+            if res.status_code!=200:
+                errors.append(label+'.HTTP'+str(res.status_code))
+                return None
+            obj=res.json()
+            require(isinstance(obj,dict))
+            return obj
+        except Exception:
+            errors.append(label+'.unavailable')
+            return None
+
+    # A missing or changed billing assignment still stops all subsequent requests.
+    b['verify'](old['requests'][0],fetch(BILL,'billing') or {})
+    config=fetch(CONFIG,'config')
+    current=digest(config) if config is not None else None
+    details={}
+    if config is not None:
+        problems,details=assess(config)
+        errors.extend(problems)
     for url in PROVIDERS:
-        page=fetch(url)
-        require(not page.get('nextPageToken'))
-        for key,values in page.items():
-            if key!='nextPageToken':
-                require(isinstance(values,list) and all(v.get('enabled',False) is False for v in values))
-    policy=fetch(IAM_READ)
-    pairs=policy_pairs(policy,old,previous)
-    return dict(configDigest=config_hash,policyDigest=digest(policy),directPairs=len(pairs),
-                closed=True,managementPair=MANAGEMENT,identityAgent=a['IDENTITY'] in pairs)
+        key=url.split('/')[-1]
+        page=fetch(url,key)
+        if page is not None and (set(page)-{key,'nextPageToken'} or page.get('nextPageToken','')!=''
+                or page.get(key,[])!=[]):
+            errors.append(key+'.notEmptyOrIncomplete')
+    # One presence-only projection. Empty repeated fields are omitted by the REST API.
+    users=fetch(USERS,'accounts')
+    if users is not None and (set(users)-{'users','nextPageToken'} or users.get('users',[])!=[]
+                              or users.get('nextPageToken','')!=''):
+        errors.append('accounts.notEmptyOrIncomplete')
+    policy=fetch(IAM_READ,'iam')
+    pairs=None
+    if policy is not None:
+        try:
+            pairs=policy_pairs(policy,old,previous)
+        except (ValueError,KeyError,TypeError):
+            errors.append('iam.unexpectedPolicy')
+    return dict(originalConfigDigest=config_hash,currentConfigDigest=current,
+                historicalDifference='UNEXPLAINED_7669408284',currentMatchesOriginal=current==config_hash,
+                historicalFieldDeltaKnown=False,details=details,failures=errors,
+                policyDigest=digest(policy) if policy is not None else None,
+                directPairs=len(pairs) if pairs else None,directIamVerified=pairs is not None,
+                managementPair=MANAGEMENT,identityAgent=a['IDENTITY'] in pairs if pairs else None)
 
 
-def transfer(lock,old):
-    flags=fcntl.LOCK_EX|fcntl.LOCK_NB
-    try:
-        fcntl.flock(lock,flags)
-        return 'already exited'
-    except BlockingIOError:
-        pass
-    print('Only if 84e8ff7 is paused at UNLINK after HOLD final-agents and its work has settled,')
-    print('retain',old['alert'],'and the same billing assignment. No other operator or pending writes.')
-    require(input('To transfer recovery type RETAIN AND HANDOFF: ')=='RETAIN AND HANDOFF')
-    print('At the old UNLINK prompt enter HANDOFF. Its HOLD exit leaves billing linked.')
-    require(input('After the old process stops type EXITED here: ')=='EXITED')
-    fcntl.flock(lock,flags)
-    return 'explicit handoff'
+def accept(result,output,expiry):
+    print('ORIGINAL_SHA256',result['originalConfigDigest'])
+    print('CURRENT_SHA256',result['currentConfigDigest'])
+    print('UNEXPLAINED_7669408284. Original fields unavailable. No cause or historical equivalence established.')
+    print('Current controls',result['details'],'direct IAM',result['directIamVerified'],'pairs',result['directPairs'])
+    print('OBSERVATION_SHA256',digest(result))
+    if result['failures'] or not result['directIamVerified']:
+        print('HOLD',result['failures'])
+        return
+    print('Current empty-project checks only. No local, MFA, tenant or federated sign-in, users,')
+    print('test numbers, triggers, forwarded credentials, foreign redirects, custom transport or quota override.')
+    print('Separate client restrictions, request logging and dormant SMS/mobile settings shown above.')
+    print('This decision replaces digest equality only for this observed snapshot. No release,')
+    print('historical integrity, controller isolation or population approval. Review the change before accepting.')
+    pin=digest(result)
+    print('REVIEW_BINDING',pin)
+    print('Obtain explicit reviewer acceptance of this binding. Leave blank to save pending without new reads.')
+    reference=input('Private reviewer decision reference for this exact binding: ').strip()
+    if not reference:
+        print('PENDING_REVIEW',pin)
+        return
+    require(len(reference)<=512)
+    reviewer='REVIEWER ACCEPT CURRENT ONLY '+pin[:16]
+    require(input('Paste the reviewer response for this snapshot ('+reviewer+'): ')==reviewer)
+    phrase='ACCEPT CURRENT ONLY '+pin[:16]
+    require(input('Yasmin: confirm that reviewer approval and your own limited decision by typing '+phrase+' : ')==phrase)
+    require(now()<expiry)
+    approval=dict(observation=pin,ownerAttestedReviewerReference=digest(reference),reviewerResponse=reviewer,
+                  ownerAcceptance=phrase,reviewerIdentityAuthenticatedByScript=False,
+                  scope='current empty synthetic setup only',acceptedAt=now().isoformat(),
+                  historicalDifference='UNEXPLAINED_7669408284',independentCustody=False,
+                  effectiveIsolationVerified=False,releaseAuthorized=False)
+    save(output,approval)
+    print('AUTH_CURRENT_VERIFIED FINAL_DIRECT_IAM_MATCH SETUP_RECORDED',sha(output),
+          'pairs',result['directPairs'],'HISTORICAL_DIFFERENCE_UNEXPLAINED')
 
 
 def main():
@@ -125,37 +264,43 @@ def main():
     require(len(paths)==1)
     path=paths[0]
     prior=path.parent/'setup'/'continue-7668508242'
-    output=prior/'verified-7669242761.json'
-    if output.exists():
-        print('Prior receipt only, no new requests:',sha(output))
-        return
-    old,pin,config_hash,pairs=receipts(prior,read(path))
-    print('AUTH_RECEIPTS_VERIFIED. No initialization or IAM write available.')
-    expiry=dt.datetime.fromisoformat(old['recoveryExpiry'])
-    require(now()+dt.timedelta(minutes=5)<expiry)
-    print('Original recovery expires',old['recoveryExpiry'],'No extension. Trial only, no upgrade.')
-    print('Confirm active',old['alert'],'gross spend below USD 12, USD 3 cleanup reserve, USD 15 ceiling.')
-    print('Firebase Management can change IAM and enable APIs. Empty synthetic scope only.')
-    print('If unsafe leave the old recovery in control. Do not proceed.')
+    observations='observed-7669408284-*.json'
+    output=prior/'verified-7669408284.json'
     with path.open('rb') as lock:
-        mode=transfer(lock,old)
-        require(not output.exists() and sha(path)==b['PIN'] and journal(prior/'auth-7669111159')==pin)
-        require(not any((prior/f).exists() for f in ('unlink.intent','unlinked')))
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        require(sha(path)==b['PIN'])
+        if output.exists():
+            print('Prior receipt only, no new requests:',sha(output))
+            return
+        old,pin,config_hash,pairs=receipts(prior,read(path))
+        expiry=dt.datetime.fromisoformat(old['recoveryExpiry'])
+        require(now()<expiry and not any((prior/f).exists() for f in ('unlink.intent','unlinked')))
         require(read(prior/'consent.json')==old and read(prior/'alert.json')['name']==old['alert'])
-        account,session=b['m']['sdk'](sys.argv[1])
-        require(account==old['actor'])
-        require(input('Confirm exclusive recovery coverage, active alert and costs. Type VERIFY ONLY: ')=='VERIFY ONLY')
-        require(now()+dt.timedelta(minutes=3)<expiry)
-        from google.auth.transport.requests import AuthorizedSession
-        auth=AuthorizedSession(session.credentials.with_quota_project(P),max_refresh_attempts=0)
-        auth.trust_env=False
-        result=live(session,auth,old,config_hash,pairs)
-        require(now()<expiry and journal(prior/'auth-7669111159')==pin)
-        save(output,dict(result,verifiedAt=now().isoformat(),project=P,number=N,checkpoint=7669242761,
-                         source=sha(HERE),journal=pin,prior=digest(old),handoff=mode,expiry=old['recoveryExpiry'],
-                         ownerConfirmedMonitoring=True,effectiveIsolationVerified=False,releaseAuthorized=False))
-        print('AUTH_CLOSED FINAL_DIRECT_IAM_MATCH SETUP_RECORDED',sha(output),
-              'pairs',result['directPairs'],'identityAgent',result['identityAgent'])
+        binding=dict(project=P,number=N,checkpoint=7669408284,source=sha(HERE),journal=pin,
+                     prior=digest(old),expiry=old['recoveryExpiry'],effectiveIsolationVerified=False,
+                     releaseAuthorized=False)
+        existing=list(prior.glob(observations))
+        require(len(existing)<=1)
+        if existing:
+            result=read(existing[0])
+            require(existing[0].name=='observed-7669408284-'+digest(result)+'.json')
+            require(all(result.get(k)==v for k,v in binding.items()) and result['originalConfigDigest']==config_hash)
+            print('Retained snapshot only, no new requests.',result['verifiedAt'])
+        else:
+            print('Original expiry',old['recoveryExpiry'],'trial only, gross USD 12 stop, USD 3 reserve, USD 15 ceiling.')
+            print('Read-only config, empty provider and user checks, billing guard and direct IAM.')
+            account,session=b['m']['sdk'](sys.argv[1])
+            require(account==old['actor'])
+            require(input('Confirm active alert, costs and continuous recovery. Type VERIFY ONLY: ')=='VERIFY ONLY')
+            require(now()+dt.timedelta(minutes=4)<expiry)
+            from google.auth.transport.requests import AuthorizedSession
+            auth=AuthorizedSession(session.credentials.with_quota_project(P),max_refresh_attempts=0)
+            auth.trust_env=False
+            result=live(session,auth,old,config_hash,pairs)
+            result.update(binding,verifiedAt=now().isoformat(),ownerConfirmedMonitoring=True)
+            require(journal(prior/'auth-7669111159')==pin)
+            save(prior/('observed-7669408284-'+digest(result)+'.json'),result)
+        accept(result,output,expiry)
 
 
 if __name__=='__main__':
@@ -163,4 +308,4 @@ if __name__=='__main__':
     try:
         main()
     except (Exception,KeyboardInterrupt) as exc:
-        sys.exit('HOLD '+type(exc).__name__+'. No Cloud writes. Preserve journal and original guarded recovery. Never retry initialization.')
+        sys.exit('HOLD '+type(exc).__name__+'. No Cloud writes. Preserve receipts and recovery. Never replay initialization.')

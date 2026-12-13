@@ -1197,6 +1197,69 @@ class Dispatch(unittest.TestCase):
         x.propagation_count=0
         return x
 
+    def legacy_storage_response(self,reason='accountDisabled',message=None):
+        message=message or 'The billing account for the owning project is disabled in state absent'
+        response=Mock(status_code=403)
+        response.json.return_value=dict(error=dict(code=403,message=message,
+            errors=[dict(reason=reason,domain='global',message=message)]))
+        return response
+
+    def storage_case(self):
+        x=self.propagation()
+        x.propagating=False
+        x.checking_unlinked=True
+        x.doc.update(source='b'*64,upload=dict(url='upload?ifGenerationMatch=0'))
+        name='step05/build/'+x.doc['source']+'.tgz'
+        x.src=dict(bucket=p['BUCKET'],object=name)
+        x.object=r['STORAGE']+'/o/'+r['quote'](name,safe='')
+        return x
+
+    def test_storage_legacy_requires_billing_off_and_exact_object(self):
+        x=self.storage_case()
+        x.s.request.return_value=self.legacy_storage_response()
+        with self.assertRaisesRegex(ValueError,'HTTP_403'):
+            x.source_vacancy()
+        off=Mock(status_code=200,content=b'{}')
+        off.json.return_value=dict(projectId=p['P'],billingEnabled=False)
+        x.s.request.side_effect=[off,self.legacy_storage_response()]
+        x.unlinked()
+        with self.assertRaises(r['BillingDisabled']):
+            x.source_vacancy()
+        x.s.request.side_effect=None
+        for url in (r['STORAGE']+'/iam',r['STORAGE']+'?fields=iamConfiguration',
+                    x.source_probe_url()+'-other',x.object+'?generation=123'):
+            with self.assertRaisesRegex(ValueError,'HTTP_403'):
+                x.api(url,absent=True)
+        with self.assertRaisesRegex(ValueError,'HTTP_403'):
+            x.api(x.source_probe_url())
+        x.checking_unlinked=False
+        with self.assertRaisesRegex(ValueError,'HTTP_403'):
+            x.source_vacancy()
+
+    def test_storage_legacy_only_exact_failure_and_actual_404(self):
+        x=self.storage_case()
+        x.billing_off_verified=True
+        x.checking_unlinked=False
+        x.propagating=True
+        x.link_visible=True
+        for response in (self.legacy_storage_response('forbidden'),
+                         self.legacy_storage_response(message='The account is suspended'),
+                         self.legacy_storage_response(message='Billing account disabled'),
+                         Mock(status_code=403)):
+            x.s.request.return_value=response
+            with patch('time.sleep') as sleep,self.assertRaisesRegex(ValueError,'HTTP_403'):
+                x.source_vacancy()
+            sleep.assert_not_called()
+        x.s.request.side_effect=[self.legacy_storage_response(),Mock(status_code=404),Mock(status_code=200)]
+        with patch('time.sleep') as sleep:
+            self.assertEqual(x.source_vacancy(),404)
+            sleep.assert_called_once_with(2)
+        with self.assertRaisesRegex(ValueError,'NOT_PROVEN_ABSENT'):
+            x.source_vacancy()
+        x.api=Mock(return_value=None)
+        with self.assertRaisesRegex(ValueError,'SOURCE_VACANCY_UNVERIFIED'):
+            x.source_vacancy()
+
     def test_propagation_retries_reads_only(self):
         x=self.propagation()
         ok=Mock(status_code=200,content=b'{}')
@@ -1325,11 +1388,15 @@ class Dispatch(unittest.TestCase):
             step['roleId']=row['addOnly']['role'].split('/')[-1]
             x.saved_roles.append(dict(step['role'],name=row['addOnly']['role'],etag='retired',deleted=True,stage='GA'))
         linked=False
+        x.s=Mock()
+        x.src=x.release['build']['source']['storageSource']
+        x.object=r['STORAGE']+'/o/'+r['quote'](obj,safe='')
         x.doc['upload']=dict(url='upload?ifGenerationMatch=0')
         def api(url,body=None,absent=False):
             if absent:
                 self.assertEqual(url,x.object+'?fields=generation')
-                return
+                x.s.request.return_value=self.legacy_storage_response() if disabled and not linked else Mock(status_code=404)
+                return r['Runner'].api(x,url,absent=True)
             if body is not None:
                 self.assertTrue(url.endswith((':getIamPolicy','entries:list')),url)
             if url==r['b']['BILL']:
@@ -1361,12 +1428,15 @@ class Dispatch(unittest.TestCase):
                 r['proof'],PACKET=r['sha'](x.archive/'packet.json')):
             x.release['base']=p['REGISTRY']+'/oldx-step05-v2-custom-base@sha256:'+p['BASE']
             x.doc['copy'][3]=x.release['base'].split('@')[0]+':base-'+p['BASE'][:12]
+            x.unlinked()
             result=x.prelink_admission(project)
             self.assertFalse(result['fullAdmission'])
             if disabled:
-                self.assertEqual(set(result['pending']),{'repositoryAndBase','repositoryPolicy','allLocationsAndActivity'})
+                self.assertEqual(set(result['pending']),{'sourceVacancy','repositoryAndBase','repositoryPolicy','allLocationsAndActivity'})
                 self.assertIsNone(result['inventory'])
                 self.assertIn('sourcePolicy',result['checked'])
+                self.assertIn('sourceConfiguration',result['checked'])
+                self.assertNotIn('sourceVacancy',result['checked'])
                 self.assertIn('buildSelectors',result['checked'])
                 linked=True
                 x.out=self.out/'linked'
@@ -1385,6 +1455,7 @@ class Dispatch(unittest.TestCase):
                 x.verify_linked()
                 evidence=r['read'](x.out/'linked-admission.json')
                 self.assertEqual(evidence['resolved'],sorted(result['pending']))
+                self.assertEqual(evidence['sourceVacancyHTTP'],404)
                 self.assertFalse(evidence['executionAllowed'])
                 self.assertFalse((x.out/'handoff.json').exists())
             else:

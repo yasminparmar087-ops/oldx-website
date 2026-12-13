@@ -55,7 +55,7 @@ AR_NAMES=tuple(sorted(loc+'/repositories/'+REPO for loc in LOCATIONS))
 
 
 class BillingDisabled(ValueError):
-    """Only raised for an explicit Google ErrorInfo on a read request."""
+    """Only raised for a recognized provider billing failure on a read."""
     def __init__(self,endpoint):
         super().__init__('BILLING_DISABLED')
         self.endpoint=endpoint
@@ -75,7 +75,7 @@ def endpoint_label(method,url):
     return method+' '+str(target.hostname)+'/'+operation
 
 
-def provider_error(response,method,url):
+def provider_error(response,method,url,*,vacancy_url=None):
     from urllib.parse import urlsplit
     try:
         error=response.json()['error']
@@ -84,6 +84,15 @@ def provider_error(response,method,url):
     except (ValueError,TypeError,KeyError):
         error={}
     label=endpoint_label(method,url)
+    if response.status_code==403 and method=='GET' and url==vacancy_url:
+        message='The billing account for the owning project is disabled in state absent'
+        errors=error.get('errors')
+        if (error.get('code')==403 and error.get('message')==message and
+            isinstance(errors,list) and len(errors)==1 and isinstance(errors[0],dict) and
+            errors[0].get('reason')=='accountDisabled' and errors[0].get('message',message)==message
+            and not error.get('details')):
+            print('PROVIDER_ERROR',label,403,'accountDisabled','OWNING_PROJECT_BILLING_ABSENT',flush=True)
+            return BillingDisabled(label+' accountDisabled')
     details=error.get('details')
     info=[d for d in details if isinstance(d,dict) and d.get('@type')=='type.googleapis.com/google.rpc.ErrorInfo'] if isinstance(details,list) else []
     reasons=[d.get('reason') for d in info]
@@ -491,6 +500,8 @@ def exclusion(operator,subjects,policies,roles,grants):
 
 class Runner:
     propagating=False
+    billing_off_verified=False
+    link_visible=False
     paired=False
     role_prefix='role'
     builder_action='builder'
@@ -549,13 +560,18 @@ class Runner:
                 print('PROVIDER_ERROR',endpoint_label(method,url),type(error).__name__,flush=True)
                 raise
             if absent and r.status_code==404:
-                return
+                return 404
             if r.status_code in (200,201,204):
                 if absent:
                     print('PROVIDER_ERROR',endpoint_label(method,url),'NOT_PROVEN_ABSENT',flush=True)
                     raise ValueError('NOT_PROVEN_ABSENT')
                 break
-            error=provider_error(r,method,url)
+            vacancy_url=None
+            if (self.paired and self.forward and absent and method=='GET' and body is None and
+                self.billing_off_verified and (getattr(self,'checking_unlinked',False) or
+                                              (self.propagating and self.link_visible))):
+                vacancy_url=self.source_probe_url()
+            error=provider_error(r,method,url,vacancy_url=vacancy_url)
             if not isinstance(error,BillingDisabled) or not self.propagating or not self.forward:
                 raise error
             self.propagation_wait()
@@ -590,6 +606,7 @@ class Runner:
                  'BILLING_ACCOUNT_CHANGED')
             self.propagation_wait()
         b['verify'](link,state)
+        self.link_visible=True
         return state
 
     def once(self,name,url,body,method='POST'):
@@ -1602,9 +1619,11 @@ class SettledRunner(Runner):
                     build=False,iam=False)
 
     def unlinked(self):
+        self.billing_off_verified=False
         state=self.api(b['BILL'])
         need(state.get('projectId')==P and not state.get('billingEnabled') and
              not state.get('billingAccountName'),'BILLING_CHANGED')
+        self.billing_off_verified=True
 
     def paused(self):
         # The parent is closed. Bind correction only to the new monitored link.
@@ -2259,7 +2278,7 @@ class ProjectLease(GrantRecovery):
                     inventory=read(self.out/'isolation-review.json')['inventory']
                 need(self.project()==project,'PRELINK_POLICY_DRIFT')
                 self.unlinked()
-                return dict(checkpoint=7678635500,creators=creators,project=digest(project),recipe=recipe,
+                return dict(checkpoint=7678979811,creators=creators,project=digest(project),recipe=recipe,
                     selectors=self.controllers,provider=provider,excluded=project_access['excluded'],
                     roles=digest(roles),inventory=inventory,source=source,uid=self.uid,
                     prior=sha(self.previous/'closed.json'),billingEnabled=False,checked=checked,
@@ -2268,11 +2287,20 @@ class ProjectLease(GrantRecovery):
             self.out,self.consent=prior_out,prior_consent
             self.checking_unlinked=False
 
+    def source_probe_url(self):
+        name='step05/build/'+self.doc['source']+'.tgz'
+        expected=STORAGE+'/o/'+quote(name,safe='')
+        need(re.fullmatch('[a-f0-9]{64}',self.doc['source']) and self.object==expected and
+             self.src['bucket']==BUCKET and self.src['object']==name,'SOURCE_TARGET')
+        return expected+'?fields=generation'
+
     def source_vacancy(self):
         # The old generation is settled. Fail before restoring roles if another
         # live object would conflict with the retained generation-zero upload.
         need('ifGenerationMatch=0' in self.doc['upload']['url'],'SOURCE_PRECONDITION')
-        self.api(self.object+'?fields=generation',absent=True)
+        status=self.api(self.source_probe_url(),absent=True)
+        need(status==404,'SOURCE_VACANCY_UNVERIFIED')
+        return status
 
     def verify_linked(self):
         prelink=read(self.billing/'prelink.json')
@@ -2281,7 +2309,7 @@ class ProjectLease(GrantRecovery):
              'PRELINK_BINDING')
         self.destination()
         self.pre_restore()
-        self.source_vacancy()
+        vacancy=self.source_vacancy()
         self.isolation('review')
         project=self.project()
         access=read(self.out/'access-enabled.json')
@@ -2297,6 +2325,7 @@ class ProjectLease(GrantRecovery):
         save(self.out/'project.preimage',project)
         path=self.out/'linked-admission.json'
         save(path,dict(prelink=digest(prelink),resolved=sorted(prelink['pending']),utc=now().isoformat(),
+            sourceVacancyHTTP=vacancy,sourceSha256=self.doc['source'],
             access=sha(self.out/'access-enabled.json'),isolation=sha(self.out/'isolation-review.json'),
             billing=sha(self.billing/'link.verified'),retries=self.propagation_count,executionAllowed=False))
         print('LINKED_ADMISSION_VERIFIED',sha(path),'No IAM or build consent consumed.')

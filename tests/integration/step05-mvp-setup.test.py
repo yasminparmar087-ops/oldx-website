@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import runpy
 import tempfile
 import unittest
@@ -51,13 +52,73 @@ class Setup(unittest.TestCase):
             with self.subTest(field=field),self.assertRaises(ValueError):
                 x['verify'](row,{**body,'network':alt,field:None})
 
+    def evidence(self):
+        old=dict(p,script=x['ORIGINAL'])
+        root=self.runbook.folder
+        def put(name,value):
+            (root/name).write_text(json.dumps(value))
+        put('consent.json',old)
+        h=x['digest'](old)
+        put('approval.json',dict(phrase='APPROVE 1-3 AND RECOVERY '+h[:16],sha256=h))
+        put('link.intent',rows[0])
+        put('link.verified',dict(rows[0]['body'],billingEnabled=True))
+        put('alert.json',dict(name=p['alert']))
+        put('enable.intent',rows[1])
+        put('enable.response',dict(name='ops/123'))
+        put('enable.verified',dict(name='ops/123',done=True))
+        for api in rows[1]['body']['serviceIds']:
+            put(api+'.state',dict(state='ENABLED',name='projects/'+x['N']+'/services/'+api))
+        agents=[dict(role=k,members=[v]) for k,v in x['PAIRS'].items()]
+        put('api-agents.json',dict(bindings=[dict(role='roles/owner',members=['user:example'])]+agents))
+        put('unlink.intent',old['unlink'])
+        put('unlinked',dict(projectId=x['P'],billingEnabled=False))
+        return x['checkpoint'](root,r)
+
+    def test_recovery_bound(self):
+        self.evidence()
+        root=self.runbook.folder
+        for f in ['unlinked','enable.verified','compute.googleapis.com.state','approval.json']:
+            with self.subTest(f=f):
+                prev=(root/f).read_bytes()
+                (root/f).unlink()
+                with self.assertRaises(ValueError):
+                    x['checkpoint'](root,r)
+                (root/f).write_bytes(prev)
+        (root/'unlinked').write_text(json.dumps(dict(projectId=x['P'],billingEnabled=True)))
+        with self.assertRaises(ValueError):
+            x['checkpoint'](root,r)
+        self.evidence()
+        (root/(rows[2]['name']+'.intent')).touch()
+        with self.assertRaises(ValueError):
+            x['checkpoint'](root,r)
+
+    def test_reject_wrong_pairs_and_drift(self):
+        evidence=self.evidence()
+        root=self.runbook.folder
+        policy=json.loads((root/'api-agents.json').read_bytes())
+        for bad in [dict(role='roles/editor',members=[x['GOOGLE']]),
+                    dict(role=x['IGM'],members=[x['GOOGLE'].replace(x['N'],'123')]),
+                    dict(role=x['IGM'],members=[x['GOOGLE']],condition={}),
+                    dict(role='roles/compute.serviceAgent',members=[x['GOOGLE']])]:
+            with self.assertRaises(ValueError):
+                x['classify'](dict(bindings=[policy['bindings'][0],bad]),'example')
+        self.runbook.packet=x['continuation'](r,t,Decimal('80'),evidence)
+        policy['bindings'].pop()
+        with patch.object(self.runbook,'call',return_value=policy) as call,self.assertRaises(ValueError):
+            self.runbook.execute()
+        self.assertEqual(call.call_count,1)
+        self.assertFalse((root/'before.json').exists())
+
     def test_success(self):
+        self.runbook.packet=x['continuation'](r,t,Decimal('80'),self.evidence())
+        self.runbook.folder=self.runbook.folder/'continuation'
+        self.runbook.folder.mkdir()
         calls=[]
         def mock(url,method='GET',body=None,absent=False):
             if absent:
                 return
             if method=='POST' and url.endswith(':getIamPolicy'):
-                return dict(bindings=[dict(role='roles/owner',members=['user:example'])])
+                return json.loads((self.runbook.folder.parent/'api-agents.json').read_bytes())
             if method!='GET':
                 calls.append(url)
                 return dict(name='operation',done=True)
@@ -77,7 +138,8 @@ class Setup(unittest.TestCase):
         self.runbook.call=mock
         with patch('builtins.input',side_effect=['ALERT VERIFIED','VERIFIED','MONITORED']):
             self.runbook.execute()
-        self.assertEqual(calls,[i['url'] for i in rows])
+        self.assertEqual(calls,[i['url'] for i in rows if i['name']!='enable'])
+        self.assertEqual(len(calls),18)
         self.assertTrue((self.runbook.folder/'completed').exists())
 
     def test_recovery_and_drift(self):
@@ -100,6 +162,7 @@ class Setup(unittest.TestCase):
         self.runbook.call=lambda *a:dict(bindings=[dict(role='roles/editor',members=['user:other'])])
         with self.assertRaises(ValueError):
             self.runbook.agents('bad')
+        self.runbook.packet=x['continuation'](r,t,Decimal('80'),self.evidence())
         self.runbook.deadlines[1]=t
         with self.assertRaises(ValueError):
             self.runbook.execute()

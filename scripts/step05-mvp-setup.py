@@ -1,4 +1,4 @@
-"""Owner WSL only. One attempt, private write-ahead journal, recovery on re-entry."""
+"""Owner WSL only. Missing-only after 7667839979, one attempt, private write-ahead journal, recovery on re-entry."""
 import datetime as dt
 import fcntl
 import hashlib
@@ -119,6 +119,84 @@ def save(path, data):
         os.fsync(f.fileno())
 
 
+ORIGINAL='f9ed19b4081236b03d4ea45d6917f4036f849c9ec7c5a28de9ced22c4a8e36b3'
+IGM='roles/compute.instanceGroupManagerServiceAgent'
+GOOGLE='serviceAccount:'+N+'@cloudservices.gserviceaccount.com'
+# https://docs.cloud.google.com/iam/docs/service-agents
+PAIRS={IGM:GOOGLE}
+for role,agent in [('compute','compute-system'),('run','serverless-robot-prod'),
+                   ('firestore','gcp-sa-firestore'),('identitytoolkit','gcp-sa-identitytoolkit'),
+                   ('cloudkms','gcp-sa-cloudkms')]:
+    PAIRS['roles/'+role+'.serviceAgent']='serviceAccount:service-'+N+'@'+agent+'.iam.gserviceaccount.com'
+
+
+def classify(policy,actor):
+    pairs=[]
+    invalid=False
+    for binding in policy['bindings']:
+        role=binding['role']
+        members=binding['members']
+        invalid |= 'condition' in binding or not members
+        for member in members:
+            known=(role=='roles/owner' and member=='user:'+actor) or (role in PAIRS and PAIRS[role]==member)
+            invalid |= not known
+            print('PRIVATE',role,member,'MATCH' if known and 'condition' not in binding else 'HOLD')
+            pairs.append((role,member))
+    print('IAM_SUMMARY',len(pairs),'pairs, recognized provider roles',
+          sorted(role for role,member in pairs if PAIRS.get(role)==member),
+          'unmatched or conditional',invalid)
+    require(not invalid and len(set(pairs))==len(pairs) and ('roles/owner','user:'+actor) in pairs)
+    return sorted([list(pair) for pair in pairs])
+
+
+def checkpoint(folder,record):
+    used={}
+    def read(name):
+        path=folder/name
+        require(path.is_file() and not path.is_symlink())
+        data=path.read_bytes()
+        used[name]=hashlib.sha256(data).hexdigest()
+        return json.loads(data)
+    old=read('consent.json')
+    expected=plan(record,dt.datetime.fromisoformat(old['utc'][0]),Decimal(old['rate']))
+    expected['script']=ORIGINAL
+    require(old==expected)
+    approval=read('approval.json')
+    require(approval['sha256']==digest(old) and approval['phrase']=='APPROVE 1-3 AND RECOVERY '+digest(old)[:16])
+    link,enable,*remaining=old['requests']
+    require(read('link.intent')==link and read('enable.intent')==enable)
+    verify(link,read('link.verified'))
+    require(read('alert.json')['name']==old['alert'])
+    op=read('enable.verified')
+    require(op.get('done') is True and 'error' not in op and op['name']==read('enable.response')['name'])
+    for service in enable['body']['serviceIds']:
+        require(read(service+'.state')==dict(state='ENABLED',name='projects/'+N+'/services/'+service))
+    require(not any((folder/(r['name']+suffix)).exists() for r in remaining
+                    for suffix in ('.intent','.response','.verified')) and not (folder/'completed').exists())
+    policy=read('api-agents.json')
+    print('Private API policy',used['api-agents.json'],'bindings',len(policy['bindings']))
+    pairs=classify(policy,record['operator'])
+    require([IGM,GOOGLE] in pairs)
+    print('Retained provider pairs',len(pairs)-1,'matched. Effective access remains gated.')
+    if not (folder/'unlinked').is_file():
+        print('HOLD missing original UNLINK_VERIFIED. Finish original guarded recovery first.')
+        raise ValueError()
+    require(read('unlink.intent')==old['unlink'])
+    result=read('unlinked')
+    require(result.get('projectId')==P and not result.get('billingAccountName')
+            and result.get('billingEnabled',False) is False)
+    return dict(checkpoint=7667839979,prior=digest(old),journal=digest(used),pairs=pairs,
+                recovery=used['unlinked'],priorRate=old['rate'])
+
+
+def continuation(record,t,rate,evidence):
+    packet=plan(record,t,rate)
+    packet['requests']=[r for r in packet['requests'] if r['name']!='enable']
+    packet['alert']='Step05-7667839979'
+    packet['retained']=evidence
+    return packet
+
+
 class Run:
     def __init__(self, session, folder, packet):
         self.session,self.folder,self.packet=session,folder,packet
@@ -160,28 +238,19 @@ class Run:
         require(self.deadlines[0]<=now()<self.deadlines[n]-dt.timedelta(seconds=30))
 
     def agents(self,tag):
+        self.label=tag
         policy=self.call(m['CRM']+':getIamPolicy','POST',{'options':{'requestedPolicyVersion':3}})
         save(self.folder/(tag+'.json'),policy)
-        owner='user:'+self.packet['actor']
-        owners=[]
-        expected={'compute':'compute','serverless-robot-prod':'run','gcp-sa-firestore':'firestore',
-                  'gcp-sa-identitytoolkit':'identitytoolkit','gcp-sa-cloudkms':'cloudkms',
-                  'gcp-sa-secretmanager':'secretmanager'}
-        permitted={('roles/'+role+'.serviceAgent','serviceAccount:service-'+N+'@'+agent+'.iam.gserviceaccount.com')
-                   for agent,role in expected.items()}
-        for b in policy['bindings']:
-            require('condition' not in b)
-            for member in b['members']:
-                if b['role']=='roles/owner':
-                    owners.append(member)
-                else:
-                    print('Review',b['role'],member)
-                    require((b['role'],member) in permitted)
-        require(owners==[owner])
-        print('Direct IAM reviewed against exact agent pairs. Effective isolation remains gated.')
+        pairs=classify(policy,self.packet['actor'])
+        require(pairs==self.packet['retained']['pairs'])
+        print('Direct pairs matched. Effective isolation remains gated.')
 
     def execute(self):
         p=self.packet
+        require('retained' in p and not any(row['url'].startswith(SU) or row['name']=='enable'
+                                            for row in p['requests']))
+        self.gate(1)
+        self.agents('before-relink')
         for row in p['requests']:
             name,n=row['name'],row['phase']
             self.label=name
@@ -192,6 +261,7 @@ class Run:
                 require(not before.get('billingAccountName') and not before.get('billingEnabled'))
                 save(self.folder/'before.json',before)
             elif name=='network':
+                self.agents('before-network')
                 require(input('No unexpected access, gross costs below stop, coverage intact? Type VERIFIED: ')=='VERIFIED')
             if name!='link' and row['read']:
                 self.call(row['read'],absent=True)
@@ -210,12 +280,7 @@ class Run:
                 print('Verify saved scope, thresholds, recipient and manual monitoring. No API enablement.')
                 require(input('Type ALERT VERIFIED after readback: ')=='ALERT VERIFIED')
                 save(self.folder/'alert.json',dict(name=p['alert'],verified=now().isoformat()))
-            if name=='enable':
-                for service in row['body']['serviceIds']:
-                    state=self.call(SU+'projects/'+N+'/services/'+service)
-                    require(state['state']=='ENABLED')
-                    save(self.folder/(service+'.state'),dict(name=state['name'],state=state['state']))
-                self.agents('api-agents')
+                self.agents('after-relink')
             if name=='network':
                 networks=self.call(NET+'/global/networks')
                 require(not networks.get('nextPageToken'))
@@ -275,32 +340,40 @@ def main():
     require(hashlib.sha256(data).hexdigest()==PIN)
     record=json.loads(data)
     require(not record['unbound'] and record['phase1Review']=='READY_FOR_PRIVATE_REVIEW')
+    prior=paths[0].parent/'setup'
+    folder=prior/'continue-7667839979'
+    if not folder.exists():
+        evidence=checkpoint(prior,record)
     account,session=m['sdk'](sys.argv[1])
     require(account==record['operator'])
-    folder=paths[0].parent/'setup'
     if folder.exists():
         packet=json.loads((folder/'consent.json').read_bytes())
         require(packet['receipt']==PIN and packet['script']==sha(HERE))
-        require(packet==plan(record,dt.datetime.fromisoformat(packet['utc'][0]),Decimal(packet['rate'])))
+        require(packet==continuation(record,dt.datetime.fromisoformat(packet['utc'][0]),
+                                     Decimal(packet['rate']),packet['retained']))
         print('Existing attempt. Recovery only. Never run concurrently.')
         require(input('Confirm first process stopped. Type RECOVER: ')=='RECOVER')
         Run(session,folder,packet).recover()
         return
     require(sha(HERE.parent/'gcrane')==TOOL)
     print('Verified local copy tool',HERE.parent/'gcrane')
-    rate=Decimal(input('Conservative INR per USD at or below verified billing conversion: '))
-    packet=plan(record,now().replace(microsecond=0),rate)
+    print('Confirm original alert removed, prior charges included, recovery settled, same trial and conversion.')
+    print('Review all printed agent pairs together. No untrusted IAM writers, delegated selectors,')
+    print('VM/MIG/template or workload controllers, impersonation, key or token paths.')
+    print('Unknowns stop. No acceptance of effective access, no population or runtime access.')
+    require(input('If verified for empty setup only, type RECOVERED AND REVIEWED: ')=='RECOVERED AND REVIEWED')
+    packet=continuation(record,now().replace(microsecond=0),Decimal(evidence['priorRate']),evidence)
     print(json.dumps(packet,indent=2))
     print('UTC entries = start, P1/P2/P3 deadlines, setup settlement target. Advance on verified success only.')
     print('Yasmin Parmar only. USD 6 alert, 12 manual stop, 15 ceiling including 3 recovery. No paid upgrade.')
     print('Confirm exclusive control, recovery now, no drift, issuer and private runner feasibility,')
     print('manual cost watch through release or recovery, empty persistent Auth/DB/KMS and residual charges,')
-    print('API enablement can add a default network, provider agents or automatic Editor grants.')
+    print('Relink after verified unlink. API batch omitted. Any changed IAM pair stops execution.')
     print('Any unexpected authority freezes setup for review. No acceptance or automatic IAM correction.')
     print('No workload grants, releases, signing or activation. Immediate recovery through recoveryExpiry, setup settlement by T+240 minutes.')
     print('Console alert only',packet['alert'],'monthly project gross INR',packet['grossINR'][1],
           '50% and 100% actual, no credits, owner email. Remove only this attempt alert on rollback.')
-    phrase='APPROVE 1-3 AND RECOVERY '+digest(packet)[:16]
+    phrase='APPROVE REMAINDER 7667839979 AND RECOVERY '+digest(packet)[:16]
     require(input('To authorize this exact packet type '+phrase+' : ')==phrase)
     require(now()<dt.datetime.fromisoformat(packet['utc'][0])+dt.timedelta(minutes=10))
     folder.mkdir(mode=0o700)

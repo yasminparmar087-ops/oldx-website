@@ -34,6 +34,23 @@ class Setup(unittest.TestCase):
         with self.assertRaises(ValueError):
             x['window'](m['TRIAL_STOP'])
 
+    def test_subnet_readback(self):
+        row=next(r for r in rows if r['name']=='subnet')
+        body=row['body']
+        url=body['network']
+        alt=url.replace('compute.googleapis.com','www.googleapis.com')
+        for valid in (url,alt):
+            x['verify'](row,dict(body,network=valid))
+        for invalid in (None,alt+'/',alt+'?x',alt+'#fragment',alt+'-other',
+                        alt.replace(x['P'],'oldx-staging'),url.replace('/global/','/regions/asia-south1/'),
+                        alt.replace('www.', 'evil.'),alt.replace('https:', 'http:'),
+                        url.replace('/v1/', '/beta/'),alt.replace('googleapis.com','googleapis.com.evil')):
+            with self.subTest(invalid=invalid),self.assertRaises(ValueError):
+                x['verify'](row,dict(body,network=invalid))
+        for field in ('name','ipCidrRange','privateIpGoogleAccess'):
+            with self.subTest(field=field),self.assertRaises(ValueError):
+                x['verify'](row,{**body,'network':alt,field:None})
+
     def test_success(self):
         calls=[]
         def mock(url,method='GET',body=None,absent=False):

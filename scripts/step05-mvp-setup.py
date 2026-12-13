@@ -90,7 +90,12 @@ def verify(row, obj):
     elif name=='network':
         require(obj['autoCreateSubnetworks'] is False and obj['name']==body['name'])
     elif name=='subnet':
-        require(all(obj.get(k)==v for k,v in body.items()))
+        # Compute v1 returns both API hosts. Keep the entire resource path literal.
+        expected=body['network']
+        require(expected==NET+'/global/networks/oldx-c2-staging-private-vpc')
+        require(obj.get('network') in (expected,expected.replace(
+            'https://compute.googleapis.com/', 'https://www.googleapis.com/', 1)))
+        require(all(obj.get(k)==v for k,v in body.items() if k!='network'))
     elif row['url'].startswith(STORE):
         cfg=obj['iamConfiguration']
         require(str(obj['projectNumber'])==N and obj['location'].lower()==REG and obj['name']==name

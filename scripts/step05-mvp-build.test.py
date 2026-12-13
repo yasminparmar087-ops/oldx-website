@@ -538,21 +538,257 @@ class Dispatch(unittest.TestCase):
         x.grants=r['grant_plan'](x.doc,r['instant'](x.failed['utc']),x.recover_by)[0]['grants']
         return x
 
-    def test_repository_v3_wire_shape(self):
+    def test_repository_writes_forbidden(self):
         x=self.grant_case()
-        desired=p['policy_change'](x.before,x.grants[1]['addOnly'])
-        response=dict(desired,etag='post')
-        x.once=Mock(return_value=response)
-        x.policy=Mock(return_value=response)
-        x.set_policy(1,desired)
-        x.once.assert_called_once_with('grant1',r['AR']+':setIamPolicy',dict(policy=desired),'POST')
-        self.assertEqual(desired['version'],3)
-        self.assertEqual(desired['etag'],'original')
-        self.assertIn('request.time < timestamp',desired['bindings'][0]['condition']['expression'])
-        for invalid in (dict(desired,etag=''),dict(desired,version=1),dict(desired,updateMask='bindings'),
-                        dict(desired,bindings=[dict(desired['bindings'][0],condition={})])):
-            with self.assertRaises(ValueError):
-                r['repository_request'](invalid)
+        x.once=Mock()
+        x.s=Mock()
+        with self.assertRaisesRegex(ValueError,'REPOSITORY_WRITE_FORBIDDEN'):
+            x.set_policy(1,dict(etag='old'))
+        with self.assertRaisesRegex(ValueError,'REPOSITORY_WRITE_FORBIDDEN'):
+            x.api(r['AR']+':setIamPolicy',{})
+        x.s.request.assert_not_called()
+        x.once.assert_not_called()
+
+    def lease(self):
+        x=self.runner
+        x.__class__=r['ProjectLease']
+        x.doc.update(operator='test',setup=[{}, {}, {}])
+        for i,(name,rights) in enumerate([('Step05SourceGet',['storage.objects.get']),
+                ('Step05ImageIO',r['IMAGE_PERMS'].copy()),('Step05BuildLog',['logging.logEntries.create'])]):
+            x.doc['setup'].append(dict(body=dict(role=dict(includedPermissions=rights))))
+            target=[r['STORAGE'],r['AR'],r['CRM']][i]
+            row=x.grants[i]
+            row.update(read=target+':getIamPolicy',write=target+':setIamPolicy',method='POST')
+            row['addOnly']['role']=p['PROJECT']+'/roles/'+name
+            row['addOnly']['condition']['title']=name
+        templates=r['lease_rows'](x.doc)
+        x.doc=dict(x.doc,grants=templates)
+        x.end=start+180*minute
+        x.doc,x.start,x.expiry=r['grant_plan'](x.doc,start,x.end)
+        x.grants=x.doc['grants']
+        x.before=dict(etag='base',bindings=[])
+        return x
+
+    def test_project_lease_scope(self):
+        x=self.lease()
+        before=dict(etag='old',bindings=[dict(role='roles/owner',members=['user:test'])])
+        after=r['paired_policy'](before,x.grants)
+        self.assertEqual(len(before['bindings']),1)
+        self.assertEqual(len(after['bindings']),3)
+        self.assertEqual(x.expiry-x.start,110*minute)
+        self.assertIn('resource.name',x.grants[0]['addOnly']['condition']['expression'])
+        self.assertNotIn('resource.name',x.grants[1]['addOnly']['condition']['expression'])
+        x.grants[1]['addOnly']['condition']['expression']='true'
+        with self.assertRaisesRegex(ValueError,'LEASE_MISMATCH'):
+            r['paired_policy'](before,x.grants)
+        x.doc['setup'][4]['body']['role']['includedPermissions'].append('artifactregistry.repositories.create')
+        with self.assertRaisesRegex(ValueError,'ROLE_BOUNDARY'):
+            r['lease_rows'](x.doc)
+
+    def test_paired_project_write_and_inverse(self):
+        x=self.lease()
+        x.check=Mock()
+        x.actors=[]
+        x.isolation=Mock()
+        baseline=dict(etag='historical',bindings=[dict(role='roles/owner',members=['user:test'])],
+             auditConfigs=[dict(service='iam.googleapis.com',auditLogConfigs=[dict(logType='ADMIN_READ'),dict(logType='DATA_READ')])])
+        x.doc.update(buildPolicy=baseline,priorPolicy=r['digest'](baseline),buildReceipt=r['m']['AUDIT_RECEIPT'],
+                     anticipatedOnly=r['b']['RELEASE'])
+        save(self.out/'project.preimage',baseline)
+        save(self.out/'approval.json',dict(scope=dict(grants=x.grants)))
+        post=dict(r['paired_policy'](baseline,x.grants),etag='post')
+        undo=dict(baseline,etag='undo',version=1)
+        x.api=Mock(side_effect=[baseline,post,post,post,undo,undo])
+        x.grant(2)
+        x.undo(2)
+        writes=[c for c in x.api.call_args_list if c.args[0].endswith(':setIamPolicy')]
+        self.assertEqual(len(writes),2)
+        self.assertEqual(writes[0].args,(r['CRM']+':setIamPolicy',
+            dict(policy=dict(post,etag='historical'),updateMask='bindings,etag')))
+        self.assertEqual(writes[1].args[1]['policy'],dict(baseline,version=3,etag='post'))
+        self.assertFalse((self.out/'grant1.intent').exists())
+        self.assertTrue((self.out/'undo2.verified').exists())
+        self.assertFalse((self.out/'undo1.intent').exists())
+
+    def test_paired_inverse_etag_drift(self):
+        x=self.lease()
+        before=dict(etag='old',bindings=[])
+        post=dict(r['paired_policy'](before,x.grants),etag='post')
+        for name,item in [('before2',before),('grant2.intent',{}),('grant2.response',post),
+                          ('approval.json',dict(scope=dict(grants=x.grants)))]:
+            save(self.out/name,item)
+        x.policy=Mock(return_value=dict(post,etag='changed'))
+        x.set_policy=Mock()
+        with self.assertRaisesRegex(ValueError,'UNDO_ETAG_DRIFT'):
+            x.undo(2)
+        x.set_policy.assert_not_called()
+
+    def test_creator_and_pair_exclusion(self):
+        x=self.lease()
+        self.closure()
+        self.roles[self.ag].append('artifactregistry.repositories.createOnPush')
+        with self.assertRaisesRegex(ValueError,'OTHER_REPOSITORY_CREATOR'):
+            r['creator_gate'](self.policies['project'],self.roles,'test')
+        self.roles[self.ag].pop()
+        pair=[row['addOnly'] for row in x.grants[1:]]
+        self.policies['project']['bindings'].extend(pair)
+        for i,binding in enumerate(pair):
+            self.roles[binding['role']]=x.doc['setup'][4+i]['body']['role']['includedPermissions']
+        result=r['exclusion']('test',self.old,self.policies,self.roles,dict(project=pair))
+        self.assertEqual(len(result['excluded']),9)
+        self.assertEqual(set(result['graph'][p['MEMBER']]['scopes']['project']),
+                         {*r['IMAGE_PERMS'],'logging.logEntries.create'})
+        self.policies['repository']['bindings']=[pair[0]]
+        with self.assertRaisesRegex(ValueError,'BUILDER_ESCAPE'):
+            r['exclusion']('test',self.old,self.policies,self.roles,dict(project=pair))
+
+    def test_all_region_isolation(self):
+        x=self.lease()
+        x.archive=self.out
+        save(self.out/'repo.verified',dict(createTime='one'))
+        repo=dict(name=r['AR_NAMES'][0],createTime='one',format='DOCKER',dockerConfig=dict(immutableTags=True))
+        first=dict(locations=[dict(locationId='asia-south1'),dict(locationId='eu')],nextPageToken='a')
+        second=dict(locations=[dict(locationId='us'),dict(locationId='asia')])
+        for last,expected in [({},True),(dict(nextPageToken='more'),False),(dict(unreachable=['zone']),False),
+                              (dict(repositories=[repo]),False)]:
+            x.api=Mock(side_effect=[first,second,{},dict(repositories=[repo]),{},last])
+            if expected:
+                self.assertEqual(x.all_repositories()['only'],[repo['name'],'one'])
+            else:
+                with self.assertRaises(ValueError):
+                    x.all_repositories()
+        x.api=Mock(return_value=dict(locations=first['locations']))
+        with self.assertRaisesRegex(ValueError,'LOCATION_COVERAGE'):
+            x.all_repositories()
+
+    def test_lease_requires_settlement_and_rebinds_bucket_etag(self):
+        x=self.lease()
+        x.authenticate_grant=Mock()
+        x.billing=x.out/'billing'
+        x.billing.mkdir()
+        with self.assertRaisesRegex(ValueError,'FINISH_GUARDED_UNLINK_FIRST'):
+            x.settled_inputs()
+        x.archive=x.out/'archive'
+        x.archive.mkdir()
+        save(x.archive/'repo.verified',{})
+        x.uid='1'*21
+        x.old=dict(unlink=dict(url='billing'))
+        x.consent=x.out/'handoff.json'
+        x.scope=dict(decisions=[])
+        x.history_hashes={}
+        x.recover_by=r['COPY_LIMIT']
+        utc=(r['COPY_LIMIT']-200*minute).isoformat()
+        save(x.consent,dict(utc=utc))
+        save(x.billing/'unlink.intent',x.old['unlink'])
+        save(x.billing/'unlinked',dict(projectId=p['P']))
+        save(x.out/'closed.json',dict(utc=utc,unlink=r['sha'](x.billing/'unlinked'),
+             buildVerified=False,executionAllowed=False))
+        save(x.out/'grant1.intent',{})
+        save(x.out/'grant1.audit.json',dict(status=dict(code=3,message="Can't set conditional policy on this resource")))
+        save(x.out/'grant1.unchanged.json',dict(utc=utc,audit=r['sha'](x.out/'grant1.audit.json'),
+             record=dict(intent=r['sha'](x.out/'grant1.intent'),policy=r['digest'](x.before))))
+        receipt=r['sha'](x.out/'grant1.unchanged.json')
+        save(x.out/'cleanup.json',dict(reconciliation=receipt))
+        save(x.out/'before0',dict(etag='old',bindings=[]))
+        x.doc['sourcePolicyPin']=r['digest'](r['read'](x.out/'before0'))
+        for suffix in ('verified','response'):
+            save(x.out/('undo0.'+suffix),dict(etag='fresh',bindings=[]))
+        x.restored=[]
+        for i,grant in enumerate(x.grants):
+            name=grant['addOnly']['role']
+            x.doc['setup'][3+i]['body']['roleId']=name.split('/')[-1]
+            role=dict(x.doc['setup'][3+i]['body']['role'],name=name,stage='GA',etag='active')
+            x.restored.append(role)
+            key='restore'+str(i)+'-delete'
+            save(x.out/(key+'.intent'),dict(url='https://iam.googleapis.com/v1/'+name+'?etag=active',
+                utc=utc,body=None,method='DELETE'))
+            save(x.out/(key+'.response'),dict(role,deleted=True,etag='retired'))
+        with patch.dict(x.settled_inputs.__globals__,UNCHANGED_RECEIPT=receipt,now=lambda:r['COPY_LIMIT']+minute):
+            x.settled_inputs()
+        self.assertEqual(x.doc['sourcePolicyPin'],r['digest'](r['read'](x.out/'undo0.verified')))
+        self.assertEqual(x.grants[1]['write'],x.grants[2]['write'])
+        self.assertTrue(all(role['etag']=='retired' for role in x.saved_roles))
+
+    def lease_ready(self):
+        x=self.lease()
+        x.check=Mock()
+        x.archive=x.out/'old'
+        x.previous=x.archive/'previous'
+        x.previous.mkdir(parents=True)
+        x.uid='1'*21
+        x.created=dict(uniqueId=x.uid)
+        x.doc['operator']='owner'
+        x.scope={}
+        x.prior=dict(start=start.isoformat(),grants=x.grants,apis=[],enable=None,copy=None)
+        x.saved_roles=[dict(name=row['addOnly']['role'],etag='retired') for row in x.grants]
+        x.history_hashes=dict(test='inputs')
+        x.recover_by=x.end+120*minute
+        for name in ('base-manifest.json','before1','copy.reconciled.json','handoff.json'):
+            save(x.archive/name,{})
+        save(x.archive/'builder.response',x.created)
+        for name in ('undo0.verified','handoff.json'):
+            save(x.previous/name,{})
+        save(x.out/'access-enabled.json',dict(policyHashes=dict(project=r['digest']({}))))
+        save(x.out/'isolation-review.json',dict(inventory={}))
+        x.project=Mock(return_value={})
+        x.destination=Mock()
+        x.pre_restore=Mock()
+        x.isolation=Mock()
+        x.restore_build=Mock()
+        save(x.out/'provider.json',{})
+        return x
+
+    def test_owner_can_decline_project_lease(self):
+        x=self.lease_ready()
+        with patch('builtins.input',side_effect=['85 1 20 255','CONTINUE AND RECOVER']):
+            x.remaining_build()
+        x.restore_build.assert_not_called()
+        self.assertFalse((x.out/'handoff.json').exists())
+        scope=r['read'](x.out/'review.json')
+        self.assertTrue(scope['projectWide'])
+        self.assertEqual(scope['projectPermissions'],r['IMAGE_PERMS'])
+        self.assertEqual(scope['setup'],[])
+        self.assertIsNone(scope['copy'])
+
+    def test_fresh_lease_consent_and_recovery_only(self):
+        x=self.lease_ready()
+        def approve(prompt):
+            if 'INR rate' in prompt: return '85 1 20 255'
+            return 'APPROVE PROJECT IMAGEIO AND RECOVER '+r['digest'](r['read'](x.out/'review.json'))[:20]
+        with patch.dict(x.remaining_build.__globals__,now=lambda:start+minute),patch('builtins.input',approve):
+            x.remaining_build()
+        x.restore_build.assert_called_once()
+        x.recover=Mock()
+        with patch('builtins.input',return_value='RECOVER'):
+            x.recovery_only()
+        x.recover.assert_called_once()
+        x.restore_build.assert_called_once()
+        self.assertFalse(x.forward)
+        (x.out/'project.preimage').write_text('{"etag":"other"}')
+        with self.assertRaisesRegex(ValueError,'LEASE_RECOVERY_SCOPE'):
+            x.recovery_only()
+
+    def test_paired_revoke_failure_blocks_both_role_retirements(self):
+        x=self.lease()
+        x.check=Mock()
+        x.undo=Mock(side_effect=lambda i: (_ for _ in ()).throw(ValueError('DRIFT')) if i==2 else None)
+        x.retire_role=Mock()
+        x.close_billing=Mock()
+        with self.assertRaisesRegex(ValueError,'RECOVERY_PENDING'):
+            x.recover()
+        self.assertEqual([c.args for c in x.undo.call_args_list],[(2,),(0,)])
+        x.retire_role.assert_called_once_with(0)
+        x.close_billing.assert_not_called()
+
+    def test_creator_activity_halts(self):
+        x=self.lease()
+        x.failed=dict(utc=start.isoformat())
+        x.all_repositories=Mock(return_value=dict(only=['repo','time']))
+        x.policy=Mock(return_value=x.before)
+        x.api=Mock(return_value={'entries':[{}]})
+        with self.assertRaisesRegex(ValueError,'REPOSITORY_ACTIVITY'):
+            x.isolation('review')
+        self.assertFalse((self.out/'isolation-review.json').exists())
 
     def test_grant_audit_redaction_and_conflict(self):
         x=self.grant_case()

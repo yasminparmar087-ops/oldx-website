@@ -67,17 +67,54 @@ def safe_status(status):
                         for v in d.get('fieldViolations',[]) if isinstance(v,dict)][:4])
 
 
-def repository_request(policy):
-    # Artifact Registry v1 accepts the full policy, with no CRM updateMask.
-    need(policy.get('version')==3 and policy.get('etag') and
-         set(policy)<={'version','etag','bindings','auditConfigs'},'REPOSITORY_POLICY_FIELDS')
-    for row in policy.get('bindings',[]):
-        if p['MEMBER'] in row['members']:
-            need(row['role']==p['PROJECT']+'/roles/Step05ImageIO' and row['members']==[p['MEMBER']]
-                 and row.get('condition',{}).get('title')=='Step05ImageIO' and
-                 re.fullmatch(r'request.time >= timestamp\("[0-9T:Z-]+"\) && request.time < timestamp\("[0-9T:Z-]+"\)',
-                              row['condition'].get('expression','')),'REPOSITORY_GRANT_SCOPE')
-    return dict(policy=policy)
+UNCHANGED_RECEIPT='796db990200f936cd2cdfec26723439f51317889f8d129653dd40ced6ef08565'
+IMAGE_PERMS=['artifactregistry.repositories.downloadArtifacts','artifactregistry.repositories.uploadArtifacts']
+CREATORS={'artifactregistry.repositories.create','artifactregistry.repositories.createOnPush'}
+
+
+def lease_rows(doc):
+    rows=deepcopy(doc['grants'])
+    need(len(rows)==3 and rows[2]['write']==CRM+':setIamPolicy' and rows[2]['method']=='POST'
+         and rows[2]['read']==CRM+':getIamPolicy' and rows[1]['read']==AR+':getIamPolicy','PROJECT_TARGET')
+    for i,(name,perms) in enumerate([('Step05SourceGet',['storage.objects.get']),
+                                    ('Step05ImageIO',IMAGE_PERMS),('Step05BuildLog',['logging.logEntries.create'])]):
+        binding=rows[i]['addOnly']
+        need(binding['role']==p['PROJECT']+'/roles/'+name and binding['members']==[p['MEMBER']]
+             and binding['condition']['title']==name and
+             sorted(doc['setup'][3+i]['body']['role']['includedPermissions'])==perms,'ROLE_BOUNDARY')
+    # Keep the repository GET exclusively for unchanged-policy evidence.
+    rows[1].update(write=rows[2]['write'],method='POST',combinedWith=2,
+                   reverse='Remove both project additions in one guarded inverse')
+    return rows
+
+
+def paired_policy(before,rows):
+    image,log=[row['addOnly'] for row in rows[1:]]
+    for row,name in ((image,'Step05ImageIO'),(log,'Step05BuildLog')):
+        need(row['role']==p['PROJECT']+'/roles/'+name and row['members']==[p['MEMBER']]
+             and row['condition']['title']==name and rows[1]['write']==rows[2]['write']==CRM+':setIamPolicy',
+             'PROJECT_LEASE_SCOPE')
+    expr=image['condition']['expression']
+    need(expr==log['condition']['expression'],'LEASE_MISMATCH')
+    match=re.fullmatch(r'request\.time >= timestamp\("([0-9T:-]+Z)"\) && request\.time < timestamp\("([0-9T:-]+Z)"\)',expr)
+    need(match and 0<(instant(match[2])-instant(match[1])).total_seconds()<=6600,'TIME_ONLY')
+    need(not any(row['role'] in (image['role'],log['role']) for row in before['bindings']),'ROLE_ALREADY_BOUND')
+    desired=p['policy_change'](before,log)
+    desired['bindings'].append(image)
+    return desired
+
+
+def lease_project_gate(doc,live,agents):
+    image=doc['grants'][1]['addOnly']
+    need(live['bindings'].count(image)==1,'IMAGE_LEASE_DRIFT')
+    without=dict(live,bindings=[b for b in live['bindings'] if b!=image])
+    m['project_gate'](doc,without,agents,True)
+
+
+def creator_gate(project,roles,operator):
+    for binding in project['bindings']:
+        if CREATORS.intersection(roles[binding['role']]):
+            need(binding==dict(role='roles/owner',members=['user:'+operator]),'OTHER_REPOSITORY_CREATOR')
 
 
 def unchanged(before,live):
@@ -314,7 +351,8 @@ def exclusion(operator,subjects,policies,roles,grants):
                     rights.setdefault(member,{}).setdefault(resource,set()).update(permissions)
                     continue
                 if member==builder:
-                    need(row==grants.get(resource),'BUILDER_ESCAPE')
+                    allowed=grants.get(resource)
+                    need(row in allowed if isinstance(allowed,list) else row==allowed,'BUILDER_ESCAPE')
                 elif resource=='project':
                     need('condition' not in row and
                          (member==owner if role=='roles/owner' else member==trusted.get(role)),'UNKNOWN_CONTROLLER')
@@ -356,6 +394,7 @@ def exclusion(operator,subjects,policies,roles,grants):
 
 
 class Runner:
+    paired=False
     role_prefix='role'
     builder_action='builder'
 
@@ -397,6 +436,7 @@ class Runner:
     def api(self,url,body=None,*,method=None,absent=False,raw=False):
         self.check(30)
         method=method or ('GET' if body is None else 'POST')
+        need(not (url.startswith(AR_ROOT) and ':setIamPolicy' in url),'REPOSITORY_WRITE_FORBIDDEN')
         kwargs={'allow_redirects':False,'timeout':25}
         if isinstance(body,bytes):
             kwargs.update(data=body,headers={'Content-Type':'application/gzip'})
@@ -406,9 +446,9 @@ class Runner:
         if absent:
             need(r.status_code==404,'NOT_PROVEN_ABSENT')
             return
-        if url==AR+':setIamPolicy' and r.status_code not in (200,201,204):
+        if url==CRM+':setIamPolicy' and r.status_code not in (200,201,204):
             try:
-                print('REPOSITORY_IAM_ERROR',json.dumps(safe_status(r.json()['error'])),flush=True)
+                print('PROJECT_IAM_ERROR',json.dumps(safe_status(r.json()['error'])),flush=True)
             except (ValueError,KeyError,TypeError,AttributeError):
                 pass
         need(r.status_code in (200,201,204),'HTTP_'+str(r.status_code))
@@ -458,7 +498,10 @@ class Runner:
              'DEFAULT_BUILDER_GRANT')
         actors=sorted({r['role'] for r in live.get('bindings',[]) if r['role'] in b['RELEASE']})
         need(set(self.actors)<=set(actors) and (allow_agents or not actors),'AGENT_DRIFT')
-        m['project_gate'](self.doc,live,actors,logs)
+        if logs and self.paired:
+            lease_project_gate(self.doc,live,actors)
+        else:
+            m['project_gate'](self.doc,live,actors,logs)
         self.actors=actors
         return live
 
@@ -473,9 +516,7 @@ class Runner:
     def set_policy(self,index,policy,undo=False):
         row=self.grants[index]
         body={k:policy[k] for k in ('version','etag','bindings')} if index==0 else dict(policy=policy)
-        if index==1:
-            need(row['write']==AR+':setIamPolicy' and row['method']=='POST','REPOSITORY_TARGET')
-            body=repository_request(policy)
+        need(index in (0,2),'REPOSITORY_WRITE_FORBIDDEN')
         if index==2:
             body['updateMask']='bindings,etag'
         label=('undo' if undo else 'grant')+str(index)
@@ -578,8 +619,9 @@ class Runner:
         for i,name in enumerate(('source','repository') if created else ('source',)):
             live=self.policy(i)
             before=read(self.out/('before'+str(i))) if created else live
-            m['resource_gate'](self.doc,name,before,live,granted)
-            if granted:
+            changed=granted and not (self.paired and i==1)
+            m['resource_gate'](self.doc,name,before,live,changed)
+            if changed:
                 need(normalized(live)==normalized(read(self.out/('grant'+str(i)+'.verified'))),'GRANT_DRIFT')
             policies[name]=live
         # Expand each predefined role once per attempt, and refresh at dispatch.
@@ -605,6 +647,10 @@ class Runner:
                 need(expanded[binding['role']]==sorted(self.doc['setup'][3+i]['body']['role']['includedPermissions']),
                      'CUSTOM_ROLE_DRIFT')
                 additions[name]=binding
+        if self.paired:
+            creator_gate(project,expanded,self.doc['operator'])
+            if granted:
+                additions['project']=[additions.pop('repository'),additions['project']]
         result=exclusion(self.doc['operator'],old,policies,expanded,additions)
         if label=='initial':
             baseline=b['baseline'](self.doc['operator'])+[m['phase']['v']['MANAGEMENT'],
@@ -741,6 +787,15 @@ class Runner:
         return p['build_request'](self.release,generation,raw),generation
 
     def grant(self,index):
+        need(index in (0,2),'REPOSITORY_WRITE_FORBIDDEN')
+        if index==2 and self.paired:
+            self.isolation('grant')
+            before=self.project()
+            need(normalized(before)==normalized(read(self.out/'project.preimage')),'PROJECT_PREIMAGE_DRIFT')
+            save(self.out/'before2',before)
+            live=self.set_policy(2,paired_policy(before,self.grants))
+            lease_project_gate(self.doc,live,self.actors)
+            return
         if index==2:
             before=self.project()
             save(self.out/'before2',before)
@@ -765,6 +820,9 @@ class Runner:
         prior=self.access
         final=self.admit('dispatch',project,created,True)
         self.inventory({self.release['base']})
+        if self.paired:
+            self.isolation('dispatch')
+            need(normalized(self.project(logs=True))==normalized(project),'PROJECT_DRIFT')
         self.check(120*60)
         dispatch=now()
         need(dispatch+95*MIN<self.expiry,'LEASE_TOO_SHORT')
@@ -783,6 +841,12 @@ class Runner:
         self.stage='build'
         print('Single build acknowledged. Keep monitoring. Ctrl-C or STOP file cancels.',flush=True)
         def terminal():
+            if self.paired and time.monotonic()>=self.next_check:
+                try:
+                    self.isolation('monitor')
+                    need(normalized(self.project(logs=True))==normalized(project),'PROJECT_DRIFT')
+                except ValueError as error:
+                    raise ValueError('LEASE_MONITOR_'+reason(error)) from error
             need(now()+2*MIN<self.expiry,'LEASE_LIMIT')
             result=self.api(BUILD+'/'+job)
             need(result['id']==job and result['projectId']==P,'WRONG_JOB')
@@ -826,6 +890,7 @@ class Runner:
     def start_build(self):
         self.stage='admission'
         need(self.forward,'RECOVERY_ONLY')
+        need(self.paired,'RETIRED_BUILD_PATH')
         self.check(120*60)
         need(self.access==self.scope['delta']==sha(self.out/'release-delta.json') and
              self.consent==self.out/'handoff.json' and read(self.consent)['scope']==self.scope,'ADMISSION_CHANGED')
@@ -848,15 +913,20 @@ class Runner:
                    access=self.access,ownerConsent=sha(self.consent),grantStart=self.start.isoformat(),
                    grantExpiry=self.expiry.isoformat(),grants=self.grants,uid=created['uniqueId'])
         consent=read(self.consent)
-        need(consent['scope']==self.scope and consent['phrase']=='CONTINUE AND RECOVER '+digest(self.scope)[:20],
+        phrase='APPROVE PROJECT IMAGEIO AND RECOVER ' if self.paired else 'CONTINUE AND RECOVER '
+        need(consent['scope']==self.scope and consent['phrase']==phrase+digest(self.scope)[:20],
              'CONSENT_DRIFT')
         save(self.out/'approval.json',dict(scope=scope))
-        for i in range(3):
+        need(self.paired,'RETIRED_BUILD_PATH')
+        for i in (0,2):
             self.grant(i)
         # Allow propagation, then recheck all readbacks and selectors before claiming intent.
         time.sleep(120)
         result=self.submit(request,generation,created)
         self.revoke()
+        if self.paired:
+            self.isolation('after-revoke')
+            self.project()
         self.evidence(result)
 
     def cleanup_part(self,label,fn):
@@ -883,7 +953,8 @@ class Runner:
                  and approval['grants']==leased['grants'],'RECOVERY_GRANT_SCOPE')
         grant=approval['grants'][i]
         need(grant['addOnly']['members']==[p['MEMBER']],'UNDO_MEMBER')
-        desired=p['policy_change'](original,grant['addOnly'])
+        desired=(paired_policy(original,approval['grants']) if self.paired and i==2 else
+                 p['policy_change'](original,grant['addOnly']))
         if not (self.out/(key+'.response')).exists():
             raise ValueError('UNACKNOWLEDGED_GRANT')
         post=read(self.out/(key+'.response'))
@@ -898,7 +969,7 @@ class Runner:
         self.set_policy(i,dict(original,etag=live['etag'],version=3,bindings=original.get('bindings',[])),True)
 
     def revoke(self):
-        for i in (2,1,0):
+        for i in ((2,0) if self.paired else (2,1,0)):
             self.cleanup_part('revoke'+str(i),lambda:self.undo(i))
         if self.forward:
             need(not self.pending,'REVOKE_PENDING')
@@ -983,7 +1054,7 @@ class Runner:
         if 'build' not in self.pending:
             self.cleanup_part('source',self.remove_source)
         for i in range(3):
-            if 'revoke'+str(i) not in self.pending:
+            if 'revoke'+str(2 if self.paired and i==1 else i) not in self.pending:
                 self.cleanup_part('role'+str(i),lambda:self.retire_role(i))
         for key in ('apis','repo','copy'):
             if (self.out/(key+'.intent')).exists() and not (self.out/(key+'.verified')).exists():
@@ -1371,7 +1442,10 @@ class SettledRunner(Runner):
     def restart(self):
         parent=self.out
         self.history_hashes=self.history()
-        self.out=self.private/(NAME+'-7677479676')
+        self.restart_billing(parent,self.private/(NAME+'-7677479676'))
+
+    def restart_billing(self,parent,directory):
+        self.out=directory
         self.billing=self.out/'billing'
         self.consent=self.out/'consent.json'
         need(not self.out.is_symlink() and not self.billing.is_symlink(),'JOURNAL_PATH')
@@ -1392,7 +1466,11 @@ class SettledRunner(Runner):
         self.end=None
         self.unlinked()
         before=self.api(CRM+':getIamPolicy',m['POLICY'])
-        if LEGACY_ROW in before.get('bindings',[]):
+        if self.paired:
+            agents=sorted({row['role'] for row in before['bindings'] if row['role'] in b['RELEASE']})
+            need('roles/cloudbuild.serviceAgent' in agents,'AGENT_DRIFT')
+            m['project_gate'](self.doc,before,agents)
+        elif LEGACY_ROW in before.get('bindings',[]):
             legacy_change(self.doc,before)
         else:
             m['project_gate'](self.doc,before,['roles/cloudbuild.serviceAgent'])
@@ -1428,6 +1506,9 @@ class SettledRunner(Runner):
             self.check(125*60)
             state=self.api(b['SU']+'projects/'+N+'/services/'+SERVICE+'?fields=name,state')
             api_result(read(self.out/'apis.verified')['operation'],state)
+            if self.paired:
+                self.remaining_build()
+                return
             live=self.api(CRM+':getIamPolicy',m['POLICY'])
             if LEGACY_ROW in live['bindings']:
                 legacy_change(self.doc,live)
@@ -1481,7 +1562,8 @@ class CopyRunner(SettledRunner):
         need(scope==dict(self.continuation(scope['cost']),script=SETTLED_SCRIPT) and
              saved['phrase']=='CONTINUE AND RECOVER '+digest(scope)[:20] and
              instant(scope['start'])<=instant(saved['utc'])<self.end,'COPY_HANDOFF')
-        self.check(90)
+        if not self.paired:
+            self.check(90)
         self.prior=scope
         self.archive=self.out
         self.next=self.archive/'remaining-7677859460'
@@ -1657,6 +1739,8 @@ class CopyRunner(SettledRunner):
         need(not (self.billing/'unlink.intent').exists() and not (self.billing/'unlinked').exists(),'BILLING_CHANGED')
         self.destination()
         self.pre_restore()
+        if self.paired:
+            self.isolation('restore')
         for i,step in enumerate(self.scope['restore']):
             role=self.once('restore'+str(i),step['url'],step['body'])
             self.role_shape(i,role,False)
@@ -1855,18 +1939,183 @@ class GrantRecovery(CopyRunner):
         self.close_billing()
 
 
+class ProjectLease(GrantRecovery):
+    """Only the settled 7678124405 attempt can feed this one-shot continuation."""
+    paired=True
+
+    def settled_inputs(self):
+        self.authenticate_grant()
+        self.previous=self.out
+        need((self.previous/'closed.json').is_file() and (self.billing/'unlinked').is_file(),
+             'FINISH_GUARDED_UNLINK_FIRST')
+        closed=read(self.previous/'closed.json')
+        state=read(self.billing/'unlinked')
+        evidence=read(self.previous/'grant1.unchanged.json')
+        audit=read(self.previous/'grant1.audit.json')
+        need(sha(self.previous/'grant1.unchanged.json')==UNCHANGED_RECEIPT and
+             evidence['audit']==sha(self.previous/'grant1.audit.json') and
+             audit['status']['code']==3 and "Can't set conditional policy on this resource" in audit['status']['message']
+             and evidence['record']['intent']==sha(self.previous/'grant1.intent')
+             and evidence['record']['policy']==digest(self.before)
+             and read(self.previous/'cleanup.json')['reconciliation']==UNCHANGED_RECEIPT,'GRANT1_HISTORY')
+        need(read(self.billing/'unlink.intent')==self.old['unlink'] and
+             state.get('projectId')==P and not state.get('billingEnabled') and not state.get('billingAccountName')
+             and closed==dict(utc=closed['utc'],unlink=sha(self.billing/'unlinked'),buildVerified=False,executionAllowed=False)
+             and instant(evidence['utc'])<=instant(closed['utc'])<=min(now(),COPY_LIMIT),'PRIOR_SETTLEMENT')
+        self.saved_roles=[]
+        for i,role in enumerate(self.restored):
+            key='restore'+str(i)+'-delete'
+            self.check_intent(key,'https://iam.googleapis.com/v1/'+role['name']+'?etag='+quote(role['etag'],safe=''),
+                              'DELETE',None)
+            retired=read(self.previous/(key+'.response'))
+            self.role_shape(i,retired,True)
+            self.saved_roles.append(retired)
+        # Undo changed the bucket ETag. Only the authenticated prior inverse is eligible.
+        original=read(self.previous/'before0')
+        source=read(self.previous/'undo0.verified')
+        need(digest(original)==self.doc['sourcePolicyPin'] and source.get('etag') and
+             source==read(self.previous/'undo0.response') and
+             normalized(dict(source,version=3,etag=original['etag']))==normalized(dict(original,version=3)),
+             'BUCKET_INVERSE')
+        self.grants=lease_rows(self.doc)
+        self.doc=dict(self.doc,sourcePolicyPin=digest(source),grants=self.grants)
+        self.history_hashes=dict(self.history_hashes,closedGrant=sha(self.previous/'closed.json'),
+                unchanged=UNCHANGED_RECEIPT,sourcePolicy=digest(source),priorConsent=sha(self.consent),
+                roles=digest(self.saved_roles),repository=sha(self.archive/'repo.verified'),uid=self.uid)
+        self.prior=dict(self.scope,grants=self.grants,checkpoint=7678288722,priorConsent=sha(self.consent),
+                        decisions=self.scope['decisions']+[7677859460,7678124405,7678288722])
+        self.actors=['roles/cloudbuild.serviceAgent']
+
+    def run_lease(self):
+        self.settled_inputs()
+        self.restart_billing(self.archive,self.private/(NAME+'-7678288722'))
+
+    def all_repositories(self):
+        root=AR_ROOT+p['PROJECT']+'/locations'
+        locations=set()
+        page=''
+        seen=set()
+        while True:
+            need(page not in seen and len(seen)<20,'LOCATION_PAGINATION')
+            seen.add(page)
+            response=self.api(root+'?pageSize=100'+('&pageToken='+quote(page,safe='') if page else ''))
+            need(not response.get('unreachable') and response.get('locations'),'INCOMPLETE_LOCATIONS')
+            for entry in response['locations']:
+                loc=entry['locationId']
+                need(re.fullmatch('[a-z0-9-]+',loc) and loc not in locations,'AMBIGUOUS_LOCATION')
+                locations.add(loc)
+            page=response.get('nextPageToken')
+            if not page:
+                break
+        need({'asia-south1','us','eu','asia'}<=locations,'LOCATION_COVERAGE')
+        found=[]
+        for loc in sorted(locations):
+            result=self.api(root+'/'+loc+'/repositories?pageSize=2')
+            need(not result.get('nextPageToken') and not result.get('unreachable'),'REPOSITORY_COVERAGE')
+            for repo in result.get('repositories',[]):
+                need(not found and loc=='asia-south1' and repo['name'] in AR_NAMES and
+                     repo['format']=='DOCKER' and repo['dockerConfig']['immutableTags'] is True and
+                     repo['createTime']==read(self.archive/'repo.verified')['createTime'],'OTHER_REPOSITORY')
+                found.append([repo['name'],repo['createTime']])
+        need(len(found)==1,'MISSING_REPOSITORY')
+        return dict(locations=sorted(locations),only=found[0])
+
+    def isolation(self,label):
+        inventory=self.all_repositories()
+        unchanged(self.before,self.policy(1))
+        path=self.out/'isolation-review.json'
+        if label!='review':
+            need(inventory==read(path)['inventory'],'REPOSITORY_SET_CHANGED')
+        # Detect creation even if a short-lived repository disappeared between samples.
+        since=self.failed['utc']
+        query=dict(resourceNames=[p['PROJECT']],pageSize=1,filter=(
+            'timestamp >= "'+since+'" AND protoPayload.serviceName="artifactregistry.googleapis.com" '
+            'AND protoPayload.methodName =~ "(CreateRepository|DeleteRepository|CreateOnPush)"'))
+        events=self.api('https://logging.googleapis.com/v2/entries:list',query)
+        need(not events.get('entries') and not events.get('nextPageToken'),'REPOSITORY_ACTIVITY')
+        if label=='monitor':
+            label+='-'+str(time.time_ns())
+        save(self.out/('isolation-'+label+'.json'),dict(inventory=inventory,utc=now().isoformat(),
+             policy=digest(self.before),events=digest(events)))
+        self.next_check=time.monotonic()+120
+
+    def lease_scope(self,cost):
+        base=self.remaining_scope(cost)
+        return dict(base,checkpoint=7678288722,previous=sha(self.previous/'handoff.json'),
+            history=self.history_hashes,projectPolicy=sha(self.out/'project.preimage'),
+            isolation=sha(self.out/'isolation-review.json'),access=sha(self.out/'access-enabled.json'),
+            projectWide=True,projectPermissions=IMAGE_PERMS,repositoryIamWrites=False,
+            projectChange='One ETag-bound ImageIO and BuildLog pair, request.time only, same automatic expiry',
+            freeze='Sole owner, no concurrent creation, workloads, IAM or delegation through recovery',
+            recovery='Remove both exact project bindings together against acknowledged ETag. Retain repository and base.',
+            handoff='Fresh billing and recovery only for this isolated project lease')
+
+    def remaining_build(self):
+        for name in ('base-manifest.json','before1','builder.response'):
+            write_bytes(self.out/name,(self.archive/name).read_bytes())
+        write_bytes(self.out/'before0',(self.previous/'undo0.verified').read_bytes())
+        self.destination()
+        self.pre_restore()
+        self.isolation('review')
+        project=self.project()
+        need(digest(project)==read(self.out/'access-enabled.json')['policyHashes']['project'],'PROJECT_PREIMAGE_DRIFT')
+        save(self.out/'project.preimage',project)
+        print('Project-wide temporary Step05ImageIO on',P,'for UID',self.uid,IMAGE_PERMS)
+        print('Applies to every repository including any newly created during the lease. Only',REPO,'observed.')
+        print('Confirm sole control and freeze repository creation, unrelated workloads, IAM and delegation through recovery.')
+        print('One project write also adds BuildLog. Separate source GET stays object-bound. Maximum 110 minutes.')
+        print('Restore three retired roles, enable existing keyless UID, one new source generation and one four-role build.')
+        print('No API enablement, repository creation, image copy, deployment or base rebuild. Review current risk',p['RISK'])
+        print('Monitor alert, USD12 stop, USD3 reserve, USD15 ceiling. Active end',self.end,'recover by',self.recover_by)
+        cost=input('INR rate, cumulative gross, forecast, reserve or Enter for recovery: ').split()
+        if not cost:
+            return
+        scope=self.lease_scope(cost)
+        save(self.out/'review.json',scope)
+        print('Review exact requests, roles, time rule, evidence and inverses in',self.out/'review.json')
+        phrase='APPROVE PROJECT IMAGEIO AND RECOVER '+digest(scope)[:20]
+        if input('Owner only. Type '+phrase+' or Enter for recovery: ')!=phrase:
+            return
+        self.check(125*60)
+        need(scope==read(self.out/'review.json')==self.lease_scope(cost) and
+             normalized(self.project())==normalized(read(self.out/'project.preimage')),'LEASE_SCOPE_DRIFT')
+        self.scope=scope
+        self.consent=self.out/'handoff.json'
+        save(self.consent,dict(scope=scope,phrase=phrase,utc=now().isoformat()))
+        self.restore_build()
+        print('PROVIDER_SIGNED_BUILD',sha(self.out/'provider.json'))
+
+    def recovery_only(self):
+        self.forward=False
+        self.check(90)
+        self.consent=self.out/'handoff.json'
+        if self.consent.exists():
+            saved=read(self.consent)
+            scope=saved['scope']
+            need(scope==self.lease_scope(scope['cost']) and
+                 saved['phrase']=='APPROVE PROJECT IMAGEIO AND RECOVER '+digest(scope)[:20] and
+                 instant(scope['start'])<=instant(saved['utc'])<self.end and
+                 read(self.out/'builder.response')==self.created,'LEASE_RECOVERY_SCOPE')
+            self.scope=scope
+        else:
+            need(not list(self.out.glob('*.intent')),'UNOWNED_INTENT')
+        need(input('Type RECOVER for owned recovery only: ')=='RECOVER','RECOVERY_ONLY')
+        self.recover()
+
+
 def main():
     os.umask(0o077)
     correct=sys.argv[2:]==['--correct-legacy']
     reconcile=sys.argv[2:]==['--reconcile-copy']
     grant_recovery=sys.argv[2:]==['--recover-grant1']
-    settled=grant_recovery or reconcile or sys.argv[2:]==['--after-unlink']
+    project_lease=sys.argv[2:]==['--project-imageio']
+    settled=project_lease or grant_recovery or reconcile or sys.argv[2:]==['--after-unlink']
     need((len(sys.argv)==2 or correct or settled) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
     root=Path(sys.argv[1]).resolve(strict=True)
     private,old,doc,release=m['existing'](Path.home(),recovering=True)
     out=private/NAME
     need(out.is_dir() and not out.is_symlink(),'ORIGINAL_JOURNAL_REQUIRED')
-    runner=(GrantRecovery if grant_recovery else CopyRunner if reconcile else SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
+    runner=(ProjectLease if project_lease else GrantRecovery if grant_recovery else CopyRunner if reconcile else SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
     with (private/'owner.json').open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if settled:
@@ -1880,6 +2129,9 @@ def main():
         runner.s=session
         with session:
             runner.reconcile_api(saved)
+            if project_lease:
+                runner.run_lease()
+                return
             if grant_recovery:
                 runner.reconcile_grant()
                 return

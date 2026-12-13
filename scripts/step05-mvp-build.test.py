@@ -52,9 +52,10 @@ class Dispatch(unittest.TestCase):
         self.roles[self.ag]=['iam.serviceAccounts.actAs']
         with self.assertRaisesRegex(ValueError,'BUILD_AGENT_TOKEN_PATH'):
             evaluate()
-        self.roles[self.ag].append('cloudbuild.builds.create')
+        self.roles[self.ag].append('resourcemanager.projects.setIamPolicy')
         with self.assertRaisesRegex(ValueError,'OTHER_SUBMITTER'):
             evaluate()
+        self.roles[self.ag].pop()
         self.policies['project']['bindings'][1]['members']=['group:opaque']
         with self.assertRaisesRegex(ValueError,'UNKNOWN_CONTROLLER'):
             evaluate()
@@ -107,10 +108,113 @@ class Dispatch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'SUBJECT_REPLACED'):
             x.admit('upload',self.policies['project'],dict(uniqueId=ids[p['SA']]))
 
+    def expanded_preflight(self,change=None):
+        # Point STEP05_ROLE_RECEIPT at the private initial receipt or the offline
+        # equivalent assembled from Google's role-permissions tables and roles.get.
+        import os
+        if not os.environ.get('STEP05_ROLE_RECEIPT'):
+            self.skipTest('Full expanded role receipt required')
+        roles=r['read'](Path(os.environ['STEP05_ROLE_RECEIPT']))['roles']
+        b,m,x=r['b'],r['m'],self.runner
+        operator='owner@example.invalid'
+        pairs=b['baseline'](operator)+[m['phase']['v']['MANAGEMENT'],m['phase']['v']['a']['RULES'],
+            ['roles/firestore.serviceAgent',b['PAIRS']['roles/firestore.serviceAgent']]]
+        self.assertEqual(len(pairs),9)
+        self.assertTrue(all(len(roles[role])>=4 for role in [k for k,_ in pairs]+list(b['RELEASE'])))
+        self.assertGreater(len(roles['roles/owner']),10000)
+        if change:
+            change(roles)
+        project=dict(etag='post',bindings=[dict(role=k,members=[v]) for k,v in pairs],
+            auditConfigs=[dict(service='iam.googleapis.com',auditLogConfigs=[
+                dict(logType='DATA_READ'),dict(logType='ADMIN_READ')])])
+        bucket=dict(etag='bucket',bindings=[dict(role='roles/storage.legacyBucketOwner',
+                                                 members=['projectOwner:'+p['P'],'projectEditor:'+p['P']])])
+        obj='step05/build/abc.tgz'
+        x.doc.update(operator=operator,source='abc',sourcePolicyPin=r['digest'](bucket),
+            priorPolicy=r['digest'](project),buildPolicy=project,buildReceipt=m['AUDIT_RECEIPT'],
+            anticipatedOnly=b['RELEASE'],setup=[dict(body=dict(serviceIds=['cloudbuild.googleapis.com',
+            'artifactregistry.googleapis.com']))],oneBuild=dict(body=dict(source=dict(
+            storageSource=dict(bucket=p['BUCKET'],object=obj)))))
+        x.grants[0].update(read='bucket')
+        x.grants[0]['addOnly'].update(role='projects/x/roles/Step05SourceGet')
+        x.grants[0]['addOnly']['condition']['expression']='x && resource.name == "projects/_/buckets/'+p['BUCKET']+'/objects/'+obj+'"'
+        names=(*b['PRESERVE'],*b['REMAIN'])
+        emails=[n+'@'+p['P']+'.iam.gserviceaccount.com' for n in names]+[m['AGENT'],b['DEFAULT']]
+        ids={a:str(10**20+i) for i,a in enumerate(emails)}
+        x.release['pinned']=dict(uids=dict(zip(('mediator','gateway','backend','reader','client','publisher'),ids.values())))
+        x.old=dict(requests=[dict(name='link',body=dict(billingAccountName='bill'))])
+        intent=self.out/'build-preflight-test/audit-7674283661/enable/intent.json'
+        intent.parent.mkdir(parents=True)
+        save(intent,dict(utc=start.isoformat()))
+        def api(url,body=None):
+            if url==r['CRM']+':getIamPolicy': return project
+            if url==r['CRM']: return dict(projectId=p['P'],projectNumber=p['N'],lifecycleState='ACTIVE')
+            if url==b['BILL']: return dict(billingEnabled=True,billingAccountName='bill')
+            if url.endswith('?fields=state'): return dict(state='DISABLED')
+            if url.endswith(':getIamPolicy') or url.endswith('entries:list'): return {}
+            if url.startswith(b['IAM']+'?'): return dict(accounts=[
+                dict(projectId=p['P'],email=a,uniqueId=i) for a,i in ids.items()])
+            if url.endswith('?fields=iamConfiguration'):
+                return dict(iamConfiguration=dict(uniformBucketLevelAccess=dict(enabled=True),
+                                                  publicAccessPrevention='enforced'))
+            if url=='bucket': return bucket
+            self.assertTrue(url.startswith('https://iam.googleapis.com/v1/roles/'),url)
+            role=url.split('/v1/')[1]
+            return dict(name=role,includedPermissions=roles[role])
+        x.api=api
+        x.readiness()
+
+    def test_real_agent_preconsent(self):
+        self.expanded_preflight()
+        record=r['read'](self.out/'access-initial.json')
+        self.assertIsNone(record['consent'])
+        self.assertEqual(len(record['excluded']),8)
+        self.assertEqual(len(record['graph']),9)
+        projected=record['releaseProjection']
+        self.assertEqual(len(projected['graph']),11)
+        self.assertEqual(len(projected['reviewedProviderPaths']),3)
+        for entry in projected['reviewedProviderPaths'].values():
+            self.assertEqual(set(entry['powers']),r['PROVIDER_PATHS'][entry['role']])
+        self.assertFalse((self.out/'consent.json').exists())
+
+    def test_provider_path_reachable_by_old_identity(self):
+        self.expanded_preflight()
+        record=r['read'](self.out/'access-initial.json')
+        rows=[dict(role=x['role'],members=[member]) for member,x in
+              record['releaseProjection']['reviewedProviderPaths'].items()]
+        rows.extend([dict(role='roles/owner',members=['user:owner@example.invalid']),
+                     dict(role='roles/storage.legacyBucketOwner',members=[record['excluded'][0]])])
+        with self.assertRaisesRegex(ValueError,'INDIRECT_AUTHORITY'):
+            r['exclusion']('owner@example.invalid',record['controls']['locals'],
+                           dict(project=dict(bindings=rows)),record['roles'],{})
+
+    def test_admission_drift_does_not_consume_consent(self):
+        import io
+        x=self.runner
+        x.doc.update(operator='test',setup=[dict(url='enable',body=dict(serviceIds=[]))],
+                     source='archive',inverseBilling='pin',copy=[],upload={},oneBuild={})
+        save(self.out/'access-initial.json',dict(policyHashes=dict(project='prior')))
+        x.access=r['sha'](self.out/'access-initial.json')
+        x.project=Mock(return_value=dict(etag='changed'))
+        def approve(prompt):
+            return 'BUILD AND RECOVER '+r['digest'](x.scope)[:20]
+        with patch.dict(x.check.__globals__,now=lambda:start),patch('builtins.input',side_effect=approve),patch('sys.stdout',io.StringIO()):
+            with self.assertRaisesRegex(ValueError,'ADMISSION_CHANGED'):
+                x.authorize([],['85','1','20','255'])
+        self.assertFalse((self.out/'consent.json').exists())
+
+    def test_extra_agent_power_preconsent(self):
+        with self.assertRaisesRegex(ValueError,'OTHER_SUBMITTER'):
+            self.expanded_preflight(lambda roles:roles['roles/cloudbuild.serviceAgent'].append(r['POLICY_WRITE']))
+        self.assertFalse((self.out/'consent.json').exists())
+        self.assertFalse((self.out/'access-initial.json').exists())
+        self.assertIsNone(self.runner.access)
+
     def consumed(self,tamper=False):
         x=self.runner
         x.doc.update(operator='test',setup=[dict(url='enable',body=dict(serviceIds=['api']))],
                      source='archive',inverseBilling='pin',copy=[],upload={},oneBuild={})
+        save(self.out/'access-initial.json',dict(consent=None))
         scope=x.exact_scope(['api'],['85','1','20','255'],start)
         if tamper:
             scope['maxSubmissions']=2

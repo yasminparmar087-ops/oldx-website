@@ -118,6 +118,16 @@ def write_bytes(path,data):
         os.fsync(f.fileno())
 
 
+# Only after exact role AND same-project principal matching. Never subtract
+# these powers from the graph. No customer-managed identity inherits this trust.
+POLICY_WRITE='resourcemanager.projects.setIamPolicy'
+SUBMIT='cloudbuild.builds.create'
+CRITICAL={POLICY_WRITE,SUBMIT,'iam.serviceAccountKeys.create','iam.serviceAccountKeys.upload',
+          'iam.serviceAccounts.setIamPolicy'}
+PROVIDER_PATHS={m['phase']['v']['MANAGEMENT'][0]:{POLICY_WRITE},
+                'roles/run.serviceAgent':{SUBMIT},'roles/cloudbuild.serviceAgent':{SUBMIT}}
+
+
 def exclusion(operator,subjects,policies,roles,grants):
     """Upper bound on authority. Count conditional allows even when inactive.
     No deny, PAB, expiry, audit silence or owner assertion is needed for exclusion.
@@ -131,6 +141,7 @@ def exclusion(operator,subjects,policies,roles,grants):
     old={'serviceAccount:'+email for email in subjects}
     need(len(old)==8 and old.isdisjoint({owner,builder,*trusted.values()}),'IDENTITY_COLLISION')
     rights={}
+    reviewed={}
     aliases={'projectOwner:'+P:{owner},'projectEditor:'+P:set(),'projectViewer:'+P:set()}
     # Exact project_gate already excludes editors, viewers, groups and federated grants.
     for resource,policy in policies.items():
@@ -139,6 +150,12 @@ def exclusion(operator,subjects,policies,roles,grants):
             permissions=roles[role]
             need(permissions and row['members'],'EMPTY_ROLE')
             for member in row['members']:
+                if resource=='project' and member!=owner:
+                    powers=CRITICAL.intersection(permissions)
+                    if powers:
+                        need(member==trusted.get(role) and 'condition' not in row and
+                             powers<=PROVIDER_PATHS.get(role,set()),'OTHER_SUBMITTER')
+                        reviewed[member]=dict(role=role,powers=sorted(powers))
                 if member in old:
                     # Include the entire binding, even a conditional or nominally
                     # read-only one, in the reachable set before deciding.
@@ -165,9 +182,6 @@ def exclusion(operator,subjects,policies,roles,grants):
         control=sorted(q for q in project if q.startswith(('iam.serviceAccounts.','iam.serviceAccountKeys.',
             'iam.roles.','cloudbuild.','run.','compute.instances.','pubsub.','serviceusage.services.'))
             or q.endswith('.setIamPolicy'))
-        need(principal==owner or not project.intersection({
-            'cloudbuild.builds.create','iam.serviceAccountKeys.create','iam.serviceAccountKeys.upload',
-            'iam.serviceAccounts.setIamPolicy','resourcemanager.projects.setIamPolicy'}),'OTHER_SUBMITTER')
         # Even a single service permission may be a selector. Assume all
         # reviewed agents can be selected from any project-level grant.
         reachable=(target|set(trusted.values())) if project else set()
@@ -186,7 +200,7 @@ def exclusion(operator,subjects,policies,roles,grants):
             break
         reached.update(more)
     need(reached==old and reached.isdisjoint(rights),'INDIRECT_AUTHORITY')
-    return dict(graph=graph,excluded=sorted(old),potentiallyLive=True)
+    return dict(graph=graph,reviewedProviderPaths=reviewed,excluded=sorted(old),potentiallyLive=True)
 
 
 class Runner:
@@ -394,7 +408,10 @@ class Runner:
             policies[name]=live
         # Expand each predefined role once per attempt, and refresh at dispatch.
         expanded={}
-        for role in sorted({row['role'] for obj in policies.values() for row in obj.get('bindings',[])}):
+        names={row['role'] for obj in policies.values() for row in obj.get('bindings',[])}
+        if label=='initial':
+            names.update(b['RELEASE'])
+        for role in sorted(names):
             if role not in self.roles or granted:
                 need(re.fullmatch('roles/[A-Za-z0-9_.]+',role) or
                      role in {g['addOnly']['role'] for g in self.grants},'ROLE_SCOPE')
@@ -413,9 +430,19 @@ class Runner:
                      'CUSTOM_ROLE_DRIFT')
                 additions[name]=binding
         result=exclusion(self.doc['operator'],old,policies,expanded,additions)
+        if label=='initial':
+            baseline=b['baseline'](self.doc['operator'])+[m['phase']['v']['MANAGEMENT'],
+                m['phase']['v']['a']['RULES'],['roles/firestore.serviceAgent',b['PAIRS']['roles/firestore.serviceAgent']]]
+            actual=sorted([row['role'],who] for row in project['bindings'] for who in row['members'])
+            need(actual==sorted(baseline),'BASELINE_PAIRS')
+            # Simulate both known agent additions without representing them as live.
+            projected=deepcopy(policies)
+            projected['project']['bindings'].extend(dict(role=k,members=[v]) for k,v in b['RELEASE'].items())
+            projected['repository']={}
+            result['releaseProjection']=exclusion(self.doc['operator'],old,projected,expanded,{})
         record=dict(result,step=label,previous=self.access,controls=self.controllers,ids=ids,storage=cfg,
                     policyHashes={k:digest(v) for k,v in policies.items()},roles=expanded,
-                    consent=sha(self.out/'consent.json'),audit=m['AUDIT_RECEIPT'],utc=now().isoformat())
+                    consent=None if label=='initial' else sha(self.out/'consent.json'),audit=m['AUDIT_RECEIPT'],utc=now().isoformat())
         path=self.out/('access-'+label+'.json')
         save(path,record)
         self.access=sha(path)
@@ -631,9 +658,7 @@ class Runner:
         self.stage='admission'
         need(self.forward,'RECOVERY_ONLY')
         self.check(120*60)
-        project=self.project(allow_agents=False)
-        self.control(selectors='cloudbuild.googleapis.com' not in self.scope['apis'])
-        self.admit('initial',project)
+        need(self.access==self.scope['initialAdmission']==sha(self.out/'access-initial.json'),'ADMISSION_CHANGED')
         created=self.setup()
         self.transfer()
         self.control()
@@ -821,17 +846,16 @@ class Runner:
 
     def readiness(self):
         self.stage='readiness'
-        self.project(allow_agents=False)
-        project=self.api(CRM)
-        need(project['projectNumber']==N and project['projectId']==P and not project.get('parent')
-             and project['lifecycleState']=='ACTIVE','PROJECT_PARENT')
-        b['verify'](self.old['requests'][0],self.api(b['BILL']))
+        project=self.project(allow_agents=False)
         missing=[]
         for name in self.doc['setup'][0]['body']['serviceIds']:
             service=self.api(b['SU']+'projects/'+N+'/services/'+name+'?fields=state')
             need(service['state'] in ('ENABLED','DISABLED'),'API_STATE')
             if service['state']=='DISABLED':
                 missing.append(name)
+        self.control(selectors='cloudbuild.googleapis.com' not in missing)
+        self.admit('initial',project)
+        print('INITIAL_ADMISSION_PASS baseline=9 projected=11 excluded=8 receipt',self.access,flush=True)
         return missing
 
     def exact_scope(self,missing,cost,anchor):
@@ -848,7 +872,8 @@ class Runner:
             inverses=['cancel owned build','remove exact grants by ETag','disable owned UID','retire owned roles',
                       'delete owned generation','quarantine immutable outputs','settle and guard unlink'],
             auditHandoff='retain verified logging through G8 and quarantine, no restoration under stale ETag',
-            decisions=[7673827500,7674752215,7674783913,7675016848],maxSubmissions=1,deployment=False)
+            initialAdmission=sha(self.out/'access-initial.json'),
+            decisions=[7673827500,7674752215,7674783913,7675016848,7675135833],maxSubmissions=1,deployment=False)
         return self.scope
 
     def resume_recovery(self,actor):
@@ -867,6 +892,7 @@ class Runner:
         self.recover()
 
     def authorize(self,missing,cost):
+        need(self.access and self.access==sha(self.out/'access-initial.json'),'INITIAL_ADMISSION_REQUIRED')
         self.exact_scope(missing,cost,now().replace(microsecond=0))
         save(self.out/'scope.json',self.scope)
         print('Inspect scope.json before consenting. Historical grant timestamps are replaced by the relative rule.')
@@ -875,6 +901,8 @@ class Runner:
         print('Verified base transfer, exact source upload, temporary grants max 110 minutes, one private four-role build.')
         print('Accept ONLY unchanged base 40 findings including 10 High, two unattributed base actions, shared control.')
         print('All eight historical identities are treated as credentialed. Technical exclusion is mandatory.')
+        print('Google-managed residual authority: Firebase Management can change project IAM.')
+        print('Run and Cloud Build agents can submit builds. Review exact paths in access-initial.json.')
         print('Confirm sole owner custody. Stop for any known external delegation or exposed bearer material.')
         print('Hand off audit recovery NOW: retain logging and costs through settlement and quarantine. No stale inverse.')
         print('Confirm current risk validity, alerts and continuous monitoring. Stop on any uncertainty or new finding.')
@@ -883,6 +911,13 @@ class Runner:
         print('UTC end',self.end.isoformat(),'recover by',self.recover_by.isoformat())
         phrase='BUILD AND RECOVER '+digest(self.scope)[:20]
         need(input('Yasmin only, type '+phrase+' to authorize or Enter to stop: ')==phrase,'NO_CONSENT')
+        need(now()<m['RECOVER'] and now()+125*MIN<self.end,'HANDOFF_OR_TIME')
+        # A human can spend arbitrary time reading the scope. Recheck the
+        # project ETag and receipt before consuming consent or permitting writes.
+        need(self.access==sha(self.out/'access-initial.json') and
+             digest(self.project(allow_agents=False))==read(self.out/'access-initial.json')['policyHashes']['project'],
+             'ADMISSION_CHANGED')
+        self.check()
         need(now()<m['RECOVER'] and now()+125*MIN<self.end,'HANDOFF_OR_TIME')
         save(self.out/'consent.json',dict(scope=self.scope,phrase=phrase,utc=now().isoformat()))
 
@@ -923,10 +958,14 @@ def main():
             return
         if out.exists():
             need(not (out/'consent.json').exists() and
-                 {f.name for f in out.iterdir()}<={'scope.json','source.tgz','packet.json'},'JOURNAL_BUSY')
+                 {f.name for f in out.iterdir()}<={'scope.json','source.tgz','packet.json','access-initial.json','STOP'},'JOURNAL_BUSY')
             out.rename(private/(NAME+'-unapproved-'+str(time.time_ns())))
-        missing=runner.readiness()
         out.mkdir(mode=0o700)
+        try:
+            missing=runner.readiness()
+        except (Exception,KeyboardInterrupt) as exc:
+            print('INITIAL_ADMISSION_HOLD',runner.stage,reason(exc),'No build consent consumed. No build recovery.')
+            raise
         proposal,=[f.parent for f in private.glob('phase4-review-*/proposal.json') if sha(f)==p['PROPOSAL']]
         file,=[f for f in private.glob('release-decision-*/packet.json') if sha(f)==proof['PACKET']]
         write_bytes(out/'packet.json',pinned_source(file,proof['PACKET']))

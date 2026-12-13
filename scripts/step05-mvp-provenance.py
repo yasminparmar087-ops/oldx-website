@@ -1,0 +1,166 @@
+"""7673827500. Offline provider-rooted build evidence only, never signing or release authority."""
+import base64
+import hashlib
+import json
+from pathlib import Path
+import sys
+import os
+
+ROOT=Path(__file__).resolve().parents[1]
+PACKET='91bf57be5b2dce7feb3facbebbdc30bfb1710a96ff432781829008edb362f5c2'
+KEY='f210fd55df9c83fccc07bbd10c615ebcf695da79f6a2a3213abc4ad0f89e9877'
+TOOLS={
+    '/usr/bin/openssl':'5b85653f2ecdbec051d060903dc86557311f6ebe3f4c33afe57fbeef02f97bce',
+    '/usr/lib/x86_64-linux-gnu/libcrypto.so.3':'2785b623b3867b92d9c996b65b475a2e7ea048fd62155b80db5fbc1ead88b05e',
+    '/usr/bin/python3':'6aadb2fdb67d93edade833a074619e6be6b060d25ef47b0cebb6f0aa952bd410'}
+BASE_JOB='9731857c-c455-4fd8-8cd6-f850bc0ae081'
+BASE_PINS={'build.json':'a1406947a79877d208cdec7d3da2656f2d3ff0e22940992910aecbeb42fa47f7',
+           'exact-request.json':'10e6cdeaffb7a7ec55b0583920a938ca7765da24c3bf8259490768e3f0c51ab3',
+           'provenance.json':'f79e5856cc06ba6651acc8d3b6f095ed637a3b7c7727ec9be15c84c1a655165c',
+           'manifest.json':'c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3',
+           'config.json':'ae42088a109cae993713a5fe4f264a1433fbc83f6ddedb9e1ec37b5ffaba15df'}
+
+
+def need(ok):
+    if not ok:
+        raise ValueError('UNVERIFIED')
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def pinned(path,pin):
+    raw=path.read_bytes()
+    need(sha(raw)==pin)
+    return raw
+
+
+def helper(name,pin):
+    path=ROOT/'scripts'/name
+    scope={'__file__':str(path),'__name__':'offline'}
+    exec(compile(pinned(path,pin),str(path),'exec'),scope)
+    return scope
+
+
+def load():
+    need(set(os.environ)<={"PATH","LC_ALL","LC_CTYPE"})
+    for path,pin in TOOLS.items():
+        pinned(Path(path),pin)
+    need(Path(sys.executable).samefile('/usr/bin/python3'))
+    key=pinned(ROOT/'deployment/four-role/a3v-google-hosted-worker-v1.pem',KEY)
+    policy=helper('step05-a3v-managed-provenance.py','8e039920ace1ad9a2adf3fb19e438f4531e2e7bc3adac1df4ee95de1bb012f6c')
+    return policy,key
+
+
+def base(directory):
+    p,key=load()
+    raw={name:pinned(directory/name,pin) for name,pin in BASE_PINS.items()}
+    v=helper('step05-v2-verify-built-base.py','8f0440baa89e507ac34fc896b98855adbd41cb793e7c9f3e6131802fc3b07616')
+    statement=p['authenticated_statement'](p['decode'](raw['provenance.json']),key)
+    build=p['decode'](raw['build.json'])
+    need(build['id']==BASE_JOB)
+    v['verify_artifact'](p,statement,p['decode'](raw['exact-request.json']),build,raw['manifest.json'],raw['config.json'])
+    return dict(job=BASE_JOB,inputs=BASE_PINS,statement=sha(json.dumps(statement,sort_keys=True).encode()))
+
+
+def claims(p,prior,s,req,build,tag,digest,archive):
+    pred=s['predicate']
+    definition=pred['buildDefinition']
+    details=pred['runDetails']
+    meta=details['metadata']
+    need(s['_type'] in ('https://in-toto.io/Statement/v0.1','https://in-toto.io/Statement/v1')
+         and s['predicateType']==p['PREDICATE'] and details['builder']['id']==p['BUILDER']
+         and definition['buildType']==p['BUILD_TYPE'])
+    expected={i['name']:i['digest'] for i in build['results']['images']}
+    matched={}
+    for row in s['subject']:
+        name=row['name'].removeprefix('https://')
+        need(name in expected and name not in matched and row['digest']=={'sha256':expected[name][7:]})
+        matched[name]=expected[name]
+    need(matched.get(tag)=='sha256:'+digest and (len(matched)==1 or matched==expected))
+    need(meta['invocationId'] in ['https://cloudbuild.googleapis.com/v1/projects/'+project+
+         '/locations/asia-south1/builds/'+build['id'] for project in ('bajuto-step05-synth','888378486197')]
+         and meta['startedOn']==build['startTime'] and meta['finishedOn']==build['finishTime'])
+    sa=req['serviceAccount']
+    need(definition['internalParameters']==dict(systemSubstitutions=dict(BUILD_ID=build['id'],
+         LOCATION='asia-south1',PROJECT_NUMBER='888378486197',SERVICE_ACCOUNT=sa,SERVICE_ACCOUNT_EMAIL=sa.split('/')[-1])))
+    ext=definition['externalParameters']
+    need(set(ext)<= {'buildConfig','substitutions'} and ext.get('substitutions',{})=={})
+    cfg=p['decode'](p['decode_base64'](ext['buildConfig']))
+    need(set(cfg)<=set(req)|{'sourceProvenance'} and
+         all(cfg[k]==req[k] for k in (set(cfg)&set(req))-{'options','steps'}))
+    need(prior['step_ok'](cfg['steps'],build['steps'],req['steps']) and
+         all(prior['opt_ok'](o,req['options']) for o in (cfg['options'],build['options'])))
+    source=req['source']['storageSource']
+    proof=cfg['sourceProvenance']
+    need(proof==build['sourceProvenance'] and proof['resolvedStorageSource']==source)
+    uri='gs://'+source['bucket']+'/'+source['object']
+    hashes=list(proof['fileHashes'].values())
+    need(len(hashes)==1 and hashes[0]['fileHash']==[dict(type='SHA256',value=base64.b64encode(bytes.fromhex(archive)).decode())])
+    workers={step['name'] for step in req['steps']}
+    source_count=0
+    for dep in definition['resolvedDependencies']:
+        if dep['uri'] in (uri,uri+'#'+source['generation']):
+            need(dep['digest']==dict(sha256=archive))
+            source_count+=1
+        else:
+            hits=[w for w in workers if dep['uri'] in (w,w+'@sha256:'+w.split('@sha256:')[1])
+                  and dep['digest']==dict(sha256=w.split('@sha256:')[1])]
+            need(len(hits)==1)
+            workers.remove(hits[0])
+    need(source_count==1 and not workers)
+
+
+def children(directory):
+    p,key=load()
+    prior=helper('step05-a4c-four-signed-provenance.py','82792223d968be490acca486929fe0faca228019c57dad45040ea9ddf023f6ce')
+    packet=p['decode'](pinned(directory/'packet.json',PACKET))
+    req=packet['oneBuild']['body']
+    raw=pinned(directory/'source.tgz',packet['source'])
+    need(sha(raw)==packet['source'])
+    decode=lambda name:p['decode']((directory/name).read_bytes())
+    intent=decode('intent.json')
+    generation=intent['generation']
+    need(isinstance(generation,str) and generation.isascii() and generation.isdigit() and 0<int(generation)<2**63)
+    req['source']['storageSource']['generation']=generation
+    need(intent['request']==req)
+    build=decode('build.json')
+    from datetime import datetime
+    instant=lambda value:datetime.fromisoformat(value.replace('Z','+00:00'))
+    need(instant(packet['windows'][0])<=instant(build['createTime'])<=instant(build['startTime'])
+         <=instant(build['finishTime'])<instant(packet['windows'][1]))
+    need(build['id']==decode('accepted.json')['id'] and p['UUID'].fullmatch(build['id']) and
+         build['status']=='SUCCESS' and build['projectId']=='bajuto-step05-synth' and
+         all(req[k]==build[k] for k in ('source','serviceAccount','images','timeout','queueTtl')))
+    images=build['results']['images']
+    need(len(images)==len(set(i['digest'] for i in images))==4 and
+         sorted(i['name'] for i in images)==sorted(req['images']))
+    base_manifest=p['decode'](pinned(directory/'base-manifest.json',BASE_PINS['manifest.json']))
+    inherited=[(x['digest'],x['size']) for x in base_manifest['layers']]
+    need(inherited)
+    evidence={}
+    for item in images:
+        tag=item['name']
+        folder=directory/tag.split('/')[-1].split(':')[0]
+        manifest=(folder/'manifest.json').read_bytes()
+        digest=sha(manifest)
+        need(item['digest']=='sha256:'+digest and digest!=BASE_PINS['manifest.json'])
+        layers=[(x['digest'],x['size']) for x in p['decode'](manifest)['layers']]
+        need(layers[:len(inherited)]==inherited and len(layers)>len(inherited))
+        bundle=(folder/'provenance.json').read_bytes()
+        s=p['authenticated_statement'](p['decode'](bundle),key)
+        claims(p,prior,s,req,build,tag,digest,packet['source'])
+        evidence[tag]=dict(manifest=digest,provenance=sha(bundle))
+    return dict(job=build['id'],packet=PACKET,subjects=evidence,archive=packet['source'],
+                receipts={k:sha((directory/k).read_bytes()) for k in ('intent.json','accepted.json','build.json')})
+
+
+if __name__=='__main__':
+    try:
+        action,path=sys.argv[1:]
+        result={'base':base,'children':children}[action](Path(path))
+        result.update(key=KEY,tools=TOOLS,verifier=sha(Path(__file__).read_bytes()),executionAllowed=False)
+        print(json.dumps(result,sort_keys=True,separators=(',',':')))
+    except Exception:
+        sys.exit('HOLD provider evidence mismatch')

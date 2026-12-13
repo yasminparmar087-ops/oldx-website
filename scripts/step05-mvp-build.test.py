@@ -522,6 +522,178 @@ class Dispatch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'ATTEMPT_CHANGED'):
             x.authenticate_copy()
 
+    def grant_case(self):
+        x=self.runner
+        x.__class__=r['GrantRecovery']
+        x.forward=False
+        x.recover_by=r['COPY_LIMIT']
+        x.uid='1'*21
+        x.doc['operator']='owner@example.org'
+        x.before={'etag':'original'}
+        x.failed=dict(utc=(x.recover_by-240*minute).isoformat())
+        save(self.out/'undo0.intent',x.failed)
+        x.grants[1].update(read=r['AR']+':getIamPolicy',write=r['AR']+':setIamPolicy',method='POST')
+        x.grants[1]['addOnly'].update(role=p['PROJECT']+'/roles/Step05ImageIO',
+                                      condition=dict(title='Step05ImageIO',expression='old'))
+        x.grants=r['grant_plan'](x.doc,r['instant'](x.failed['utc']),x.recover_by)[0]['grants']
+        return x
+
+    def test_repository_v3_wire_shape(self):
+        x=self.grant_case()
+        desired=p['policy_change'](x.before,x.grants[1]['addOnly'])
+        response=dict(desired,etag='post')
+        x.once=Mock(return_value=response)
+        x.policy=Mock(return_value=response)
+        x.set_policy(1,desired)
+        x.once.assert_called_once_with('grant1',r['AR']+':setIamPolicy',dict(policy=desired),'POST')
+        self.assertEqual(desired['version'],3)
+        self.assertEqual(desired['etag'],'original')
+        self.assertIn('request.time < timestamp',desired['bindings'][0]['condition']['expression'])
+        for invalid in (dict(desired,etag=''),dict(desired,version=1),dict(desired,updateMask='bindings'),
+                        dict(desired,bindings=[dict(desired['bindings'][0],condition={})])):
+            with self.assertRaises(ValueError):
+                r['repository_request'](invalid)
+
+    def test_grant_audit_redaction_and_conflict(self):
+        x=self.grant_case()
+        status=dict(code=3,message='Invalid policy for owner@example.org token=private',
+                    details=[dict(fieldViolations=[dict(field='policy.bindings',description='invalid')])])
+        entry=dict(timestamp=x.failed['utc'],protoPayload=dict(status=status,methodName=r['AR_METHODS'][0],
+            serviceName='artifactregistry.googleapis.com',resourceName=r['AR_NAMES'][0],
+            authenticationInfo=dict(principalEmail=x.doc['operator'])))
+        x.api=Mock(return_value=dict(entries=[entry]))
+        x.audit()
+        text=(self.out/'grant1.audit.json').read_text()
+        self.assertIn('policy.bindings',text)
+        self.assertNotIn('private',text)
+        self.assertNotIn('@',text)
+        status['code']=0
+        with self.assertRaisesRegex(ValueError,'AUDIT_CONFLICT'):
+            x.audit()
+        x.api.return_value=dict(entries=[entry,entry])
+        with self.assertRaisesRegex(ValueError,'AMBIGUOUS'):
+            x.audit()
+
+    def grant_recovery(self):
+        x=self.grant_case()
+        x.billing=self.out/'billing'
+        for name in ('grant1.intent','approval.json','consent.json'):
+            save(self.out/name,{})
+        x.authenticate_grant=Mock()
+        x.source_settled=Mock()
+        x.audit=Mock(return_value='audit')
+        x.policy=Mock(return_value=x.before)
+        x.selectors=Mock()
+        x.project=Mock()
+        x.close_billing=Mock()
+        x.restored=[]
+        x.doc['setup']=[{}, {}, {}]
+        by_url={}
+        for i in range(3):
+            name='role'+str(i)
+            role=dict(name=p['PROJECT']+'/roles/'+name,stage='GA',etag='active',includedPermissions=['perm'])
+            x.doc['setup'].append(dict(body=dict(roleId=name,role=role)))
+            x.restored.append(role)
+            save(self.out/("restore"+str(i)+".intent"),{})
+            save(self.out/("restore"+str(i)+".response"),role)
+            url='https://iam.googleapis.com/v1/'+role['name']
+            by_url[url]=role if i==1 else dict(role,deleted=True,etag='retired')
+            if i!=1:
+                save(self.out/('restore'+str(i)+'-delete.intent'),dict(url=url+'?etag=active',method='DELETE',body=None,utc=x.failed['utc']))
+                save(self.out/('restore'+str(i)+'-delete.response'),by_url[url])
+        (self.out/'handoff.json').write_text('{"utc":"2026-12-13T18:14:59+00:00"}')
+        x.consent=self.out/'handoff.json'
+        def api(url,body=None,method=None):
+            if method:
+                self.assertEqual((method,url),('DELETE','https://iam.googleapis.com/v1/'+x.restored[1]['name']+'?etag=active'))
+                url=url.split('?')[0]
+                by_url[url]=dict(by_url[url],deleted=True,etag='retired')
+            return by_url[url]
+        x.api=Mock(side_effect=api)
+        return x
+
+    def test_grant_recovery_missing_only(self):
+        x=self.grant_recovery()
+        with patch.dict(x.check.__globals__,now=lambda:r['instant'](x.failed['utc'])),patch(
+                'builtins.input',side_effect=['VERIFY','RETIRE IMAGE ROLE','VERIFY']):
+            x.reconcile_grant()
+            x.reconcile_grant()
+        self.assertEqual(sum(bool(c.kwargs.get('method')) for c in x.api.call_args_list),1)
+        self.assertTrue((self.out/'grant1.unchanged.json').exists())
+        for name in ('grant1.response','undo1.verified','grant2.intent','submit.intent'):
+            self.assertFalse((self.out/name).exists())
+
+    def test_grant_recovery_fails_on_last_etag_drift(self):
+        x=self.grant_recovery()
+        x.policy.side_effect=[x.before,x.before,dict(etag='other')]
+        with patch('builtins.input',side_effect=['VERIFY','RETIRE IMAGE ROLE']),self.assertRaisesRegex(
+                ValueError,'REPOSITORY_POLICY_DRIFT'):
+            x.reconcile_grant()
+        self.assertFalse((self.out/'restore1-delete.intent').exists())
+        x.close_billing.assert_not_called()
+
+    def test_grant_evidence_chain(self):
+        x=self.grant_case()
+        x.archive=self.out/'retained'
+        x.archive.mkdir()
+        x.next=self.out
+        x.authenticate_copy=Mock()
+        x.end=r['COPY_LIMIT']-120*minute
+        x.uid='1'*21
+        x.prior=dict(start=(x.end-180*minute).isoformat(),grants=x.grants,upload=dict(url='upload'))
+        x.saved_roles=[]
+        x.doc['setup']=[{}, {}, {}]
+        utc=x.failed['utc']
+        def intent(name,url,body=None,method='POST'):
+            save(x.out/(name+'.intent'),dict(url=url,body=body,method=method,utc=utc))
+        for i in range(3):
+            name='role'+str(i)
+            role=dict(name=p['PROJECT']+'/roles/'+name,stage='GA',etag='active',includedPermissions=['perm'])
+            x.doc['setup'].append(dict(body=dict(roleId=name,role=role)))
+            x.saved_roles.append(dict(role,deleted=True,etag='deleted'))
+        save(x.archive/'copy.reconciled.json',{})
+        save(x.archive/'handoff.json',{})
+        save(x.out/'before1',x.before)
+        for name in ('before0','builder.response','packet.json','source.tgz','base-manifest.json'):
+            save(x.out/name,{})
+        for name in ('before0','before1','builder.response','packet.json','source.tgz','base-manifest.json'):
+            (x.archive/name).write_bytes((x.out/name).read_bytes())
+        sha=r['sha']
+        x.doc['source']=sha(x.out/'source.tgz')
+        x.release['archiveSha256']=x.doc['source']
+        x.src.update(bucket=p['BUCKET'],object='step05/build/'+x.doc['source']+'.tgz',generation='VERIFIED_GENERATION_REQUIRED')
+        x.object='object'
+        scope=dict(x.remaining_scope(['85','1','20','255']),script=r['COPY_SCRIPT'])
+        save(x.out/'handoff.json',dict(scope=scope,utc=scope.get('start',utc),phrase='CONTINUE AND RECOVER '+r['digest'](scope)[:20]))
+        for i,step in enumerate(scope['restore']):
+            key='restore'+str(i)
+            intent(key,step['url'],step['body'])
+            save(x.out/(key+'.response'),dict(x.saved_roles[i],deleted=False,etag='active'))
+            if i!=1: intent(key+'-delete','unused')
+        intent('enable-builder',scope['enableBuilder'],{})
+        intent('disable',r['b']['IAM']+'/'+x.uid+':disable',{})
+        save(x.out/'disable.response',{})
+        save(x.out/'enable-builder.response',{})
+        intent('source','upload',dict(sha256=x.doc['source']))
+        save(x.out/'source.response',dict(x.src,name=x.src['object'],generation='1'))
+        intent('delete-source','object?generation=1&ifGenerationMatch=1',None,'DELETE')
+        save(x.out/'delete-source.response',{})
+        intent('grant0','unused')
+        intent('grant1',r['AR']+':setIamPolicy',dict(policy=p['policy_change'](x.before,x.grants[1]['addOnly'])))
+        consent=sha(x.out/'handoff.json')
+        save(x.out/'access-grant.json',dict(consent=consent,step='grant',ids={p['SA']:x.uid},
+             policyHashes=dict(repository=r['digest'](x.before))))
+        leased,begin,end=r['grant_plan'](scope,r['instant'](utc),x.end)
+        save(x.out/'approval.json',dict(scope=dict(packet=r['proof']['PACKET'],generation='1',
+             request=p['build_request'](x.release,'1',(x.out/'source.tgz').read_bytes()),uid=x.uid,
+             access=sha(x.out/'access-grant.json'),ownerConsent=consent,grants=leased['grants'],
+             grantStart=begin.isoformat(),grantExpiry=end.isoformat())))
+        with patch.dict(x.authenticate_grant.__globals__,COPY_RECEIPT=sha(x.archive/'copy.reconciled.json')):
+            x.authenticate_grant()
+            (x.out/'grant1.response').touch()
+            with self.assertRaisesRegex(ValueError,'ATTEMPT_CHANGED'):
+                x.authenticate_grant()
+
     def closure(self):
         self.ag='roles/cloudbuild.serviceAgent'
         self.old=['old'+str(i) for i in range(8)]

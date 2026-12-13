@@ -48,6 +48,42 @@ COPY_LIMIT=instant('2026-12-13T23:14:58.767520Z')
 REGISTRY_HOST='asia-south1-docker.pkg.dev'
 
 
+COPY_SCRIPT='f098537f9efecf6088578f241fff6f44e7e784ae4b6748a0e03eef0546ec3a1b'
+COPY_RECEIPT='62e5c7d58795f075af18358ffa52ce49d139fdd2c9ec46d845f5814fa95802d2'
+AR_METHODS=('google.devtools.artifactregistry.v1.ArtifactRegistry.SetIamPolicy','google.iam.v1.IAMPolicy.SetIamPolicy')
+AR_NAMES=tuple(sorted(loc+'/repositories/'+REPO for loc in LOCATIONS))
+
+
+def safe_status(status):
+    def clean(value):
+        text=re.sub(r'[^ -~]',' ',str(value))
+        text=re.sub(r'(?i)(?:bearer|token|signature|password|secret|authorization)\s*[:= ]\s*\S+','[redacted]',text)
+        text=re.sub(r'https?://\S+|[\w.+-]+@[\w.-]+|[A-Za-z0-9_+/=-]{32,}|[0-9]{10,}','[redacted]',text)
+        return text[:480]
+    details=[d for d in (status.get('details') or []) if isinstance(d,dict)]
+    return dict(code=status.get('code'),message=clean(status.get('message','')),
+                reasons=[clean(d['reason']) for d in details if d.get('reason')][:4],
+                fields=[(clean(v.get('field','')),clean(v.get('description',''))) for d in details
+                        for v in d.get('fieldViolations',[]) if isinstance(v,dict)][:4])
+
+
+def repository_request(policy):
+    # Artifact Registry v1 accepts the full policy, with no CRM updateMask.
+    need(policy.get('version')==3 and policy.get('etag') and
+         set(policy)<={'version','etag','bindings','auditConfigs'},'REPOSITORY_POLICY_FIELDS')
+    for row in policy.get('bindings',[]):
+        if p['MEMBER'] in row['members']:
+            need(row['role']==p['PROJECT']+'/roles/Step05ImageIO' and row['members']==[p['MEMBER']]
+                 and row.get('condition',{}).get('title')=='Step05ImageIO' and
+                 re.fullmatch(r'request.time >= timestamp\("[0-9T:Z-]+"\) && request.time < timestamp\("[0-9T:Z-]+"\)',
+                              row['condition'].get('expression','')),'REPOSITORY_GRANT_SCOPE')
+    return dict(policy=policy)
+
+
+def unchanged(before,live):
+    need(before.get('etag') and before==live and not before.get('bindings'),'REPOSITORY_POLICY_DRIFT')
+
+
 def redirect(url,location):
     from urllib.parse import urljoin,urlsplit
     need(location and not re.search(r'[\x00-\x20\\]',location),'UNEXPECTED_REDIRECT')
@@ -370,6 +406,11 @@ class Runner:
         if absent:
             need(r.status_code==404,'NOT_PROVEN_ABSENT')
             return
+        if url==AR+':setIamPolicy' and r.status_code not in (200,201,204):
+            try:
+                print('REPOSITORY_IAM_ERROR',json.dumps(safe_status(r.json()['error'])),flush=True)
+            except (ValueError,KeyError,TypeError,AttributeError):
+                pass
         need(r.status_code in (200,201,204),'HTTP_'+str(r.status_code))
         if raw:
             return r.content
@@ -432,6 +473,9 @@ class Runner:
     def set_policy(self,index,policy,undo=False):
         row=self.grants[index]
         body={k:policy[k] for k in ('version','etag','bindings')} if index==0 else dict(policy=policy)
+        if index==1:
+            need(row['write']==AR+':setIamPolicy' and row['method']=='POST','REPOSITORY_TARGET')
+            body=repository_request(policy)
         if index==2:
             body['updateMask']='bindings,etag'
         label=('undo' if undo else 'grant')+str(index)
@@ -1624,17 +1668,205 @@ class CopyRunner(SettledRunner):
         self.finish_build(self.created)
 
 
+class GrantRecovery(CopyRunner):
+    """7678124405. Only the acknowledged restore1 inverse and guarded unlink."""
+    def authenticate_grant(self):
+        self.authenticate_copy()
+        self.out=self.next
+        self.consent=self.out/'handoff.json'
+        saved=read(self.consent)
+        scope=saved['scope']
+        need(sha(self.archive/'copy.reconciled.json')==COPY_RECEIPT and
+             scope==dict(self.remaining_scope(scope['cost']),script=COPY_SCRIPT) and
+             saved['phrase']=='CONTINUE AND RECOVER '+digest(scope)[:20] and
+             instant(self.prior['start'])<=instant(saved['utc'])<self.end and not self.forward,'GRANT_AUTHORITY')
+        self.scope=scope
+        expected={'restore0','restore1','restore2','enable-builder','source','grant0','grant1',
+                  'undo0','disable','delete-source','restore0-delete','restore2-delete'}
+        intents={f.stem for f in self.out.glob('*.intent')}
+        need(intents in (expected,expected|{'restore1-delete'}) and
+             not any((self.out/key).exists() for key in ('grant1.response','grant1.verified','undo1.verified',
+                 'intent.json','accepted.json','provider.json','grant2.response','submit.response')),'ATTEMPT_CHANGED')
+        for key in ('before0','before1','builder.response','packet.json','source.tgz','base-manifest.json'):
+            need(sha(self.out/key)==sha(self.archive/key),'RETAINED_INPUT')
+        approval=read(self.out/'approval.json')['scope']
+        leased,begin,expiry=grant_plan(scope,instant(approval['grantStart']),self.end)
+        self.grants=leased['grants']
+        generation=approval['generation']
+        request=p['build_request'](self.release,generation,(self.out/'source.tgz').read_bytes())
+        need(approval==dict(packet=proof['PACKET'],request=request,generation=generation,
+             access=sha(self.out/'access-grant.json'),ownerConsent=sha(self.consent),grantStart=begin.isoformat(),
+             grantExpiry=expiry.isoformat(),grants=self.grants,uid=self.uid) and
+             instant(saved['utc'])<=begin<expiry,'APPROVAL_DRIFT')
+        self.before=read(self.out/'before1')
+        access=read(self.out/'access-grant.json')
+        need(access['policyHashes']['repository']==digest(self.before) and access['consent']==sha(self.consent)
+             and access['ids'][SA]==self.uid and access['step']=='grant','ACCESS_DRIFT')
+        row=self.grants[1]
+        self.failed=self.check_intent('grant1',AR+':setIamPolicy','POST',
+                dict(policy=p['policy_change'](self.before,row['addOnly'])))
+        need(row['read']==AR+':getIamPolicy' and row['write']==self.failed['url'] and row['method']=='POST'
+             and begin<=instant(self.failed['utc'])<expiry,'GRANT1_TARGET')
+        self.check_intent('source',scope['upload']['url'],'POST',dict(sha256=self.doc['source']))
+        meta=read(self.out/'source.response')
+        need(meta['generation']==generation and meta['bucket']==BUCKET and meta['name']==self.src['object'],'SOURCE_OWNER')
+        self.generation_url=self.object+'?generation='+generation
+        self.check_intent('delete-source',self.generation_url+'&ifGenerationMatch='+generation,'DELETE',None)
+        need(read(self.out/'delete-source.response')=={},'SOURCE_DELETE')
+        self.check_intent('enable-builder',scope['enableBuilder'],'POST',{})
+        self.check_intent('disable',b['IAM']+'/'+self.uid+':disable','POST',{})
+        need(read(self.out/'disable.response')=={} and read(self.out/'enable-builder.response')=={},'BUILDER_STATE')
+        self.restored=[]
+        for i,step in enumerate(scope['restore']):
+            key='restore'+str(i)
+            self.check_intent(key,step['url'],'POST',step['body'])
+            role=read(self.out/(key+'.response'))
+            self.role_shape(i,role,False)
+            self.restored.append(role)
+
+    def check_intent(self,key,url,method,body):
+        item=read(self.out/(key+'.intent'))
+        need(item==dict(url=url,method=method,body=body,utc=item['utc']) and
+             instant(read(self.consent)['utc'])<=instant(item['utc'])<self.recover_by,'INTENT_DRIFT')
+        return item
+
+    def audit(self):
+        start=instant(self.failed['utc'])-timedelta(seconds=30)
+        end=instant(read(self.out/'undo0.intent')['utc'])+timedelta(seconds=30)
+        need(start+MIN<=end<=start+3*MIN,'AUDIT_WINDOW')
+        terms=['logName="projects/'+P+'/logs/cloudaudit.googleapis.com%2Factivity"',
+               'timestamp >= "'+start.isoformat()+'"','timestamp <= "'+end.isoformat()+'"',
+               'protoPayload.serviceName="artifactregistry.googleapis.com"',
+               'protoPayload.methodName=("'+'" OR "'.join(AR_METHODS)+'")',
+               '(protoPayload.resourceName=("'+'" OR "'.join(AR_NAMES)+'") OR '
+               'protoPayload.request.resource=("'+'" OR "'.join(AR_NAMES)+'"))']
+        query=dict(resourceNames=['projects/'+P],pageSize=5,filter=' AND '.join(terms))
+        try:
+            result=self.api('https://logging.googleapis.com/v2/entries:list',query)
+        except (ValueError,TimeoutError,OSError) as exc:
+            print('AUDIT_UNAVAILABLE',reason(exc))
+            return None
+        rows=result.get('entries',[])
+        need(not result.get('nextPageToken') and len(rows)<=1,'AMBIGUOUS_REPOSITORY_ACTIVITY')
+        if not rows:
+            print('AUDIT_STATUS_NOT_FOUND')
+            return None
+        entry=rows[0]
+        payload=entry['protoPayload']
+        status=payload.get('status',{})
+        auth=payload['authenticationInfo']
+        resources={v for v in (payload.get('resourceName'),payload.get('request',{}).get('resource')) if v}
+        need(bool(resources) and resources<=set(AR_NAMES) and payload['methodName'] in AR_METHODS and
+             payload['serviceName']=='artifactregistry.googleapis.com' and
+             auth.get('principalEmail')==self.doc['operator'] and not auth.get('serviceAccountDelegationInfo')
+             and start<=instant(entry['timestamp'])<=end and status.get('code') in (3,9,11,400),'AUDIT_CONFLICT')
+        evidence=dict(entry=digest(entry),query=digest(query),utc=entry['timestamp'],status=safe_status(status))
+        print('GRANT1_AUDIT',json.dumps(evidence['status']))
+        path=self.out/'grant1.audit.json'
+        if path.exists():
+            need(read(path)==evidence,'AUDIT_CHANGED')
+        else:
+            save(path,evidence)
+        return sha(path)
+
+    def source_settled(self):
+        original=read(self.out/'before0')
+        post=read(self.out/'grant0.verified')
+        undo=read(self.out/'undo0.verified')
+        row=self.grants[0]
+        desired=p['policy_change'](original,row['addOnly'])
+        self.check_intent('grant0',row['write'],row['method'],{k:desired[k] for k in ('version','etag','bindings')})
+        self.check_intent('undo0',row['write'],row['method'],dict(version=3,etag=post['etag'],
+                          bindings=original.get('bindings',[])))
+        def norm(obj):
+            return normalized(dict(obj,version=3))
+        need(post['etag']!=original['etag'] and undo['etag']!=post['etag'] and
+             norm(post)==norm(dict(desired,etag=post['etag']))==norm(read(self.out/'grant0.response')) and
+             norm(undo)==norm(dict(original,etag=undo['etag'],bindings=original.get('bindings',[])))==
+             norm(read(self.out/'undo0.response'))==norm(self.policy(0)),'SOURCE_REVOKE_DRIFT')
+        self.api(self.generation_url,absent=True)
+        identity=self.api(ACCOUNT)
+        need(identity['uniqueId']==self.uid and identity['email']==SA and identity['projectId']==P and
+             identity.get('disabled') is True,'DISABLE_UNSETTLED')
+
+    def check_role(self,i):
+        role=self.restored[i]
+        key='restore'+str(i)+'-delete'
+        url='https://iam.googleapis.com/v1/'+role['name']
+        current=self.api(url)
+        if not (self.out/(key+'.intent')).exists():
+            need(i==1 and current==role,'ACTIVE_ROLE_DRIFT')
+            return False
+        self.check_intent(key,url+'?etag='+quote(role['etag'],safe=''),'DELETE',None)
+        self.role_shape(i,current,True)
+        response=self.out/(key+'.response')
+        if response.exists():
+            need(read(response)==current,'DELETE_RESPONSE_DRIFT')
+        else:
+            need(i==1 and current['etag']!=role['etag'],'DELETE_UNRESOLVED')
+        return True
+
+    def reconcile_grant(self):
+        self.authenticate_grant()
+        if (self.out/'closed.json').exists():
+            print('G8 already recorded. No replay.')
+            return
+        if (self.billing/'unlink.intent').exists():
+            need((self.out/'cleanup.json').is_file() and (self.out/'grant1.unchanged.json').is_file(),'UNLINK_DRIFT')
+            self.close_billing()
+            return
+        need(input('Type VERIFY for grant1 audit and settlement readbacks only: ')=='VERIFY','NO_VERIFICATION')
+        unchanged(self.before,self.policy(1))
+        audit=self.audit()
+        self.source_settled()
+        self.check_role(0)
+        self.check_role(2)
+        retired=self.check_role(1)
+        self.selectors()
+        self.project()
+        unchanged(self.before,self.policy(1))
+        record=dict(checkpoint=7678124405,policy=digest(self.before),intent=sha(self.out/'grant1.intent'),
+                    consent=sha(self.consent),approval=sha(self.out/'approval.json'),result='UNCHANGED_INCLUDING_ETAG')
+        path=self.out/'grant1.unchanged.json'
+        if path.exists():
+            need(read(path)['record']==record,'RECONCILIATION_DRIFT')
+        else:
+            if not audit:
+                print('Audit status unavailable. Exact HTTP 400 cause unknown. Confirm terminal failure and no pending writes.')
+                need(input('Owner type HTTP 400 SETTLED: ')=='HTTP 400 SETTLED','UNRESOLVED_WRITE')
+            save(path,dict(record=record,audit=audit,utc=now().isoformat()))
+        print('GRANT1_UNCHANGED',sha(path),'No grant or undo replay. Recovery expires',self.recover_by.isoformat())
+        if not retired:
+            print('Only retire',self.restored[1]['name'],'ETag',self.restored[1]['etag'])
+            need(input('Confirm no dependencies or pending writes. Type RETIRE IMAGE ROLE: ')=='RETIRE IMAGE ROLE',
+                 'NO_RETIREMENT')
+            self.check(180)
+            unchanged(self.before,self.policy(1))
+            need(read(self.out/'restore1.response')==self.restored[1] and
+                 not (self.out/'restore1-delete.intent').exists(),'RETIREMENT_CHANGED')
+            self.retire_role(1)
+            need(self.check_role(1),'RETIREMENT_PENDING')
+        unchanged(self.before,self.policy(1))
+        path=self.out/'cleanup.json'
+        if not path.exists():
+            save(path,dict(utc=now().isoformat(),reconciliation=sha(self.out/'grant1.unchanged.json'),
+                           quarantine=['repository','images','apis','disabled builder'],
+                           audit='retained under explicit handoff',deployment=False))
+        self.close_billing()
+
+
 def main():
     os.umask(0o077)
     correct=sys.argv[2:]==['--correct-legacy']
     reconcile=sys.argv[2:]==['--reconcile-copy']
-    settled=reconcile or sys.argv[2:]==['--after-unlink']
+    grant_recovery=sys.argv[2:]==['--recover-grant1']
+    settled=grant_recovery or reconcile or sys.argv[2:]==['--after-unlink']
     need((len(sys.argv)==2 or correct or settled) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
     root=Path(sys.argv[1]).resolve(strict=True)
     private,old,doc,release=m['existing'](Path.home(),recovering=True)
     out=private/NAME
     need(out.is_dir() and not out.is_symlink(),'ORIGINAL_JOURNAL_REQUIRED')
-    runner=(CopyRunner if reconcile else SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
+    runner=(GrantRecovery if grant_recovery else CopyRunner if reconcile else SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
     with (private/'owner.json').open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if settled:
@@ -1648,6 +1880,9 @@ def main():
         runner.s=session
         with session:
             runner.reconcile_api(saved)
+            if grant_recovery:
+                runner.reconcile_grant()
+                return
             if reconcile:
                 runner.resume_copy()
                 return

@@ -89,6 +89,18 @@ def log_query(end):
                 'protoPayload.methodName =~ "(SetIamPolicy|SetIAMPolicy|CreateServiceAccountKey|UploadServiceAccountKey|CreateWorkloadIdentityPool|CreateWorkforcePool|instances.insert|GenerateAccessToken|GenerateIdToken|SignBlob|SignJwt)")'))
 
 
+def audit_gap(policy):
+    # The Credentials log producer is iamcredentials, but its audit configuration is IAM.
+    required={'ADMIN_READ','DATA_READ'}
+    covered=set()
+    exempt=set()
+    for config in policy.get('auditConfigs',[]):
+        if config['service'] in ('allServices','iam.googleapis.com'):
+            for log in config.get('auditLogConfigs',[]):
+                (exempt if log.get('exemptedMembers') else covered).add(log['logType'])
+    return sorted(required-covered),sorted(required & exempt)
+
+
 def collect(session,old,doc,out):
     results={}
     def fetch(label,url,body=None):
@@ -107,10 +119,7 @@ def collect(session,old,doc,out):
 
     policy=fetch('project',sdk['CRM']+':getIamPolicy',POLICY)
     flags=dict(policyUnchanged=policy is not None and digest(policy)==doc['priorPolicy'])
-    enabled={log.get('logType') for audit in (policy or {}).get('auditConfigs',[])
-             if audit.get('service') in ('allServices','iamcredentials.googleapis.com')
-             for log in audit.get('auditLogConfigs',[]) if not log.get('exemptedMembers')}
-    flags['currentCredentialAuditCoverage']={'ADMIN_READ','DATA_READ'}<=enabled
+    flags['currentCredentialAuditCoverage']=policy is not None and not any(audit_gap(policy))
     if policy is not None:
         save(out/'project.json',policy)
     names=(*b['PRESERVE'],*b['REMAIN'])

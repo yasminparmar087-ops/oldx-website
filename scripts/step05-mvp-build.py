@@ -54,6 +54,59 @@ AR_METHODS=('google.devtools.artifactregistry.v1.ArtifactRegistry.SetIamPolicy',
 AR_NAMES=tuple(sorted(loc+'/repositories/'+REPO for loc in LOCATIONS))
 
 
+class BillingDisabled(ValueError):
+    """Only raised for an explicit Google ErrorInfo on a read request."""
+    def __init__(self,endpoint):
+        super().__init__('BILLING_DISABLED')
+        self.endpoint=endpoint
+
+
+def endpoint_label(method,url):
+    from urllib.parse import urlsplit
+    target=urlsplit(url)
+    # Only expose service and operation, never paths, principals, query strings or bodies.
+    path=target.path
+    operation=next((name for name in ('getIamPolicy','setIamPolicy','disable','enable','undelete',
+        'cancel','list') if path.endswith(':'+name)),None)
+    if not operation:
+        operation=next((name for name in ('dockerImages','repositories','locations','triggers','builds',
+            'defaultServiceAccount','keys','serviceAccounts','roles','services','jobs','billingInfo','buckets')
+            if name in path.split('/')),'resource')
+    return method+' '+str(target.hostname)+'/'+operation
+
+
+def provider_error(response,method,url):
+    from urllib.parse import urlsplit
+    try:
+        error=response.json()['error']
+        if not isinstance(error,dict):
+            error={}
+    except (ValueError,TypeError,KeyError):
+        error={}
+    label=endpoint_label(method,url)
+    details=error.get('details')
+    info=[d for d in details if isinstance(d,dict) and d.get('@type')=='type.googleapis.com/google.rpc.ErrorInfo'] if isinstance(details,list) else []
+    reasons=[d.get('reason') for d in info]
+    codes=[v for v in reasons if isinstance(v,str) and re.fullmatch('[A-Z0-9_]{1,80}',v)]
+    status=error.get('status')
+    if not isinstance(status,str) or not re.fullmatch('[A-Z0-9_]{1,80}',status):
+        status='UNKNOWN'
+    print('PROVIDER_ERROR',label,response.status_code,status,','.join(codes) or 'NO_ERROR_INFO',flush=True)
+    read_only=method=='GET' or (method=='POST' and url.endswith((':getIamPolicy','/entries:list')))
+    if (read_only and response.status_code==403 and error.get('code',403)==403 and
+        status=='PERMISSION_DENIED' and reasons==['BILLING_DISABLED'] and info[0].get('domain')=='googleapis.com'):
+        metadata=info[0].get('metadata',{})
+        if (isinstance(metadata,dict) and metadata.get('consumer') in (None,'projects/'+P,'projects/'+N)
+            and metadata.get('service') in (None,urlsplit(url).hostname)):
+            return BillingDisabled(label)
+    if url==CRM+':setIamPolicy':
+        try:
+            print('PROJECT_IAM_ERROR',json.dumps(safe_status(error)),flush=True)
+        except (ValueError,KeyError,TypeError,AttributeError):
+            pass
+    return ValueError('HTTP_'+str(response.status_code))
+
+
 def safe_status(status):
     def clean(value):
         text=re.sub(r'[^ -~]',' ',str(value))
@@ -437,6 +490,7 @@ def exclusion(operator,subjects,policies,roles,grants):
 
 
 class Runner:
+    propagating=False
     paired=False
     role_prefix='role'
     builder_action='builder'
@@ -479,25 +533,64 @@ class Runner:
     def api(self,url,body=None,*,method=None,absent=False,raw=False):
         self.check(30)
         method=method or ('GET' if body is None else 'POST')
+        if self.propagating or getattr(self,'checking_unlinked',False):
+            need(method=='GET' or (method=='POST' and url.endswith((':getIamPolicy','/entries:list'))),
+                 'ADMISSION_READ_ONLY')
         need(not (url.startswith(AR_ROOT) and ':setIamPolicy' in url),'REPOSITORY_WRITE_FORBIDDEN')
         kwargs={'allow_redirects':False,'timeout':25}
         if isinstance(body,bytes):
             kwargs.update(data=body,headers={'Content-Type':'application/gzip'})
         elif body is not None:
             kwargs['json']=body
-        r=self.s.request(method,url,**kwargs)
-        if absent:
-            need(r.status_code==404,'NOT_PROVEN_ABSENT')
-            return
-        if url==CRM+':setIamPolicy' and r.status_code not in (200,201,204):
+        while True:
             try:
-                print('PROJECT_IAM_ERROR',json.dumps(safe_status(r.json()['error'])),flush=True)
-            except (ValueError,KeyError,TypeError,AttributeError):
-                pass
-        need(r.status_code in (200,201,204),'HTTP_'+str(r.status_code))
+                r=self.s.request(method,url,**kwargs)
+            except Exception as error:
+                print('PROVIDER_ERROR',endpoint_label(method,url),type(error).__name__,flush=True)
+                raise
+            if absent and r.status_code==404:
+                return
+            if r.status_code in (200,201,204):
+                if absent:
+                    print('PROVIDER_ERROR',endpoint_label(method,url),'NOT_PROVEN_ABSENT',flush=True)
+                    raise ValueError('NOT_PROVEN_ABSENT')
+                break
+            error=provider_error(r,method,url)
+            if not isinstance(error,BillingDisabled) or not self.propagating or not self.forward:
+                raise error
+            self.propagation_wait()
         if raw:
             return r.content
-        return r.json() if r.content else {}
+        try:
+            return r.json() if r.content else {}
+        except ValueError:
+            print('PROVIDER_ERROR',endpoint_label(method,url),'INVALID_JSON',flush=True)
+            raise
+
+    def propagation_wait(self):
+        delay=min(30,2**(self.propagation_count+1))
+        need(self.propagation_count<8 and time.monotonic()+delay<self.propagation_limit,
+             'BILLING_PROPAGATION_TIMEOUT')
+        self.check(125*60+delay)
+        self.propagation_count+=1
+        print('Billing propagation read retry',self.propagation_count,'in',delay,'seconds',flush=True)
+        time.sleep(delay)
+        self.check(125*60)
+
+    def billing_readback(self,link):
+        while True:
+            state=self.api(b['BILL'])
+            if not self.paired:
+                break
+            need(state.get('projectId')==P,'BILLING_PROJECT_CHANGED')
+            if state.get('billingEnabled') is True:
+                break
+            need(state.get('billingEnabled',False) is False and
+                 state.get('billingAccountName') in (None,'',link['body']['billingAccountName']),
+                 'BILLING_ACCOUNT_CHANGED')
+            self.propagation_wait()
+        b['verify'](link,state)
+        return state
 
     def once(self,name,url,body,method='POST'):
         self.stage=name
@@ -595,6 +688,16 @@ class Runner:
             need(not local.get('bindings'),'NEW_DELEGATION')
             local_hashes[email]=digest(local)
         need(len(set(emails))==8,'ACCOUNT_SCOPE')
+        self.controllers=dict(parent=digest(project),locals=local_hashes,selectors={})
+        if not getattr(self,'checking_unlinked',False):
+            self.controller_activity(emails)
+        if not selectors:
+            return
+        self.selectors()
+        if self.paired:
+            self.controllers['providerSelectors']=self.provider_selectors()
+
+    def controller_activity(self,emails):
         # Detect new use or delegation since the verified audit change. Log silence
         # cannot establish expiry. Exclusion relies on exact policy and selector guards.
         audit=self.private.glob('build-preflight-*/audit-7674283661/enable/intent.json')
@@ -609,12 +712,7 @@ class Runner:
             'UpdateService$|RunJob$|CreateBuild$|CreateBuildTrigger$)")'))
         events=self.api('https://logging.googleapis.com/v2/entries:list',query)
         need(not events.get('entries') and not events.get('nextPageToken'),'NEW_CONTROLLER_ACTIVITY')
-        self.controllers=dict(parent=digest(project),locals=local_hashes,audit=digest(events),selectors={})
-        if not selectors:
-            return
-        self.selectors()
-        if self.paired:
-            self.controllers['providerSelectors']=self.provider_selectors()
+        self.controllers['audit']=digest(events)
 
     def selectors(self):
         for location in ['global','asia-south1']:
@@ -633,10 +731,26 @@ class Runner:
         self.controllers['builder']=digest([identity,local,keys])
         need(identity['uniqueId'] not in self.release['pinned']['uids'].values(),'UID_REUSE')
 
-    def admit(self,label,project,created=None,granted=False):
-        self.stage='access-'+label
-        need((label=='legacy' and created is None and not granted) or
-             (self.forward and label in ('initial','enabled','copy','upload','grant','dispatch')),'ACCESS_STAGE')
+    def expand_roles(self,policies,label,granted):
+        # Expand each predefined role once per attempt, and refresh at dispatch.
+        expanded={}
+        names={row['role'] for obj in policies.values() for row in obj.get('bindings',[])}
+        if label=='initial':
+            names.update(b['RELEASE'])
+        for role in sorted(names):
+            if role not in self.roles or granted or label in ('legacy','enabled'):
+                need(re.fullmatch('roles/[A-Za-z0-9_.]+',role) or
+                     role in {g['addOnly']['role'] for g in self.grants},'ROLE_SCOPE')
+                obj=self.api('https://iam.googleapis.com/v1/'+role)
+                perms=sorted(obj['includedPermissions'])
+                need(obj['name']==role and not obj.get('deleted') and perms and
+                     all(isinstance(q,str) and q and '*' not in q for q in perms),'ROLE_UNKNOWN')
+                need(role not in self.roles or self.roles[role]==perms,'ROLE_CHANGED')
+                self.roles[role]=perms
+            expanded[role]=self.roles[role]
+        return expanded
+
+    def roster(self,label,created):
         old=self.controllers['locals']
         # Scope the identity list to this project and fail on any extra local intermediary.
         def accounts():
@@ -657,12 +771,24 @@ class Runner:
         names=(*b['PRESERVE'],*b['REMAIN'])
         for k,n in zip(('mediator','gateway','backend','reader','client','publisher'),names):
             need(ids[n+'@'+P+'.iam.gserviceaccount.com']==self.release['pinned']['uids'][k],'SUBJECT_UID')
-        if created:
-            need(ids[SA]==created['uniqueId'] and self.controllers.get('builder') and
-                 len(self.controllers['selectors'])==4,'INCOMPLETE_CONTROLLER')
+        return ids
+
+    def source_configuration(self):
         cfg=self.api(STORAGE+'?fields=iamConfiguration')['iamConfiguration']
         need(cfg['uniformBucketLevelAccess']['enabled'] is True and
              cfg['publicAccessPrevention']=='enforced','ACL_OR_PUBLIC_PATH')
+        return cfg
+
+    def admit(self,label,project,created=None,granted=False):
+        self.stage='access-'+label
+        need((label=='legacy' and created is None and not granted) or
+             (self.forward and label in ('initial','enabled','copy','upload','grant','dispatch')),'ACCESS_STAGE')
+        old=self.controllers['locals']
+        ids=self.roster(label,created)
+        if created:
+            need(ids[SA]==created['uniqueId'] and self.controllers.get('builder') and
+                 len(self.controllers['selectors'])==4,'INCOMPLETE_CONTROLLER')
+        cfg=self.source_configuration()
         policies=dict(project=project)
         for i,name in enumerate(('source','repository') if created else ('source',)):
             live=self.policy(i)
@@ -672,22 +798,7 @@ class Runner:
             if changed:
                 need(normalized(live)==normalized(read(self.out/('grant'+str(i)+'.verified'))),'GRANT_DRIFT')
             policies[name]=live
-        # Expand each predefined role once per attempt, and refresh at dispatch.
-        expanded={}
-        names={row['role'] for obj in policies.values() for row in obj.get('bindings',[])}
-        if label=='initial':
-            names.update(b['RELEASE'])
-        for role in sorted(names):
-            if role not in self.roles or granted or label in ('legacy','enabled'):
-                need(re.fullmatch('roles/[A-Za-z0-9_.]+',role) or
-                     role in {g['addOnly']['role'] for g in self.grants},'ROLE_SCOPE')
-                obj=self.api('https://iam.googleapis.com/v1/'+role)
-                perms=sorted(obj['includedPermissions'])
-                need(obj['name']==role and not obj.get('deleted') and perms and
-                     all(isinstance(q,str) and q and '*' not in q for q in perms),'ROLE_UNKNOWN')
-                need(role not in self.roles or self.roles[role]==perms,'ROLE_CHANGED')
-                self.roles[role]=perms
-            expanded[role]=self.roles[role]
+        expanded=self.expand_roles(policies,label,granted)
         additions={}
         if granted:
             for i,name in enumerate(('source','repository','project')):
@@ -1136,6 +1247,10 @@ class Runner:
             class Recovery(b['Run']):
                 def gate(inner,n):
                     self.check(90)
+                def call(inner,url,method='GET',body=None):
+                    need(url==b['BILL'] and ((method=='GET' and body is None) or
+                         (method=='PUT' and body=={'billingAccountName':''})),'RECOVERY_BILLING_ONLY')
+                    return self.api(url,body,method=method)
             recovery=Recovery(self.s,setup,self.old)
             recovery.packet=dict(self.old,recoveryExpiry=self.recover_by.isoformat())
             recovery.recover()
@@ -1293,6 +1408,9 @@ class Runner:
 
     def legacy_check(self):
         self.control()
+        return self.default_selectors()
+
+    def default_selectors(self):
         defaults={}
         for loc in ('global','asia-south1'):
             base='projects/'+P+'/locations/'+loc
@@ -1480,7 +1598,8 @@ class SettledRunner(Runner):
         return dict(history=self.history_hashes,actor=self.doc['operator'],packet=proof['PACKET'],
                     script=sha(HERE),risk=p['RISK'],start=anchor.isoformat(),end=self.end.isoformat(),
                     recover=self.recover_by.isoformat(),link=link,unlink=self.old['unlink'],cost=cost,
-                    alert=self.old['alert'],checkpoint=7677479676,build=False,iam=False)
+                    alert=self.old['alert'],checkpoint=7678635500 if 'prelink' in self.history_hashes else 7677479676,
+                    build=False,iam=False)
 
     def unlinked(self):
         state=self.api(b['BILL'])
@@ -1530,7 +1649,8 @@ class SettledRunner(Runner):
             m['project_gate'](self.doc,before,agents)
             prelink=self.prelink_admission(before)
             self.history_hashes['prelink']=digest(prelink)
-            print('PRELINK_READ_ONLY_PASS',self.history_hashes['prelink'],prelink['inventory']['only'])
+            print('PRELINK_INDEPENDENT_CHECKS_VERIFIED',self.history_hashes['prelink'])
+            print('Pending provider reads',prelink['pending'],'Full live admission required after relink.')
             print('Provider powers remain. Cloud Build can create on push. Cloud Run can create repositories.')
             print('No Run deployment, source deploy, trigger, other push or provider action is authorized.')
             print('Monitoring detects drift and cannot prevent creation. Decline if this residual is unacceptable.')
@@ -1555,6 +1675,7 @@ class SettledRunner(Runner):
         for name in ('packet.json','source.tgz','consent.json','apis.verified'):
             write_bytes(self.out/name,(parent/name).read_bytes())
         if self.paired:
+            need(digest(prelink)==scope['history']['prelink'],'PRELINK_CHANGED')
             save(self.billing/'prelink.json',prelink)
         save(auth,dict(scope=scope,phrase=phrase,utc=now().isoformat()))
         self.bind_restart(scope)
@@ -1562,8 +1683,11 @@ class SettledRunner(Runner):
         def execute():
             response=self.api(b['BILL'],scope['link']['body'],method='PUT')
             save(self.billing/'link.response',response)
-            live=self.api(b['BILL'])
-            b['verify'](scope['link'],live)
+            if self.paired:
+                self.propagation_limit=time.monotonic()+180
+                self.propagation_count=0
+                self.propagating=True
+            live=self.billing_readback(scope['link'])
             save(self.billing/'link.verified',live)
             print('Verify only the matching project alert',scope['alert'],'monthly gross INR',self.old['grossINR'][1],
                   '50% and 100% actual, no credits, owner email. Restore only if missing. Monitor manually.')
@@ -1589,6 +1713,7 @@ class SettledRunner(Runner):
                 self.start_build()
                 print('PROVIDER_SIGNED_BUILD',sha(self.out/'provider.json'))
         def cleanup():
+            self.propagating=False
             self.forward=False
             if (self.out/'legacy.intent').exists() and not (self.out/'legacy.verified').exists():
                 raise ValueError('IAM_PENDING')
@@ -1789,6 +1914,10 @@ class CopyRunner(SettledRunner):
     def pre_restore(self):
         self.retired()
         self.legacy_check()
+        self.builder_inputs()
+        self.admit('copy' if self.consent==self.out/'handoff.json' else 'enabled',self.project(),self.created)
+
+    def builder_inputs(self):
         inputs=self.archive if getattr(self,'checking_unlinked',False) else self.out
         need(sha(inputs/'source.tgz')==self.doc['source'] and sha(self.out/'base-manifest.json')==p['BASE']
              and sha(inputs/'packet.json')==proof['PACKET'],'RETAINED_INPUT')
@@ -1797,7 +1926,6 @@ class CopyRunner(SettledRunner):
         need(not local.get('bindings') and not keys.get('keys') and not keys.get('nextPageToken'),'BUILDER_CONTROLLER')
         self.controllers['builder']=digest([self.uid,local,keys])
         self.access=sha(self.archive/'copy.reconciled.json')
-        self.admit('copy' if self.consent==self.out/'handoff.json' else 'enabled',self.project(),self.created)
         for i,g in enumerate(self.grants):
             need(g['addOnly']['role']==self.saved_roles[i]['name'],'ROLE_TARGET')
 
@@ -2082,29 +2210,96 @@ class ProjectLease(GrantRecovery):
         return dict(run=run,activity=digest(events),build=build_destinations(self.doc,self.release))
 
     def prelink_admission(self,project):
-        # All checks run with billing still OFF. No persisted forward marker
-        # until the owner has reviewed the exact residual and relink scope.
         prior_out,prior_consent=self.out,self.consent
         self.checking_unlinked=True
+        pending={}
+        checked=[]
+        def probe(key,fn):
+            try:
+                value=fn()
+            except BillingDisabled as error:
+                pending[key]=error.endpoint
+                return None
+            checked.append(key)
+            return value
         try:
             with tempfile.TemporaryDirectory(dir=self.private) as folder:
                 self.out=Path(folder)
                 self.consent=self.previous/'handoff.json'
                 self.retained_files()
-                self.destination()
-                self.pre_restore()
-                self.isolation('review')
-                access=read(self.out/'access-enabled.json')
-                need(access['policyHashes']['project']==digest(project) and
-                     self.project()==project,'PRELINK_POLICY_DRIFT')
+                recipe=build_destinations(self.doc,self.release)
+                self.control(False)
+                self.retired()
+                self.builder_inputs()
+                ids=self.roster('enabled',self.created)
+                need(ids[SA]==self.uid,'BUILDER_DRIFT')
+                # Validate the authenticated project boundary before probing metered resources.
+                policies=dict(project=project)
+                roles=self.expand_roles(policies,'enabled',False)
+                creators=creator_gate(project,roles,self.doc['operator'])
+                project_access=exclusion(self.doc['operator'],self.controllers['locals'],policies,roles,{})
+                need(all(project_access['reviewedProviderPaths'].get(v['member'],{}).get('role')==k
+                         for k,v in creators.items()),'CREATOR_PATH_UNVERIFIED')
+                probe('controllerAudit',lambda:self.controller_activity(list(self.controllers['locals'])))
+                probe('buildSelectors',self.selectors)
+                probe('defaultSelectors',self.default_selectors)
+                provider=probe('runAndActivity',self.provider_selectors)
+                probe('sourceConfiguration',self.source_configuration)
+                def source_policy():
+                    live=self.policy(0)
+                    m['resource_gate'](self.doc,'source',read(self.out/'before0'),live,False)
+                    return digest(live)
+                source=probe('sourcePolicy',source_policy)
+                probe('sourceVacancy',self.source_vacancy)
+                probe('repositoryAndBase',self.destination)
+                probe('repositoryPolicy',lambda:unchanged(self.before,self.policy(1)))
+                probe('allLocationsAndActivity',lambda:self.isolation('review'))
+                inventory=None
+                if 'allLocationsAndActivity' not in pending:
+                    inventory=read(self.out/'isolation-review.json')['inventory']
+                need(self.project()==project,'PRELINK_POLICY_DRIFT')
                 self.unlinked()
-                return dict(creators=access['creatorBoundary'],project=digest(project),
-                    selectors=access['controls'],excluded=access['excluded'],roles=digest(access['roles']),
-                    inventory=read(self.out/'isolation-review.json')['inventory'],uid=self.uid,
-                    prior=sha(self.previous/'closed.json'),billingEnabled=False)
+                return dict(checkpoint=7678635500,creators=creators,project=digest(project),recipe=recipe,
+                    selectors=self.controllers,provider=provider,excluded=project_access['excluded'],
+                    roles=digest(roles),inventory=inventory,source=source,uid=self.uid,
+                    prior=sha(self.previous/'closed.json'),billingEnabled=False,checked=checked,
+                    pending=pending,fullAdmission=False)
         finally:
             self.out,self.consent=prior_out,prior_consent
             self.checking_unlinked=False
+
+    def source_vacancy(self):
+        # The old generation is settled. Fail before restoring roles if another
+        # live object would conflict with the retained generation-zero upload.
+        need('ifGenerationMatch=0' in self.doc['upload']['url'],'SOURCE_PRECONDITION')
+        self.api(self.object+'?fields=generation',absent=True)
+
+    def verify_linked(self):
+        prelink=read(self.billing/'prelink.json')
+        need(digest(prelink)==self.history_hashes['prelink'] and prelink['fullAdmission'] is False
+             and prelink['uid']==self.uid and prelink['recipe']==build_destinations(self.doc,self.release),
+             'PRELINK_BINDING')
+        self.destination()
+        self.pre_restore()
+        self.source_vacancy()
+        self.isolation('review')
+        project=self.project()
+        access=read(self.out/'access-enabled.json')
+        inventory=read(self.out/'isolation-review.json')['inventory']
+        project_roles={row['role']:access['roles'][row['role']] for row in project['bindings']}
+        need(digest(project_roles)==prelink['roles'] and
+             access['policyHashes']['project']==digest(project)==prelink['project'] and
+             access['creatorBoundary']==prelink['creators'] and access['excluded']==prelink['excluded'] and
+             access['ids'][SA]==self.uid and access['controls']['providerSelectors']['build']==prelink['recipe']
+             and (prelink['inventory'] is None or inventory==prelink['inventory']),'POSTLINK_DRIFT')
+        self.check(125*60)
+        b['verify'](self.old['requests'][0],self.api(b['BILL']))
+        save(self.out/'project.preimage',project)
+        path=self.out/'linked-admission.json'
+        save(path,dict(prelink=digest(prelink),resolved=sorted(prelink['pending']),utc=now().isoformat(),
+            access=sha(self.out/'access-enabled.json'),isolation=sha(self.out/'isolation-review.json'),
+            billing=sha(self.billing/'link.verified'),retries=self.propagation_count,executionAllowed=False))
+        print('LINKED_ADMISSION_VERIFIED',sha(path),'No IAM or build consent consumed.')
 
     def all_repositories(self):
         root=AR_ROOT+p['PROJECT']+'/locations'
@@ -2159,7 +2354,8 @@ class ProjectLease(GrantRecovery):
 
     def lease_scope(self,cost):
         base=self.remaining_scope(cost)
-        return dict(base,checkpoint=7678288722,previous=sha(self.previous/'handoff.json'),
+        return dict(base,checkpoint=7678635500,previous=sha(self.previous/'handoff.json'),
+            linkedAdmission=sha(self.out/'linked-admission.json'),
             history=self.history_hashes,projectPolicy=sha(self.out/'project.preimage'),
             isolation=sha(self.out/'isolation-review.json'),access=sha(self.out/'access-enabled.json'),
             providerResidual='Cloud Build createOnPush and Cloud Run direct create retained only on exact Google agents. No concurrent provider use. Monitoring is not prevention.',
@@ -2176,12 +2372,8 @@ class ProjectLease(GrantRecovery):
 
     def remaining_build(self):
         self.retained_files()
-        self.destination()
-        self.pre_restore()
-        self.isolation('review')
-        project=self.project()
-        need(digest(project)==read(self.out/'access-enabled.json')['policyHashes']['project'],'PROJECT_PREIMAGE_DRIFT')
-        save(self.out/'project.preimage',project)
+        self.verify_linked()
+        self.propagating=False
         print('Accept residual provider authority only if safe. Run retains direct create and Build retains createOnPush.')
         print('No Run/source deploys, triggers, other builds or pushes. Monitoring cannot prevent creation.')
         print('Project-wide temporary Step05ImageIO on',P,'for UID',self.uid,IMAGE_PERMS)

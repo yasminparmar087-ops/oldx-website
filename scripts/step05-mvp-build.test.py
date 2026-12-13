@@ -729,6 +729,9 @@ class Dispatch(unittest.TestCase):
         save(x.archive/'builder.response',x.created)
         for name in ('undo0.verified','handoff.json'):
             save(x.previous/name,{})
+        x.verify_linked=Mock()
+        save(x.out/'linked-admission.json',{})
+        save(x.out/'project.preimage',{})
         save(x.out/'access-enabled.json',dict(policyHashes=dict(project=r['digest']({}))))
         save(x.out/'isolation-review.json',dict(inventory={}))
         x.project=Mock(return_value={})
@@ -1151,21 +1154,142 @@ class Dispatch(unittest.TestCase):
         x.end=None
         x.previous=self.out
         x.unlinked=Mock()
-        x.retained_files=Mock()
-        x.destination=Mock()
-        x.pre_restore=Mock()
-        x.isolation=Mock(side_effect=ValueError('OTHER_REPOSITORY'))
+        x.prelink_admission=Mock(side_effect=ValueError('OTHER_REPOSITORY'))
         role='roles/cloudbuild.serviceAgent'
         x.api=Mock(return_value=dict(bindings=[dict(role=role,members=[r['b']['RELEASE'][role]])]))
         with patch.dict(r['m'],project_gate=Mock()),patch('builtins.input',side_effect=AssertionError),self.assertRaisesRegex(
                 ValueError,'OTHER_REPOSITORY'):
             x.restart_billing(self.out,self.out/'new')
-        x.pre_restore.assert_called_once()
-        x.isolation.assert_called_once_with('review')
+        x.prelink_admission.assert_called_once()
         x.api.assert_called_once_with(r['CRM']+':getIamPolicy',r['m']['POLICY'])
         self.assertFalse((self.out/'new').exists())
 
+    def error_response(self,reason='BILLING_DISABLED',consumer=None):
+        obj=Mock(status_code=403,content=b'{}')
+        obj.json.return_value=dict(error=dict(code=403,status='PERMISSION_DENIED',message='private message',
+            details=[{'@type':'type.googleapis.com/google.rpc.ErrorInfo','domain':'googleapis.com',
+                      'reason':reason,'metadata':dict(service='artifactregistry.googleapis.com',
+                                                     consumer=consumer or 'projects/'+p['N'])}]))
+        return obj
+
+    def test_billing_disabled_only_for_exact_provider_read(self):
+        x=self.lease()
+        x.check=Mock()
+        x.s=Mock()
+        x.s.request.return_value=self.error_response()
+        with self.assertRaises(r['BillingDisabled']):
+            x.api(r['AR'])
+        for response in (self.error_response('IAM_PERMISSION_DENIED'),self.error_response('SERVICE_DISABLED'),
+                         self.error_response(consumer='projects/other'),Mock(status_code=403)):
+            x.s.request.return_value=response
+            with self.assertRaisesRegex(ValueError,'HTTP_403'):
+                x.api(r['AR'])
+        x.s.request.return_value=self.error_response()
+        with self.assertRaisesRegex(ValueError,'HTTP_403'):
+            x.api(r['AR'],{},method='PUT')
+
+    def propagation(self):
+        x=self.lease()
+        x.check=Mock()
+        x.s=Mock()
+        x.propagating=True
+        x.propagation_limit=r['time'].monotonic()+180
+        x.propagation_count=0
+        return x
+
+    def test_propagation_retries_reads_only(self):
+        x=self.propagation()
+        ok=Mock(status_code=200,content=b'{}')
+        ok.json.return_value={'name':'repo'}
+        x.s.request.side_effect=[self.error_response(),self.error_response(),ok]
+        with patch('time.sleep') as sleep:
+            self.assertEqual(x.api(r['AR']),{'name':'repo'})
+        self.assertEqual([c.args[0] for c in sleep.call_args_list],[2,4])
+        with self.assertRaisesRegex(ValueError,'ADMISSION_READ_ONLY'):
+            x.api(r['b']['BILL'],{},method='PUT')
+        self.assertEqual(x.s.request.call_count,3)
+
+    def test_propagation_bound_and_permanent_denial(self):
+        x=self.propagation()
+        x.s.request.return_value=self.error_response('IAM_PERMISSION_DENIED')
+        with patch('time.sleep') as sleep,self.assertRaisesRegex(ValueError,'HTTP_403'):
+            x.api(r['AR'])
+        sleep.assert_not_called()
+        x.s.request.return_value=self.error_response()
+        with patch('time.sleep') as sleep,self.assertRaisesRegex(ValueError,'BILLING_PROPAGATION_TIMEOUT'):
+            x.api(r['AR'])
+        self.assertEqual(sleep.call_count,8)
+        x.propagation_count=0
+        x.propagation_limit=r['time'].monotonic()+1
+        with patch('time.sleep') as sleep,self.assertRaisesRegex(ValueError,'BILLING_PROPAGATION_TIMEOUT'):
+            x.api(r['AR'])
+        sleep.assert_not_called()
+
+    def test_link_visibility_and_wrong_account(self):
+        x=self.propagation()
+        link=dict(name='link',body=dict(billingAccountName='bill'))
+        off=dict(projectId=p['P'])
+        on=dict(off,billingEnabled=True,billingAccountName='bill')
+        x.api=Mock(side_effect=[off,on,dict(on,billingAccountName='other')])
+        with patch('time.sleep') as sleep:
+            self.assertEqual(x.billing_readback(link),on)
+            with self.assertRaises(ValueError):
+                x.billing_readback(link)
+            sleep.assert_called_once_with(2)
+
+    def test_project_relink_lost_ack_recovery_only(self):
+        x=self.settled()
+        x.__class__=r['ProjectLease']
+        x.archive=self.out
+        x.history_hashes=x.history()
+        x.prelink_admission=Mock(return_value=dict(pending={'repository':'BILLING_DISABLED'}))
+        x.remaining_build=Mock()
+        x.recover=Mock()
+        off=dict(projectId=p['P'])
+        before=dict(bindings=[dict(role='roles/cloudbuild.serviceAgent')])
+        x.api.side_effect=[off,before,off,before,TimeoutError()]
+        folder=self.out/'lease'
+        with patch('builtins.input',self.ready_prompt),self.assertRaises(TimeoutError):
+            x.restart_billing(self.out,folder)
+        x.remaining_build.assert_not_called()
+        self.assertEqual(x.recover.call_count,1)
+        with patch('builtins.input',return_value='RECOVER'):
+            x.restart_billing(self.out,folder)
+        self.assertEqual(x.recover.call_count,2)
+        self.assertEqual(x.api.call_count,5)
+        x.prelink_admission.assert_called_once()
+        self.assertFalse((folder/'handoff.json').exists())
+
+    def test_linked_admission_denial_recovers_without_forward_consent(self):
+        x=self.settled()
+        x.__class__=r['ProjectLease']
+        x.archive=self.out
+        x.history_hashes=x.history()
+        x.prelink_admission=Mock(return_value=dict(pending={'repository':'BILLING_DISABLED'}))
+        x.retained_files=Mock()
+        x.verify_linked=Mock(side_effect=ValueError('HTTP_403'))
+        x.restore_build=Mock()
+        x.recover=Mock()
+        off=dict(projectId=p['P'])
+        on=dict(off,billingEnabled=True,billingAccountName='bill')
+        before=dict(bindings=[dict(role='roles/cloudbuild.serviceAgent')])
+        x.api.side_effect=[off,before,off,before,on,on,r['read'](self.out/'apis.verified')['service']]
+        folder=self.out/'lease'
+        with patch('builtins.input',self.ready_prompt),self.assertRaisesRegex(ValueError,'HTTP_403'):
+            x.restart_billing(self.out,folder)
+        x.recover.assert_called_once()
+        x.restore_build.assert_not_called()
+        self.assertFalse(x.propagating)
+        self.assertFalse((folder/'handoff.json').exists())
+        self.assertFalse(r['read'](folder/'billing/authority.json')['scope']['iam'])
+
     def test_full_role_prelink_read_only(self):
+        self.full_admission(False)
+
+    def test_full_role_split_admission(self):
+        self.full_admission(True)
+
+    def full_admission(self,disabled):
         self.expanded_preflight()
         x=self.provider_fixture()
         x.end=None
@@ -1200,10 +1324,18 @@ class Dispatch(unittest.TestCase):
             step=x.doc['setup'][3+i]['body']
             step['roleId']=row['addOnly']['role'].split('/')[-1]
             x.saved_roles.append(dict(step['role'],name=row['addOnly']['role'],etag='retired',deleted=True,stage='GA'))
-        def api(url,body=None):
+        linked=False
+        x.doc['upload']=dict(url='upload?ifGenerationMatch=0')
+        def api(url,body=None,absent=False):
+            if absent:
+                self.assertEqual(url,x.object+'?fields=generation')
+                return
             if body is not None:
                 self.assertTrue(url.endswith((':getIamPolicy','entries:list')),url)
-            if url==r['b']['BILL']: return dict(projectId=p['P'],billingEnabled=False)
+            if url==r['b']['BILL']:
+                return dict(projectId=p['P'],billingEnabled=True,billingAccountName='bill') if linked else dict(projectId=p['P'])
+            if disabled and not linked and url.startswith(r['AR_ROOT']):
+                raise r['provider_error'](self.error_response(),'GET',url)
             if url==r['CRM']+':getIamPolicy': return project
             if url==r['AR']: return repo
             if url.startswith(r['AR']+'/dockerImages'):
@@ -1230,6 +1362,33 @@ class Dispatch(unittest.TestCase):
             x.release['base']=p['REGISTRY']+'/oldx-step05-v2-custom-base@sha256:'+p['BASE']
             x.doc['copy'][3]=x.release['base'].split('@')[0]+':base-'+p['BASE'][:12]
             result=x.prelink_admission(project)
+            self.assertFalse(result['fullAdmission'])
+            if disabled:
+                self.assertEqual(set(result['pending']),{'repositoryAndBase','repositoryPolicy','allLocationsAndActivity'})
+                self.assertIsNone(result['inventory'])
+                self.assertIn('sourcePolicy',result['checked'])
+                self.assertIn('buildSelectors',result['checked'])
+                linked=True
+                x.out=self.out/'linked'
+                x.billing=x.out/'billing'
+                x.billing.mkdir(parents=True)
+                save(x.billing/'prelink.json',result)
+                save(x.billing/'link.verified',api(r['b']['BILL']))
+                x.history_hashes=dict(prelink=r['digest'](result))
+                x.consent=x.out/'consent.json'
+                save(x.consent,{})
+                x.propagation_count=1
+                x.propagating=True
+                for name in ('packet.json','source.tgz'):
+                    (x.out/name).write_bytes((x.archive/name).read_bytes())
+                x.retained_files()
+                x.verify_linked()
+                evidence=r['read'](x.out/'linked-admission.json')
+                self.assertEqual(evidence['resolved'],sorted(result['pending']))
+                self.assertFalse(evidence['executionAllowed'])
+                self.assertFalse((x.out/'handoff.json').exists())
+            else:
+                self.assertFalse(result['pending'])
         self.assertEqual(set(result['creators']),set(r['PROVIDER_CREATORS']))
         self.assertEqual(len(result['excluded']),9)
         self.assertFalse(result['billingEnabled'])

@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import pwd
 import re
+import random
+from email.utils import parsedate_to_datetime
 import runpy
 import shutil
 import subprocess
@@ -97,6 +99,13 @@ def provider_error(response,method,url,*,vacancy_url=None):
             return BillingDisabled(label+' accountDisabled')
     details=error.get('details')
     info=[d for d in details if isinstance(d,dict) and d.get('@type')=='type.googleapis.com/google.rpc.ErrorInfo'] if isinstance(details,list) else []
+    if response.status_code==429:
+        for item in info[:2]:
+            meta=item.get('metadata')
+            if isinstance(meta,dict):
+                safe={k:v for k,v in meta.items() if k in ('quota_metric','quota_limit','service','consumer')
+                      and isinstance(v,str) and re.fullmatch('[A-Za-z0-9_./:-]{1,160}',v)}
+                print('QUOTA_INFO',json.dumps(safe,sort_keys=True),flush=True)
     reasons=[d.get('reason') for d in info]
     codes=[v for v in reasons if isinstance(v,str) and re.fullmatch('[A-Z0-9_]{1,80}',v)]
     status=error.get('status')
@@ -550,6 +559,11 @@ class Runner:
             need(method=='GET' or (method=='POST' and url.endswith((':getIamPolicy','/entries:list'))),
                  'ADMISSION_READ_ONLY')
         need(not (url.startswith(AR_ROOT) and ':setIamPolicy' in url),'REPOSITORY_WRITE_FORBIDDEN')
+        retryable=(method=='GET' and body is None) or (method=='POST' and (
+            url in (CRM+':getIamPolicy','https://logging.googleapis.com/v2/entries:list') or
+            (url.startswith(b['IAM']+'/') and url.endswith(':getIamPolicy') and '?' not in url)))
+        retries=0
+        quota_end=None
         kwargs={'allow_redirects':False,'timeout':25}
         if isinstance(body,bytes):
             kwargs.update(data=body,headers={'Content-Type':'application/gzip'})
@@ -574,6 +588,38 @@ class Runner:
                                               (self.propagating and self.link_visible))):
                 vacancy_url=self.source_probe_url()
             error=provider_error(r,method,url,vacancy_url=vacancy_url)
+            if r.status_code==429:
+                phase='recovery' if not self.forward else 'postlink' if self.propagating else (
+                    'prelink' if getattr(self,'checking_unlinked',False) else self.stage)
+                print('QUOTA_429',phase,self.stage,endpoint_label(method,url),'attempt',retries+1,flush=True)
+                if not retryable or retries>=5:
+                    raise error
+                if quota_end is None:
+                    quota_end=min(time.monotonic()+150,getattr(self,'poll_limit',float('inf')))
+                    if self.forward and self.expiry and self.stage=='build':
+                        quota_end=min(quota_end,time.monotonic()+(self.expiry-now()-2*MIN).total_seconds())
+                    if self.propagating:
+                        quota_end=min(quota_end,self.propagation_limit)
+                hint=r.headers.get('Retry-After')
+                delay=3*2**retries+random.uniform(0,1)
+                if hint:
+                    try:
+                        seconds=int(hint) if hint.isdigit() else (parsedate_to_datetime(hint)-now()).total_seconds()
+                        delay=max(delay,seconds)
+                    except (TypeError,ValueError,OverflowError):
+                        raise error
+                margin=125*60 if self.propagating else 30
+                if time.monotonic()+delay+25>=quota_end:
+                    print('QUOTA_BUDGET_EXHAUSTED',phase,flush=True)
+                    raise error
+                self.check(margin+delay)
+                retries+=1
+                print('QUOTA_READ_RETRY',retries,'delay_seconds',round(delay,2),flush=True)
+                time.sleep(delay)
+                self.check(margin)
+                if time.monotonic()+25>=quota_end:
+                    raise error
+                continue
             if not isinstance(error,BillingDisabled) or not self.propagating or not self.forward:
                 raise error
             self.propagation_wait()
@@ -625,11 +671,16 @@ class Runner:
         delay=1
         while True:
             try:
-                value=fn()
+                previous=getattr(self,'poll_limit',float('inf'))
+                self.poll_limit=min(previous,limit)
+                try:
+                    value=fn()
+                finally:
+                    self.poll_limit=previous
                 if ok(value):
                     return value
             except ValueError as error:
-                if str(error) not in ('HTTP_404','HTTP_429','HTTP_500','HTTP_502','HTTP_503','HTTP_504'):
+                if str(error) not in ('HTTP_404','HTTP_500','HTTP_502','HTTP_503','HTTP_504'):
                     raise
             need(time.monotonic()+delay<limit,'READBACK_TIMEOUT')
             time.sleep(delay)
@@ -1752,6 +1803,7 @@ class SettledRunner(Runner):
             return
         self.forward=True
         self.end=None
+        self.stage='prelink'
         self.unlinked()
         before=self.api(CRM+':getIamPolicy',m['POLICY'])
         if self.paired:
@@ -2032,7 +2084,9 @@ class CopyRunner(SettledRunner):
         self.retired()
         self.legacy_check()
         self.builder_inputs()
-        self.admit('copy' if self.consent==self.out/'handoff.json' else 'enabled',self.project(),self.created)
+        project=self.project()
+        self.admit('copy' if self.consent==self.out/'handoff.json' else 'enabled',project,self.created)
+        return project
 
     def builder_inputs(self):
         inputs=self.archive if getattr(self,'checking_unlinked',False) else self.out
@@ -2300,12 +2354,48 @@ class ProjectLease(GrantRecovery):
                         decisions=self.scope['decisions']+[7677859460,7678124405,7678288722])
         self.actors=['roles/cloudbuild.serviceAgent']
 
-    def run_lease(self):
+    def closed_relink(self,folder):
+        billing=folder/'billing'
+        need(not folder.is_symlink() and not billing.is_symlink() and (folder/'closed.json').is_file()
+             and not list(folder.glob('*.intent')) and not any((folder/name).exists() for name in
+             ('handoff.json','review.json','approval.json','intent.json','provider.json','STOP')),
+             'PRIOR_RELINK_NOT_SETTLED')
+        saved=read(billing/'authority.json')
+        scope=saved['scope']
+        self.renewal=scope['risk']
+        anchor=instant(scope['start'])
+        history=dict(self.history_hashes,prelink=digest(read(billing/'prelink.json')))
+        expected=self.authority(anchor,scope['cost'])
+        need(scope==dict(expected,history=history,checkpoint=7678635500,
+                         script='1f68c25c0ce4759b9f92e599b2f97529802391bf14dff3487a20a340fe6c102a')
+             and saved['phrase']=='RELINK AND RECOVER '+digest(scope)[:20]
+             and read(billing/'link.intent')==scope['link'] and read(billing/'alert.json')['name']==scope['alert']
+             and read(billing/'unlink.intent')==self.old['unlink'],'PRIOR_RELINK_AUTHORITY')
+        b['verify'](scope['link'],read(billing/'link.verified'))
+        state=read(billing/'unlinked')
+        closed=read(folder/'closed.json')
+        cleanup=read(folder/'cleanup.json')
+        need(state.get('projectId')==P and not state.get('billingEnabled') and not state.get('billingAccountName')
+             and cleanup['deployment'] is False and anchor<=instant(saved['utc'])<=instant(cleanup['utc'])
+             <=instant(closed['utc'])<=min(now(),self.recover_by)
+             and closed==dict(utc=closed['utc'],unlink=sha(billing/'unlinked'),buildVerified=False,executionAllowed=False),
+             'PRIOR_RELINK_CLOSURE')
+        self.history_hashes['closedRelink']={name:sha(folder/name) for name in
+            ('billing/authority.json','billing/unlinked','cleanup.json','closed.json')}
+        print('CLOSED_RELINK_VERIFIED',sha(folder/'closed.json'))
+
+    def run_lease(self,after_quota=False):
         need(sha(Path(proof['__file__']))=='fc209d67a8666d4038bec2143b7d6fe55ffedf7b19d1ecd4e5c40e6cbcb074d0',
              'RENEWAL_VERIFIER')
         self.settled_inputs()
         directory=self.private/(NAME+'-7678288722')
-        if (directory/'billing/link.intent').exists():
+        if after_quota:
+            self.closed_relink(directory)
+            directory=self.private/(NAME+'-7700080273')
+            if not (directory/'billing/link.intent').exists() and not (directory/'closed.json').exists():
+                proof['validate_renewal'](self.renewal,now())
+                print('BASE_DECISION_REUSED',digest(self.renewal),self.renewal['exclusiveEnd'])
+        elif (directory/'billing/link.intent').exists():
             self.renewal=read(directory/'billing/authority.json')['scope']['risk']
         else:
             self.pending_renewal=True
@@ -2428,10 +2518,9 @@ class ProjectLease(GrantRecovery):
              and prelink['uid']==self.uid and prelink['recipe']==build_destinations(self.doc,self.release),
              'PRELINK_BINDING')
         self.destination()
-        self.pre_restore()
+        project=self.pre_restore()
         vacancy=self.source_vacancy()
         self.isolation('review')
-        project=self.project()
         access=read(self.out/'access-enabled.json')
         inventory=read(self.out/'isolation-review.json')['inventory']
         project_roles={row['role']:access['roles'][row['role']] for row in project['bindings']}
@@ -2575,7 +2664,8 @@ def main():
     correct=sys.argv[2:]==['--correct-legacy']
     reconcile=sys.argv[2:]==['--reconcile-copy']
     grant_recovery=sys.argv[2:]==['--recover-grant1']
-    project_lease=sys.argv[2:]==['--project-imageio']
+    after_quota=sys.argv[2:]==['--after-429']
+    project_lease=after_quota or sys.argv[2:]==['--project-imageio']
     settled=project_lease or grant_recovery or reconcile or sys.argv[2:]==['--after-unlink']
     need((len(sys.argv)==2 or correct or settled) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
     root=Path(sys.argv[1]).resolve(strict=True)
@@ -2597,7 +2687,7 @@ def main():
         with session:
             runner.reconcile_api(saved)
             if project_lease:
-                runner.run_lease()
+                runner.run_lease(after_quota)
                 return
             if grant_recovery:
                 runner.reconcile_grant()

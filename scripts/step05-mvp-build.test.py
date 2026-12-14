@@ -1408,6 +1408,103 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(x.api.call_count,2)
         self.assertEqual(r['read'](next(self.out.glob('role-change-*/error.json')))['index'],1)
 
+    def quota_response(self,hint=None):
+        response=self.error_response('RATE_LIMIT_EXCEEDED')
+        response.status_code=429
+        error=response.json()['error']
+        error.update(code=429,status='RESOURCE_EXHAUSTED')
+        error['details'][0]['metadata'].update(quota_metric='crm/read',quota_limit='ReadsPerMinute',private='hidden')
+        response.headers={} if hint is None else {'Retry-After':hint}
+        return response
+
+    def test_quota_read_retries(self):
+        x=self.propagation()
+        ok=Mock(status_code=200,content=b'{}')
+        ok.json.return_value={'etag':'same'}
+        x.s.request.side_effect=[self.quota_response('10'),self.quota_response(),ok]
+        with patch('builtins.print') as output,patch.object(r['random'],'uniform',return_value=.5),patch.object(r['time'],'sleep') as wait:
+            self.assertEqual(x.api(r['CRM']+':getIamPolicy',r['m']['POLICY']),{'etag':'same'})
+        self.assertEqual([c.args[0] for c in wait.call_args_list],[10,6.5])
+        self.assertEqual(len(set(map(str,x.s.request.call_args_list))),1)
+        text=str(output.call_args_list)
+        self.assertIn('ReadsPerMinute',text)
+        self.assertIn('postlink',text)
+        self.assertNotIn('hidden',text)
+        self.assertNotIn('private message',text)
+
+    def test_quota_recovery_exhaustion_and_budget(self):
+        x=self.propagation()
+        x.propagating=x.forward=False
+        with patch('builtins.print'),patch.object(r['time'],'sleep') as wait:
+            x.s.request.return_value=self.quota_response()
+            with self.assertRaisesRegex(ValueError,'HTTP_429'):
+                x.api(r['b']['BILL'])
+            self.assertEqual((wait.call_count,x.s.request.call_count),(5,6))
+            x.s.request.return_value=self.quota_response('300')
+            with self.assertRaisesRegex(ValueError,'HTTP_429'):
+                x.api(r['b']['BILL'])
+            self.assertEqual((wait.call_count,x.s.request.call_count),(5,7))
+
+    def test_quota_poll_no_outer_retry(self):
+        x=self.propagation()
+        x.s.request.return_value=self.quota_response('70')
+        with patch('builtins.print'),patch.object(r['time'],'sleep') as wait,self.assertRaisesRegex(ValueError,'HTTP_429'):
+            x.poll(lambda:x.api(r['AR']),bool,60)
+        self.assertEqual(x.s.request.call_count,1)
+        wait.assert_not_called()
+
+    def test_quota_never_replay_writes(self):
+        x=self.propagation()
+        x.propagating=False
+        x.s.request.return_value=self.quota_response()
+        with patch('builtins.print'),patch.object(r['time'],'sleep') as wait:
+            for method,url in [('POST',r['CRM']+':setIamPolicy'),('PUT',r['b']['BILL']),
+                               ('POST',r['BUILD']),('DELETE',r['ACCOUNT']),('PATCH',r['ACCOUNT'])]:
+                with self.assertRaisesRegex(ValueError,'HTTP_429'):
+                    x.api(url,{},method=method)
+            self.assertEqual(x.s.request.call_count,5)
+            wait.assert_not_called()
+
+    def test_quota_closed_only_new_journal(self):
+        x=self.settled()
+        x.__class__=r['ProjectLease']
+        x.archive=self.out
+        x.history_hashes=x.history()
+        x.settled_inputs=Mock()
+        x.restart_billing=Mock()
+        folder=x.private/(r['NAME']+'-7678288722')
+        billing=folder/'billing'
+        billing.mkdir(parents=True)
+        now=r['instant']('2026-12-14T13:06:39Z')
+        x.renewal=dict(r['proof']['RENEWAL'],approved='2026-12-14T13:05:47Z',phrase=r['proof']['renewal_phrase']())
+        save(billing/'prelink.json',{})
+        x.history_hashes['prelink']=r['digest']({})
+        scope=x.authority(now,['85','1','20','255'])
+        scope['script']='1f68c25c0ce4759b9f92e599b2f97529802391bf14dff3487a20a340fe6c102a'
+        save(billing/'authority.json',dict(scope=scope,phrase='RELINK AND RECOVER '+r['digest'](scope)[:20],utc=now.isoformat()))
+        del x.history_hashes['prelink']
+        del x.renewal
+        save(billing/'link.intent',scope['link'])
+        save(billing/'link.verified',dict(billingEnabled=True,billingAccountName='bill'))
+        save(billing/'alert.json',dict(name=scope['alert']))
+        save(billing/'unlink.intent',x.old['unlink'])
+        save(billing/'unlinked',dict(projectId=p['P'],billingEnabled=False))
+        save(folder/'cleanup.json',dict(utc=now.isoformat(),deployment=False))
+        with patch.dict(x.check.__globals__,now=lambda:now),patch('builtins.input',side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError,'PRIOR_RELINK_NOT_SETTLED'):
+                x.run_lease(True)
+            x.restart_billing.assert_not_called()
+            save(folder/'closed.json',dict(utc=now.isoformat(),unlink=r['sha'](billing/'unlinked'),
+                                           buildVerified=False,executionAllowed=False))
+            before={f:r['sha'](f) for f in folder.rglob('*') if f.is_file()}
+            x.run_lease(True)
+            x.restart_billing.assert_called_once_with(x.archive,x.private/(r['NAME']+'-7700080273'))
+            self.assertEqual(scope['risk'],x.renewal)
+            self.assertEqual(before,{f:r['sha'](f) for f in folder.rglob('*') if f.is_file()})
+            save(folder/'handoff.json',{})
+            with self.assertRaisesRegex(ValueError,'PRIOR_RELINK_NOT_SETTLED'):
+                x.run_lease(True)
+
     def test_renewal_exact_and_expiry(self):
         x=self.settled()
         x.__class__=r['ProjectLease']

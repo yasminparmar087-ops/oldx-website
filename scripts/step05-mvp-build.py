@@ -3115,6 +3115,7 @@ class FailedOutputs(ProjectLease):
             'logName="projects/'+P+'/logs/cloudaudit.googleapis.com%2Factivity" AND '
             'timestamp >= "'+stamp(start-margin)+'" AND timestamp <= "'+stamp(end+margin)+'"'))
         matches=[]
+        failed=[]
         tokens=set()
         total=owned=unrelated=0
         resources={prefix+'projects/'+key for key in (P,N)
@@ -3147,6 +3148,16 @@ class FailedOutputs(ProjectLease):
                       'auditChanges',bool((delta or {}).get('auditConfigDeltas')),flush=True)
                 need(payload.get('serviceName')=='cloudresourcemanager.googleapis.com','AGENT_AUDIT_SERVICE')
                 need(not auth.get('serviceAccountDelegationInfo'),'AGENT_AUDIT_DELEGATION')
+                if status==3:
+                    need(event['timestamp']=='2026-12-14T16:01:42.858716Z' and
+                         auth.get('principalEmail')==manager,'AGENT_AUDIT_FAILED_ORIGIN')
+                    for field in ('serviceData','metadata'):
+                        reported=payload.get(field,{}).get('policyDelta',{})
+                        need(not reported.get('bindingDeltas') and not reported.get('auditConfigDeltas'),
+                             'AGENT_AUDIT_FAILED_DELTA')
+                    failed.append(event)
+                    print('AGENT_FAILED_NO_REPORTED_DELTA',event['timestamp'],digest(event),flush=True)
+                    continue
                 need(status==0,'AGENT_AUDIT_STATUS')
                 need(delta and changes,'AGENT_AUDIT_MISSING_DELTA')
                 need(not delta.get('auditConfigDeltas'),'AGENT_AUDIT_CONFIG_CHANGED')
@@ -3171,8 +3182,13 @@ class FailedOutputs(ProjectLease):
             raise ValueError('AGENT_AUDIT_INCOMPLETE')
         print('AGENT_AUDIT pages',page,'events',total,'unrelated',unrelated,'owned',owned,'matching',len(matches),flush=True)
         need(len(matches)==1,'AGENT_AUDIT_COUNT')
+        need(len(failed)==1,'AGENT_AUDIT_FAILED_COUNT')
+        need(owned==1,'AGENT_AUDIT_OWNED_COUNT')
         event=matches[0]
-        return dict(event=digest(event),manager=manager,utc=event['timestamp'],permissions=digest(AGENT_POWERS))
+        need(failed[0]['protoPayload']['methodName']==event['protoPayload']['methodName'] and
+             instant(failed[0]['timestamp'])<instant(event['timestamp']),'AGENT_AUDIT_SEQUENCE')
+        return dict(event=digest(event),manager=manager,utc=event['timestamp'],permissions=digest(AGENT_POWERS),
+                    failed=dict(event=digest(failed[0]),utc=failed[0]['timestamp'],status=3,reportedChanges=0))
 
     def check_history(self,failed,cancelled):
         base=self.release['base']
@@ -3238,6 +3254,16 @@ class FailedOutputs(ProjectLease):
             self.check(90)
             print('CANCELLED recovery only',CANCELLED,'deadline',self.recover_by.isoformat())
             need(input('Type RECOVER for owned recovery only: ')=='RECOVER','RECOVERY_ONLY')
+            self.stage='recovery-receipts'
+            need((target/'undo2.intent').is_file() and (target/'undo2.verified').is_file(),'PAIR_RECEIPTS_REQUIRED')
+            self.saved_roles=[]
+            for i in range(3):
+                key='restore'+str(i)
+                need((target/(key+'-delete.response')).is_file(),'RETIREMENT_RECEIPT_'+str(i))
+                self.role_shape(i,load(key+'.response'),False)
+                retired=load(key+'-delete.response')
+                self.role_shape(i,retired,True)
+                self.saved_roles.append(retired)
             self.stage='cancelled-settlement'
             job=self.api(BUILD+'/'+CANCELLED)
             need(job['id']==CANCELLED and job['projectId']==P and job['status']=='CANCELLED'
@@ -3260,11 +3286,8 @@ class FailedOutputs(ProjectLease):
             print('CANCELLED_SETTLED disabled=1 source=absent')
             self.stage='retire-roles'
             need(normalized(self.policy(2))==normalized(load('undo2.verified')),'PROJECT_INVERSE_DRIFT')
-            for i in (1,2):
-                self.role_shape(i,load('restore'+str(i)+'.response'),False)
-                self.retire_role(i)
-            self.saved_roles=[load('restore'+str(i)+'-delete.response') for i in range(3)]
             self.retired()
+            print('RETIREMENT_READBACK_VERIFIED roles=3 IAM_writes=0')
             self.stage='provider-audit'
             audit=self.provider_audit()
             self.stage='agent-permissions'

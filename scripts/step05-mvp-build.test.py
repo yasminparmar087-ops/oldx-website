@@ -1222,7 +1222,8 @@ class Dispatch(unittest.TestCase):
         x.recover_by=r['now']()+minute
         x.uid='uid'
         x.generation='42'
-        x.authenticate_job=x.source_vacancy=x.role_shape=x.retire_role=x.retired=Mock()
+        x.authenticate_job=x.source_vacancy=x.role_shape=x.retired=Mock()
+        x.retire_role=Mock()
         x.provider_audit=Mock(side_effect=ValueError('AGENT_AUDIT_ORIGIN'))
         x.doc.update(buildPolicy=before,priorPolicy=r['digest'](before),sourcePolicyPin=r['digest'](before))
         x.close_billing=Mock()
@@ -1235,19 +1236,21 @@ class Dispatch(unittest.TestCase):
             save(self.out/f'restore{i}.response',{})
         job=dict(id=r['CANCELLED'],projectId=r['P'],status='CANCELLED',finishTime=start.isoformat())
         identity=dict(uniqueId=x.uid,email=r['SA'],projectId=r['P'],disabled=True)
-        x.api=Mock(side_effect=[job,live,live,after,after,identity,before,404,after])
-        with patch('builtins.input',side_effect=['RECOVER',phrase]),self.assertRaisesRegex(ValueError,'AGENT_AUDIT_ORIGIN'):
+        save(x.consent,dict(utc=(r['now']()-minute).isoformat()))
+        x.api=Mock(side_effect=[live,live,after,after])
+        with patch('builtins.input',return_value=phrase):
+            x.recover_pair(before,post)
+        self.assertEqual(x.api.call_args_list[2].args,(r['CRM']+':setIamPolicy',
+                         dict(policy=desired,updateMask='bindings,etag')))
+        x.api=Mock(side_effect=[job,after,identity,before,404,after])
+        x.once=Mock(side_effect=AssertionError('mutation replay'))
+        with patch('builtins.input',side_effect=['RECOVER']),self.assertRaisesRegex(ValueError,'AGENT_AUDIT_ORIGIN'):
             x.cancelled(self.out)
         self.assertEqual(r['read'](self.out/'undo2.verified'),after)
         self.assertFalse((self.out/'analysis-recovery.json').exists())
         x.close_billing.assert_not_called()
-        self.assertEqual(x.api.call_args_list[3].args,(r['CRM']+':setIamPolicy',
-                         dict(policy=desired,updateMask='bindings,etag')))
-        x.api=Mock(return_value=after)
-        x.recover_by=r['now']()+minute
-        save(x.consent,dict(utc=(r['now']()-minute).isoformat()))
-        x.recover_pair(before,post)
-        self.assertEqual(x.api.call_count,1)
+        x.once.assert_not_called()
+        x.retire_role.assert_not_called()
 
     def test_agent_audit_pages(self):
         x,_,_=self.failed_fixture()
@@ -1265,17 +1268,26 @@ class Dispatch(unittest.TestCase):
                     [dict(action='ADD',role=r['AGENT_ROLE'],member=r['AGENT'])])
         owner=event(x.doc['operator'],[dict(action='ADD',role=g['role'],member=p['MEMBER'],condition=g['condition'])
                     for g in (row['addOnly'] for row in x.cancel_grants[1:])])
+        failed=event('service-agent-manager@system.gserviceaccount.com',[])
+        failed['timestamp']='2026-12-14T16:01:42.858716Z'
+        failed['protoPayload']['status']['code']=3
         other=r['deepcopy'](agent)
         other['protoPayload'].update(resourceName='projects/other/buckets/other',serviceName='storage.googleapis.com',
                                      status=dict(code=7))
         outside=dict(agent,timestamp=(t+minute+r['timedelta'](seconds=1)).isoformat())
         x.api=Mock(side_effect=[dict(entries=[other,owner],nextPageToken='a'),dict(nextPageToken='b'),
-                                dict(entries=[agent,other,outside])])
-        self.assertEqual(x.provider_audit()['event'],r['digest'](agent))
+                                dict(entries=[agent,failed,outside])])
+        receipt=x.provider_audit()
+        self.assertEqual(receipt['event'],r['digest'](agent))
+        self.assertEqual(receipt['failed']['event'],r['digest'](failed))
         self.assertEqual([c.args[1].get('pageToken') for c in x.api.call_args_list],[None,'a','b'])
         unknown=r['deepcopy'](owner)
         unknown['protoPayload']['metadata']['policyDelta']['bindingDeltas'][0]['action']='REMOVE'
-        for entries,code in [([agent,agent],'COUNT'),([outside],'COUNT'),([agent,unknown],'DELTA')]:
+        changed=r['deepcopy'](failed)
+        changed['protoPayload']['metadata']=agent['protoPayload']['metadata']
+        for entries,code in [([agent,agent],'COUNT'),([outside],'COUNT'),([agent,unknown],'DELTA'),
+                             ([failed,owner],'COUNT'),([failed,agent],'OWNED_COUNT'),([agent,owner],'FAILED_COUNT'),
+                             ([changed,agent,owner],'FAILED_DELTA'),([dict(failed,timestamp=t.isoformat())],'FAILED_ORIGIN')]:
             x.api=Mock(return_value=dict(entries=entries))
             with self.assertRaisesRegex(ValueError,'AGENT_AUDIT_'+code):
                 x.provider_audit()
@@ -1294,7 +1306,6 @@ class Dispatch(unittest.TestCase):
              resourceName=p['PROJECT'],serviceName='cloudresourcemanager.googleapis.com',
              serviceData=dict(policyDelta=dict(bindingDeltas=[delta]))))
         x.api=Mock(return_value=dict(entries=[event]))
-        x.provider_audit()
         auth['principalEmail']='other'
         with self.assertRaisesRegex(ValueError,'AGENT_AUDIT_ORIGIN'):
             x.provider_audit()

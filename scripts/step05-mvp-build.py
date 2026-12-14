@@ -2697,6 +2697,229 @@ class ProjectLease(GrantRecovery):
         self.recover()
 
 
+FAILED_JOB='53ef108e-21de-4ad3-a4d7-eb999f5d39ca'
+FAILED_SCRIPT='8d9288153a4d1337e31bfbc094349c1871b53675b78fab0d7f7ccd95f2c08228'
+ANALYSIS='containeranalysis.googleapis.com'
+
+
+def failed_subjects(request,build,base):
+    need(build['id']==FAILED_JOB and build['projectId']==P and build['status']=='FAILURE'
+         and request['options']['requestedVerifyOption']=='VERIFIED'
+         and all(build[k]==request[k] for k in ('source','images','serviceAccount','timeout','queueTtl'))
+         and all(build['options'].get(k)==v for k,v in request['options'].items()),'FAILED_BUILD_IDENTITY')
+    need(len(build['steps'])==len(request['steps'])==4 and all(
+         live['status']=='SUCCESS' and all(live.get(k)==v for k,v in step.items())
+         for live,step in zip(build['steps'],request['steps'])),'FAILED_BUILD_STEPS')
+    rows=build.get('results',{}).get('images',[])
+    need(len(rows)==len(set(request['images']))==4 and
+         sorted(row['name'] for row in rows)==sorted(request['images']) and
+         len({row['digest'] for row in rows})==4,'FAILED_BUILD_SUBJECTS')
+    expected={base:['base-'+p['BASE'][:12]]}
+    for row in rows:
+        image,tag=row['name'].rsplit(':',1)
+        need(tag=='r6eb5e71f2c915ddaf3c913c3-off' and re.fullmatch('sha256:[0-9a-f]{64}',row['digest'])
+             and row['digest']!='sha256:'+p['BASE'],'FAILED_IMAGE_ID')
+        expected[image+'@'+row['digest']]=[tag]
+    return expected
+
+
+def exact_inventory(result,expected):
+    rows=result.get('dockerImages',[])
+    need(not result.get('nextPageToken') and not result.get('unreachable') and
+         len(rows)==len(expected)==5 and {i['uri']:i.get('tags',[]) for i in rows}==expected,
+         'QUARANTINE_INVENTORY_DRIFT')
+
+
+class FailedOutputs(ProjectLease):
+    # Reuse the historical chain up to the last directory. Never enter restart_billing's forward path.
+    def restart_billing(self,parent,directory):
+        self.forward=False
+        self.out=directory
+        self.billing=directory/'billing'
+        self.consent=directory/'handoff.json'
+        load=lambda name:read(directory/name)
+        need(directory==self.private/(NAME+'-7701108471') and not directory.is_symlink()
+             and not self.billing.is_symlink() and not (directory/'provider.json').exists(),'FAILED_ATTEMPT')
+        self.history_hashes['prelink']=digest(load('billing/prelink.json'))
+        auth=load('billing/authority.json')
+        scope=auth['scope']
+        need(scope==dict(self.authority(instant(scope['start']),scope['cost']),script=FAILED_SCRIPT)
+             and self.recover_by==instant('2026-12-14T18:59:22.402082Z')
+             and auth['phrase']=='RELINK AND RECOVER '+digest(scope)[:20]
+             and load('billing/link.intent')==scope['link'] and load('billing/alert.json')['name']==scope['alert'],
+             'FAILED_LINK_AUTHORITY')
+        b['verify'](scope['link'],load('billing/link.verified'))
+        self.bind_restart(scope)
+        handoff=read(self.consent)
+        review=handoff['scope']
+        need(review==load('review.json')==dict(self.lease_scope(review['cost']),script=FAILED_SCRIPT)
+             and handoff['phrase']=='APPROVE PROJECT IMAGEIO AND RECOVER '+digest(review)[:20]
+             and instant(scope['start'])<=instant(auth['utc'])<=instant(handoff['utc'])<self.end
+             and load('builder.response')==self.created,'FAILED_BUILD_HANDOFF')
+        intent=load('intent.json')
+        generation=intent['generation']
+        request=p['build_request'](self.release,generation,(directory/'source.tgz').read_bytes())
+        build_destinations(self.doc,self.release)
+        approval=load('approval.json')['scope']
+        leased,begin,expiry=grant_plan(review,instant(intent['grantStart']),self.end)
+        need(sha(directory/'packet.json')==intent['packet']==proof['PACKET'] and
+             intent['request']==request and intent['requestHash']==digest(request)
+             and intent['approval']==sha(directory/'approval.json') and intent['access']==sha(directory/'access-dispatch.json')
+             and instant(intent['grantExpiry'])==expiry and approval==dict(packet=proof['PACKET'],request=request,
+                 generation=generation,access=sha(directory/'access-grant.json'),ownerConsent=sha(self.consent),
+                 grantStart=begin.isoformat(),grantExpiry=expiry.isoformat(),grants=leased['grants'],
+                 uid=self.uid,baseDecision=self.renewal),'FAILED_DISPATCH')
+        submitted=load('submit.intent')
+        response=load('submit.response')
+        build=load('build.json')
+        settled=load('settled.json')
+        need(submitted==dict(method='POST',url=BUILD,body=request,utc=submitted['utc'])
+             and load('accepted.json')==dict(id=FAILED_JOB,operation=response['name'])
+             and response['metadata']['build']['id']==settled['id']==FAILED_JOB and settled['status']=='FAILURE'
+             and instant(handoff['utc'])<=begin<=instant(intent['dispatch'])<=instant(submitted['utc'])<expiry
+             and instant(build['createTime'])<=instant(build['startTime'])<=instant(build['finishTime'])
+             <=instant(settled['utc'])<=min(now(),self.recover_by),'FAILED_SETTLEMENT')
+        self.subjects=failed_subjects(request,build,self.release['base'])
+        print('FAILED_JOB_BOUND',FAILED_JOB,'status=FAILURE steps=4 images=4')
+        exact_inventory(load('quarantine.json'),self.subjects)
+        self.generation=generation
+        self.failed_request=request
+        self.failure_pins={name:sha(directory/name) for name in ('handoff.json','approval.json','intent.json',
+            'accepted.json','build.json','settled.json','quarantine.json','undo0.verified','undo2.verified')}
+        if self.prepare:
+            return self.prepare_verified()
+        if (directory/'closed.json').exists():
+            print('Already closed. No replay.')
+            return
+        self.check(90)
+        print('RECOVERY_ONLY',FAILED_JOB,'FAILURE. No release. Deadline',self.recover_by.isoformat())
+        need(input('Type RECOVER for readbacks and guarded unlink only: ')=='RECOVER','RECOVERY_ONLY')
+        if not (self.billing/'unlink.intent').exists():
+            self.verify_failed_state()
+        else:
+            need(load('billing/unlink.intent')==self.old['unlink'],'UNLINK_INTENT')
+        self.verify_quarantine()
+        self.close_billing()
+
+    def verify_quarantine(self):
+        receipt=read(self.out/'cleanup.json')
+        need(receipt['failedJob']==FAILED_JOB and receipt['pins']==self.failure_pins
+             and receipt['quarantine']==self.subjects and receipt['deployment'] is False
+             and receipt['releaseAccepted'] is False and instant(receipt['utc'])<=min(now(),self.recover_by),
+             'QUARANTINE_RECEIPT')
+
+    def verify_failed_state(self):
+        load=lambda name:read(self.out/name)
+        live=self.api(BUILD+'/'+FAILED_JOB)
+        need(failed_subjects(self.failed_request,live,self.release['base'])==self.subjects and
+             live['finishTime']==load('build.json')['finishTime'],'FAILED_RESULT_DRIFT')
+        exact_inventory(self.api(AR+'/dockerImages?pageSize=20'),self.subjects)
+        print('QUARANTINE_MATCH images=5 accepted=0')
+        for i in (0,2):
+            before=load('before'+str(i))
+            undo=load('undo'+str(i)+'.verified')
+            policy=self.project() if i==2 else self.policy(i)
+            need(normalized(policy)==normalized(undo) and undo.get('etag') and
+                 normalized(dict(undo,version=3,etag=before['etag']))==normalized(dict(before,version=3)),
+                 'FAILED_REVOKE_DRIFT')
+        self.saved_roles=[load('restore'+str(i)+'-delete.response') for i in range(3)]
+        self.retired()
+        meta=load('source.response')
+        need(meta['generation']==self.generation and meta['bucket']==BUCKET and meta['name']==self.src['object'],
+             'FAILED_SOURCE_OWNER')
+        self.api(self.object+'?generation='+self.generation,absent=True)
+        self.source_vacancy()
+        print('G8_READBACK_VERIFIED revocations=2 disabled=1 retired=3 source=absent')
+        if not (self.out/'cleanup.json').exists():
+            save(self.out/'cleanup.json',dict(failedJob=FAILED_JOB,pins=self.failure_pins,quarantine=self.subjects,
+                 deployment=False,releaseAccepted=False,utc=now().isoformat()))
+
+
+    def prerequisites(self):
+        states={}
+        for name in (SERVICE,'artifactregistry.googleapis.com',ANALYSIS):
+            path='projects/'+N+'/services/'+name
+            row=self.api(b['SU']+path+'?fields=name,state')
+            need(row.get('name')==path and row.get('state') in ('ENABLED','DISABLED'),'SERVICE_STATE')
+            states[name]=row['state']
+        print('BUILD_API_STATES',states,flush=True)
+        need(all(v=='ENABLED' for k,v in states.items() if k!=ANALYSIS),'OTHER_BUILD_API_DISABLED')
+        project=self.project()
+        role='roles/cloudbuild.serviceAgent'
+        need(dict(role=role,members=[b['RELEASE'][role]]) in project['bindings']
+             and 'serviceusage.services.use' in self.role_read(role),'BUILD_AGENT_USE')
+        return states,digest(normalized(project))
+
+    def prepare_verified(self):
+        # Separate owner operation. No access to forward execution or prior recovery time.
+        self.verify_quarantine()
+        closed=read(self.out/'closed.json')
+        state=read(self.billing/'unlinked')
+        need(closed==dict(utc=closed['utc'],unlink=sha(self.billing/'unlinked'),buildVerified=False,executionAllowed=False)
+             and read(self.billing/'unlink.intent')==self.old['unlink'] and state.get('projectId')==P
+             and not state.get('billingEnabled') and not state.get('billingAccountName')
+             and instant(read(self.out/'cleanup.json')['utc'])<=instant(closed['utc'])<=min(now(),self.recover_by),
+             'FAILED_G8_REQUIRED')
+        proof['validate_renewal'](self.renewal,now())
+        closure=sha(self.out/'closed.json')
+        self.out=self.private/(NAME+'-7702503445-prerequisites')
+        need(not self.out.is_symlink(),'JOURNAL_PATH')
+        self.out.mkdir(exist_ok=True)
+        self.forward=True
+        self.end=min(instant(self.renewal['exclusiveEnd']),instant(self.doc['expiry']),sdk['TRIAL_STOP'])
+        self.unlinked()
+        states,policy=self.prerequisites()
+        action=b['SU']+'projects/'+N+'/services/'+ANALYSIS+':enable'
+        intent=self.out/'analysis.intent'
+        if intent.exists():
+            saved=read(self.out/'analysis-consent.json')
+            need(saved['scope']==dict(closure=closure,policy=policy,action=action,operator=self.doc['operator'])
+                 and saved['phrase']=='ENABLE CONTAINER ANALYSIS '+digest(saved['scope'])[:20]
+                 and states[ANALYSIS]=='ENABLED','ANALYSIS_RECONCILE_NO_REPLAY')
+        elif states[ANALYSIS]=='DISABLED':
+            scope=dict(closure=closure,policy=policy,action=action,operator=self.doc['operator'])
+            print('Only enable',action,'No scanning, billing change, IAM change or build. Confirm prior costs settled.')
+            phrase='ENABLE CONTAINER ANALYSIS '+digest(scope)[:20]
+            need(input('Owner only. Type '+phrase+': ')==phrase,'NO_ANALYSIS_CONSENT')
+            self.unlinked()
+            need(self.prerequisites()==(states,policy),'PREREQUISITE_DRIFT')
+            save(self.out/'analysis-consent.json',dict(scope=scope,phrase=phrase,utc=now().isoformat()))
+            op=self.once('analysis',action,{})
+            result=self.wait_op(op,b['SU'])
+            save(self.out/'analysis.verified',result)
+            states,after=self.prerequisites()
+            need(policy==after and states[ANALYSIS]=='ENABLED','ANALYSIS_AGENT_OR_STATE_DRIFT')
+        self.unlinked()
+        exact_inventory(self.api(AR+'/dockerImages?pageSize=20'),self.subjects)
+        # Record availability only. Even a signed occurrence cannot turn FAILURE into SUCCESS.
+        availability={}
+        for ref in sorted(set(self.subjects)-{self.release['base']}):
+            result=subprocess.run([str(executable(self.root)),'--quiet','--account='+self.doc['operator'],
+                '--project='+P,'artifacts','docker','images','describe',ref,'--show-provenance','--format=json'],
+                env=self.environment(),capture_output=True,stdin=subprocess.DEVNULL,timeout=75)
+            need(result.returncode==0,'FAILED_PROVENANCE_READ')
+            availability[ref]=bool((json.loads(result.stdout).get('provenance_summary') or {}).get('provenance'))
+        release=deepcopy(self.release)
+        build=release['build']
+        tag='r'+digest([FAILED_JOB,closure,proof['PACKET']])[:24]+'-off'
+        for i,old in enumerate(build['images']):
+            new=old.split(':')[0]+':'+tag
+            need(new!=old and build['steps'][i]['script'].count(old)==1,'REPLACEMENT_TAG')
+            build['images'][i]=new
+            build['steps'][i]['script']=build['steps'][i]['script'].replace(old,new)
+        recipe=build_destinations(dict(self.doc,oneBuild=dict(body=build)),release)
+        proof['validate_renewal'](self.renewal,now())
+        packet=dict(checkpoint=7702503445,closure=closure,failed=FAILED_JOB,quarantine=self.subjects,
+                    originalProvenanceVisible=availability,originalEligible=False,services=states,policy=policy,
+                    source=self.doc['source'],base=release['base'],riskEvidence=self.renewal,recipe=recipe,
+                    request=build,executionAllowed=False,requiresFreshBuildConsent=True)
+        path=self.out/'replacement-review.json'
+        if not path.exists():
+            save(path,packet)
+        need(read(path)==packet,'REPLACEMENT_DRIFT')
+        print('VERIFIED_REQUEST_PREPARED_ONLY',sha(path),'original eligible=False','visible',sum(availability.values()))
+
+
 def main():
     os.umask(0o077)
     correct=sys.argv[2:]==['--correct-legacy']
@@ -2704,7 +2927,8 @@ def main():
     grant_recovery=sys.argv[2:]==['--recover-grant1']
     after_quota=sys.argv[2:]==['--after-429']
     after_location=sys.argv[2:]==['--after-location']
-    after_billing=sys.argv[2:]==['--after-billing']
+    failed=sys.argv[2:] in (['--recover-outputs'],['--prepare-verified'])
+    after_billing=failed or sys.argv[2:]==['--after-billing']
     project_lease=after_billing or after_location or after_quota or sys.argv[2:]==['--project-imageio']
     settled=project_lease or grant_recovery or reconcile or sys.argv[2:]==['--after-unlink']
     need((len(sys.argv)==2 or correct or settled) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
@@ -2712,7 +2936,9 @@ def main():
     private,old,doc,release=m['existing'](Path.home(),recovering=True)
     out=private/NAME
     need(out.is_dir() and not out.is_symlink(),'ORIGINAL_JOURNAL_REQUIRED')
-    runner=(ProjectLease if project_lease else GrantRecovery if grant_recovery else CopyRunner if reconcile else SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
+    runner=(FailedOutputs if failed else ProjectLease if project_lease else GrantRecovery if grant_recovery else CopyRunner if reconcile else SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
+    if failed:
+        runner.prepare=sys.argv[2:] == ['--prepare-verified']
     with (private/'owner.json').open('rb') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if settled:

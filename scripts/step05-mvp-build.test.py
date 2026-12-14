@@ -1123,6 +1123,119 @@ class Dispatch(unittest.TestCase):
         x.doc['oneBuild']=dict(body=build)
         return x
 
+    def failed_fixture(self):
+        x=self.provider_fixture()
+        x.__class__=r['FailedOutputs']
+        x.release['base']=p['REGISTRY']+'/oldx-step05-v2-custom-base@sha256:'+p['BASE']
+        req=x.release['build']
+        req['options']['requestedVerifyOption']='VERIFIED'
+        for i,tag in enumerate(req['images']):
+            new=tag.split(':')[0]+':r6eb5e71f2c915ddaf3c913c3-off'
+            req['images'][i]=new
+            req['steps'][i]['script']=req['steps'][i]['script'].replace(tag,new)
+        rows=[dict(name=name,digest='sha256:'+str(i)*64) for i,name in enumerate(req['images'])]
+        build=dict(req,id=r['FAILED_JOB'],projectId=p['P'],status='FAILURE',finishTime=start.isoformat(),
+                   steps=[dict(step,status='SUCCESS') for step in req['steps']],results=dict(images=rows))
+        x.failed_request=req
+        x.subjects=r['failed_subjects'](req,build,x.release['base'])
+        listing=dict(dockerImages=[dict(uri=k,tags=v) for k,v in x.subjects.items()])
+        return x,build,listing
+
+    def test_failed_outputs_quarantine_only(self):
+        x,build,listing=self.failed_fixture()
+        x.forward=False
+        x.generation='23'
+        x.failure_pins=dict(test='pins')
+        x.src=dict(object='archive')
+        x.object='object'
+        save(x.out/'build.json',build)
+        save(x.out/'source.response',dict(generation='23',bucket=p['BUCKET'],name='archive'))
+        for i in (0,2):
+            save(x.out/('before'+str(i)),dict(etag='old',bindings=[]))
+            save(x.out/('undo'+str(i)+'.verified'),dict(etag='new',bindings=[]))
+        for i in range(3):
+            save(x.out/('restore'+str(i)+'-delete.response'),dict(deleted=True))
+        x.project=Mock(return_value=dict(etag='new',bindings=[]))
+        x.policy=Mock(return_value=dict(etag='new',bindings=[]))
+        x.retired=Mock()
+        x.source_vacancy=Mock()
+        x.api=Mock(side_effect=[build,listing,404])
+        x.verify_failed_state()
+        x.retired.assert_called_once()
+        x.source_vacancy.assert_called_once()
+        self.assertTrue(all(len(c.args)==1 for c in x.api.call_args_list))
+        self.assertFalse(r['read'](x.out/'cleanup.json')['releaseAccepted'])
+        self.assertFalse((x.out/'provider.json').exists())
+
+    def test_failed_outputs_reject_drift(self):
+        x,build,listing=self.failed_fixture()
+        for bad in [dict(listing,nextPageToken='more'),dict(listing,dockerImages=listing['dockerImages'][:-1]),
+                    dict(listing,dockerImages=listing['dockerImages']+[listing['dockerImages'][0]])]:
+            with self.assertRaisesRegex(ValueError,'QUARANTINE_INVENTORY_DRIFT'):
+                r['exact_inventory'](bad,x.subjects)
+        listing['dockerImages'][1]['tags']=['different']
+        with self.assertRaises(ValueError):
+            r['exact_inventory'](listing,x.subjects)
+        for changed in [dict(status='SUCCESS'),dict(id='other'),dict(results={}),dict(steps=[]),dict(source={'other':1})]:
+            with self.assertRaises(ValueError):
+                r['failed_subjects'](x.failed_request,dict(build,**changed),x.release['base'])
+
+    def test_failed_outputs_prerequisites(self):
+        x,_,_=self.failed_fixture()
+        role='roles/cloudbuild.serviceAgent'
+        x.project=Mock(return_value=dict(bindings=[dict(role=role,members=[r['b']['RELEASE'][role]])]))
+        x.role_read=Mock(return_value=['serviceusage.services.use'])
+        def service(url):
+            name=url.split('/v1/')[1].split('?')[0]
+            return dict(name=name,state='DISABLED' if name.endswith(r['ANALYSIS']) else 'ENABLED')
+        x.api=Mock(side_effect=service)
+        states,_=x.prerequisites()
+        self.assertEqual(len(states),3)
+        self.assertEqual(states[r['ANALYSIS']],'DISABLED')
+        x.role_read.return_value=[]
+        with self.assertRaisesRegex(ValueError,'BUILD_AGENT_USE'):
+            x.prerequisites()
+        x.project.return_value=dict(bindings=[])
+        with self.assertRaisesRegex(ValueError,'BUILD_AGENT_USE'):
+            x.prerequisites()
+
+    def test_failed_outputs_separate_analysis_and_replacement(self):
+        x,build,listing=self.failed_fixture()
+        x.verify_quarantine=Mock()
+        x.billing=x.out/'billing'
+        x.billing.mkdir()
+        x.old=dict(unlink={'body':{'billingAccountName':''}})
+        x.root=self.out
+        x.doc['source']='b'*64
+        now=r['instant']('2026-12-14T15:00:00Z')
+        x.recover_by=now+minute
+        x.renewal=dict(r['proof']['RENEWAL'],approved='2026-12-14T13:05:47Z',phrase=r['proof']['renewal_phrase']())
+        save(x.billing/'unlinked',dict(projectId=p['P'],billingEnabled=False))
+        save(x.billing/'unlink.intent',x.old['unlink'])
+        save(x.out/'cleanup.json',dict(utc=now.isoformat()))
+        save(x.out/'closed.json',dict(utc=now.isoformat(),unlink=r['sha'](x.billing/'unlinked'),
+                                     buildVerified=False,executionAllowed=False))
+        x.check=Mock()
+        x.unlinked=Mock()
+        off=({r['ANALYSIS']:'DISABLED'},'unchanged')
+        on=({r['ANALYSIS']:'ENABLED'},'unchanged')
+        x.prerequisites=Mock(side_effect=[off,off,on,on])
+        x.api=Mock(side_effect=[dict(name='operations/one',done=True),listing,listing])
+        def answer(prompt):
+            return prompt.split('Type ')[1].split(':')[0]
+        with patch.dict(x.prepare_verified.__globals__,now=lambda:now),patch('builtins.input',answer),patch.object(
+                r['subprocess'],'run',return_value=Mock(returncode=0,stdout=b'{}')):
+            x.prepare_verified()
+            packet=r['read'](x.out/'replacement-review.json')
+            self.assertFalse(packet['executionAllowed'] or packet['originalEligible'])
+            self.assertEqual(packet['request']['options']['requestedVerifyOption'],'VERIFIED')
+            self.assertFalse(set(packet['request']['images']) & set(build['images']))
+            x.out=self.out
+            x.prepare_verified()
+        writes=[c for c in x.api.call_args_list if c.kwargs.get('method')=='POST']
+        self.assertEqual(len(writes),1)
+        self.assertEqual(writes[0].args,(r['b']['SU']+'projects/'+p['N']+'/services/'+r['ANALYSIS']+':enable',{}))
+
     def test_provider_push_destinations(self):
         x=self.provider_fixture()
         build=x.release['build']

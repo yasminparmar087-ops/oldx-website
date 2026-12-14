@@ -112,6 +112,32 @@ def claims(p,prior,s,req,build,tag,digest,archive):
     need(source_count==1 and not workers)
 
 
+# Separate build-only decision. The historical packet and its cutoff stay immutable.
+RENEWAL=dict(checkpoint=7699079182,packet=PACKET,base=BASE_PINS['manifest.json'],
+    config=BASE_PINS['config.json'],sbom='9e21aa7fcb13d3daa696a7f1490790962e0185857aef96377ba6841f23ec0fbd',
+    scanner='322a7839c1c9f6c1b6ac0aa6b61a7d94139b7f24780b82a05b63caab56d4286b',
+    db='934b2a8d3c38fa469767447e401aecb5860e99f94863c8513a009cea21f63bb1',
+    built='2026-12-14T06:33:18Z',exclusiveEnd='2026-12-16T06:33:18Z',
+    prior='ce237ec08adb6bc6e6a365529de13e1c65948212c56cbfbd79fee306ffd33a57',
+    report='0ab235517166a2442fd1ab7d2f6a8d4320848a12e69753fe67a06d655c91f0b1',
+    delta='c98bc286b93376b0c7890a7943a48c047cecb023a56de01374a85f367ca03811',
+    counts=dict(Critical=0,High=10,Medium=14,Low=6,Negligible=11),
+    added='Low CVE-2026-148716 libc6 2.41-12+deb13u6. DNS crash with RES_NOAAAA. No listed fix.',
+    scope='One empty synthetic build and private publication only. Base import checks network disabled.',
+    limitations='Keep prior 40 findings and restrictions, two unattributed actions and five unknown PAB results. No runtime or child acceptance.')
+
+
+def renewal_phrase():
+    return 'ACCEPT 41 BASE FINDINGS FOR BUILD ONLY '+sha(json.dumps(RENEWAL,sort_keys=True).encode())[:20]
+
+
+def validate_renewal(decision,at):
+    from datetime import datetime
+    instant=lambda value:datetime.fromisoformat(value.replace('Z','+00:00'))
+    need(isinstance(decision,dict) and decision==dict(RENEWAL,phrase=renewal_phrase(),approved=decision.get('approved')))
+    need(instant(RENEWAL['built'])<=instant(decision['approved'])<=at<instant(RENEWAL['exclusiveEnd']))
+
+
 def children(directory):
     p,key=load()
     prior=helper('step05-a4c-four-signed-provenance.py','82792223d968be490acca486929fe0faca228019c57dad45040ea9ddf023f6ce')
@@ -134,9 +160,14 @@ def children(directory):
     expiry=instant(intent['grantExpiry'])
     need(grant<=dispatch<=instant(build['createTime'])<=instant(build['startTime'])
          <=instant(build['finishTime'])<expiry<=grant+timedelta(minutes=110))
-    need(expiry<=instant(packet['risk']['exclusiveEnd']) and expiry<=instant(packet['expiry'])
-         and intent['packet']==PACKET and intent['approval']==sha((directory/'approval.json').read_bytes()))
+    need(expiry<=instant(packet['expiry']) and intent['packet']==PACKET
+         and intent['approval']==sha((directory/'approval.json').read_bytes()))
     approval=decode('approval.json')
+    if 'baseDecision' in approval['scope']:
+        validate_renewal(approval['scope']['baseDecision'],grant)
+        need(expiry<instant(RENEWAL['exclusiveEnd']))
+    else:
+        need(expiry<=instant(packet['risk']['exclusiveEnd']))
     need(approval['scope']['packet']==PACKET and approval['scope']['generation']==generation
          and approval['scope']['request']==req and approval['scope']['grantStart']==intent['grantStart']
          and approval['scope']['grantExpiry']==intent['grantExpiry'])

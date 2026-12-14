@@ -1408,6 +1408,56 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(x.api.call_count,2)
         self.assertEqual(r['read'](next(self.out.glob('role-change-*/error.json')))['index'],1)
 
+    def test_renewal_exact_and_expiry(self):
+        x=self.settled()
+        x.__class__=r['ProjectLease']
+        now=r['instant']('2026-12-14T12:46:00Z')
+        proof=r['proof']
+        cost=['85','1','20','255']
+        x.history_hashes={}
+        with self.assertRaisesRegex(ValueError,'RISK_OR_RECOVERY_LIMIT'):
+            x.authority(now,cost)
+        with patch.dict(x.check.__globals__,now=lambda:now),patch('builtins.print'):
+            with patch('builtins.input',return_value=''),self.assertRaisesRegex(ValueError,'NO_RISK_APPROVAL'):
+                x.approve_base()
+            with patch('builtins.input',return_value=proof['renewal_phrase']()):
+                x.renewal=x.approve_base()
+        scope=x.authority(now,cost)
+        self.assertEqual(scope['risk'],x.renewal)
+        self.assertEqual(x.doc['risk']['exclusiveEnd'],'2026-12-14T06:22:59Z')
+        for change in (dict(report='other'),dict(base='other'),dict(phrase=''),dict(exclusiveEnd='2026-12-18T00:00:00Z')):
+            with self.assertRaises(ValueError):
+                proof['validate_renewal'](dict(x.renewal,**change),now)
+        with self.assertRaises(ValueError):
+            proof['validate_renewal'](x.renewal,r['instant'](x.renewal['exclusiveEnd']))
+
+    def test_renewal_recovery_reuses_decision(self):
+        x=self.settled()
+        x.__class__=r['ProjectLease']
+        x.archive=self.out
+        x.history_hashes=x.history()
+        x.settled_inputs=Mock()
+        x.prelink_admission=Mock(return_value=dict(pending={}))
+        x.remaining_build=Mock()
+        x.recover=Mock()
+        now=r['instant']('2026-12-14T12:46:00Z')
+        x.clock=(now,r['time'].monotonic())
+        off=dict(projectId=p['P'])
+        before=dict(bindings=[dict(role='roles/cloudbuild.serviceAgent')])
+        x.api.side_effect=[off,before,off,before,TimeoutError()]
+        def answer(prompt):
+            if 'ACCEPT 41' in prompt:
+                return r['proof']['renewal_phrase']()
+            return self.ready_prompt(prompt)
+        with patch.dict(x.check.__globals__,now=lambda:now),patch('builtins.print'):
+            with patch('builtins.input',answer),self.assertRaises(TimeoutError):
+                x.run_lease()
+            with patch('builtins.input',return_value='RECOVER'):
+                x.run_lease()
+        self.assertEqual(x.recover.call_count,2)
+        self.assertEqual(x.api.call_count,5)
+        x.prelink_admission.assert_called_once()
+
     def test_role_stable(self):
         self.assertEqual(self.role_case(['ba']),[])
         self.assertFalse(list(self.out.glob('role-change-*')))

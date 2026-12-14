@@ -1182,6 +1182,9 @@ class Runner:
         phrase='APPROVE PROJECT IMAGEIO AND RECOVER ' if self.paired else 'CONTINUE AND RECOVER '
         need(consent['scope']==self.scope and consent['phrase']==phrase+digest(self.scope)[:20],
              'CONSENT_DRIFT')
+        if hasattr(self,'renewal'):
+            need(consent['scope']['risk']==self.renewal,'RISK_DRIFT')
+            scope['baseDecision']=self.renewal
         save(self.out/'approval.json',dict(scope=scope))
         need(self.paired,'RETIRED_BUILD_PATH')
         for i in (0,2):
@@ -1377,8 +1380,9 @@ class Runner:
 
     def exact_scope(self,missing,cost,anchor):
         self.end,self.recover_by=deadlines(anchor,self.doc)
+        # Reconstruct the original consent with its historical verifier pin.
         self.scope=dict(actor=self.doc['operator'],project=P,number=N,packet=proof['PACKET'],
-            script=sha(HERE),preflight=sha(m['HERE']),verifier=sha(Path(proof['__file__'])),
+            script=sha(HERE),preflight=sha(m['HERE']),verifier='6f91985a233191b2de5798d4da0f927293678d6d55d48b450e3106b9130b4738',
             audit=m['AUDIT_RECEIPT'],controllers=m['CONTROLLERS'],risk=p['RISK'],apis=missing,cost=cost,
             start=anchor.isoformat(),end=self.end.isoformat(),recover=self.recover_by.isoformat(),
             enable=dict(url=self.doc['setup'][0]['url'],body=dict(serviceIds=missing)) if missing else None,
@@ -1692,12 +1696,16 @@ class SettledRunner(Runner):
              set(link['body'])=={'billingAccountName'} and link['body']['billingAccountName'] and
              len(cost)==4 and m['costs'](*cost),'LINK_OR_COST')
         # Keep the full recovery reserve. Unused preparation slack need not fit.
-        limit=min(instant(self.doc['expiry']),instant(self.doc['risk']['exclusiveEnd']),sdk['TRIAL_STOP'])
+        risk=self.doc['risk']
+        if hasattr(self,'renewal'):
+            proof['validate_renewal'](self.renewal,anchor)
+            risk=self.renewal
+        limit=min(instant(self.doc['expiry']),instant(risk['exclusiveEnd']),sdk['TRIAL_STOP'])
         self.recover_by=min(anchor+300*MIN,limit-timedelta(seconds=1))
         self.end=self.recover_by-120*MIN
         need(anchor+125*MIN<self.end and self.doc['risk']==p['RISK'],'RISK_OR_RECOVERY_LIMIT')
         return dict(history=self.history_hashes,actor=self.doc['operator'],packet=proof['PACKET'],
-                    script=sha(HERE),risk=p['RISK'],start=anchor.isoformat(),end=self.end.isoformat(),
+                    script=sha(HERE),risk=risk,start=anchor.isoformat(),end=self.end.isoformat(),
                     recover=self.recover_by.isoformat(),link=link,unlink=self.old['unlink'],cost=cost,
                     alert=self.old['alert'],checkpoint=7678635500 if 'prelink' in self.history_hashes else 7677479676,
                     build=False,iam=False)
@@ -1759,12 +1767,14 @@ class SettledRunner(Runner):
             print('Provider powers remain. Cloud Build can create on push. Cloud Run can create repositories.')
             print('No Run deployment, source deploy, trigger, other push or provider action is authorized.')
             print('Monitoring detects drift and cannot prevent creation. Decline if this residual is unacceptable.')
+            if getattr(self,'pending_renewal',False):
+                self.renewal=self.approve_base()
         elif LEGACY_ROW in before.get('bindings',[]):
             legacy_change(self.doc,before)
         else:
             m['project_gate'](self.doc,before,['roles/cloudbuild.serviceAgent'])
         print('Confirm prior charges settled, alert reconciled, same Free Trial, no upgrade, sole custody.')
-        print('Review current risk evidence',p['RISK'],'Stop on new findings. USD12 stop, USD3 reserve, USD15 ceiling.')
+        print('Review current risk evidence',getattr(self,'renewal',p['RISK']),'Stop on new findings. USD12 stop, USD3 reserve, USD15 ceiling.')
         cost=input('Current INR rate, cumulative gross spend, remaining forecast and cleanup reserve: ').split()
         scope=self.authority(now(),cost)
         self.out.mkdir(exist_ok=True)
@@ -2291,8 +2301,29 @@ class ProjectLease(GrantRecovery):
         self.actors=['roles/cloudbuild.serviceAgent']
 
     def run_lease(self):
+        need(sha(Path(proof['__file__']))=='fc209d67a8666d4038bec2143b7d6fe55ffedf7b19d1ecd4e5c40e6cbcb074d0',
+             'RENEWAL_VERIFIER')
         self.settled_inputs()
-        self.restart_billing(self.archive,self.private/(NAME+'-7678288722'))
+        directory=self.private/(NAME+'-7678288722')
+        if (directory/'billing/link.intent').exists():
+            self.renewal=read(directory/'billing/authority.json')['scope']['risk']
+        else:
+            self.pending_renewal=True
+        self.restart_billing(self.archive,directory)
+
+    def approve_base(self):
+        risk=proof['RENEWAL']
+        need(self.doc['risk']==p['RISK'] and p['BASE']==risk['base'],'BASE_RISK_SCOPE')
+        need(instant(risk['built'])<=now()<instant(risk['exclusiveEnd']),'STALE_BASE_EVIDENCE')
+        phrase=proof['renewal_phrase']()
+        print('Review unchanged base only for one empty synthetic build.',risk,flush=True)
+        print('Retain startup, native code, allocator, locale, loader and mount restrictions.')
+        print('Two historical unattributed actions and five PAB unknowns remain. No child risk approval.')
+        print('No billing, IAM, deployment, activation or build consent from this decision.')
+        need(input('Owner accepts only this exact base risk. Type '+phrase+': ')==phrase,'NO_RISK_APPROVAL')
+        decision=dict(risk,phrase=phrase,approved=now().isoformat())
+        proof['validate_renewal'](decision,now())
+        return decision
 
     def provider_selectors(self,submitted=False):
         run={}
@@ -2472,6 +2503,8 @@ class ProjectLease(GrantRecovery):
 
     def lease_scope(self,cost):
         base=self.remaining_scope(cost)
+        if hasattr(self,'renewal'):
+            base.update(risk=self.renewal,verifier=sha(Path(proof['__file__'])))
         return dict(base,checkpoint=7678635500,previous=sha(self.previous/'handoff.json'),
             linkedAdmission=sha(self.out/'linked-admission.json'),
             history=self.history_hashes,projectPolicy=sha(self.out/'project.preimage'),
@@ -2499,7 +2532,7 @@ class ProjectLease(GrantRecovery):
         print('Confirm sole control and freeze repository creation, unrelated workloads, IAM and delegation through recovery.')
         print('One project write also adds BuildLog. Separate source GET stays object-bound. Maximum 110 minutes.')
         print('Restore three retired roles, enable existing keyless UID, one new source generation and one four-role build.')
-        print('No API enablement, repository creation, image copy, deployment or base rebuild. Review current risk',p['RISK'])
+        print('No API enablement, repository creation, image copy, deployment or base rebuild. Review current risk',getattr(self,'renewal',p['RISK']))
         print('Monitor alert, USD12 stop, USD3 reserve, USD15 ceiling. Active end',self.end,'recover by',self.recover_by)
         cost=input('INR rate, cumulative gross, forecast, reserve or Enter for recovery: ').split()
         if not cost:

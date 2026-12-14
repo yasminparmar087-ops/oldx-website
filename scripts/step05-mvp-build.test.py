@@ -647,7 +647,7 @@ class Dispatch(unittest.TestCase):
         x.archive=self.out
         save(self.out/'repo.verified',dict(createTime='one'))
         repo=dict(name=r['AR_NAMES'][0],createTime='one',format='DOCKER',dockerConfig=dict(immutableTags=True))
-        first=dict(locations=[dict(locationId='asia-south1'),dict(locationId='eu')],nextPageToken='a')
+        first=dict(locations=[dict(locationId='asia-south1'),dict(locationId='europe')],nextPageToken='a')
         second=dict(locations=[dict(locationId='us'),dict(locationId='asia')])
         for last,expected in [({},True),(dict(nextPageToken='more'),False),(dict(unreachable=['zone']),False),
                               (dict(repositories=[repo]),False)]:
@@ -657,7 +657,7 @@ class Dispatch(unittest.TestCase):
             else:
                 with self.assertRaises(ValueError):
                     x.all_repositories()
-        x.api=Mock(return_value=dict(locations=first['locations']))
+        x.api=Mock(return_value=dict(locations=[dict(locationId=k) for k in ('asia-south1','asia','us','eu')]))
         with self.assertRaisesRegex(ValueError,'LOCATION_COVERAGE'):
             x.all_repositories()
 
@@ -1470,7 +1470,8 @@ class Dispatch(unittest.TestCase):
         x.__class__=r['ProjectLease']
         x.archive=self.out
         x.history_hashes=x.history()
-        x.settled_inputs=Mock()
+        initial=dict(x.history_hashes)
+        x.settled_inputs=Mock(side_effect=lambda:setattr(x,'history_hashes',dict(initial)))
         x.restart_billing=Mock()
         folder=x.private/(r['NAME']+'-7678288722')
         billing=folder/'billing'
@@ -1501,6 +1502,21 @@ class Dispatch(unittest.TestCase):
             x.restart_billing.assert_called_once_with(x.archive,x.private/(r['NAME']+'-7700080273'))
             self.assertEqual(scope['risk'],x.renewal)
             self.assertEqual(before,{f:r['sha'](f) for f in folder.rglob('*') if f.is_file()})
+            quota=x.private/(r['NAME']+'-7700080273')
+            with self.assertRaisesRegex(ValueError,'PRIOR_RELINK_NOT_SETTLED'):
+                x.run_lease(after_location=True)
+            import shutil
+            shutil.copytree(folder,quota)
+            with self.assertRaisesRegex(ValueError,'PRIOR_RELINK_AUTHORITY'):
+                x.run_lease(after_location=True)
+            prior=dict(r['read'](billing/'authority.json')['scope'],script='423b621efbad2d89a301ab0ab5b37e27897c8da1f6fb265b78afe5d08f9819e9',
+                       history=dict(x.history_hashes,prelink=r['digest']({})))
+            auth=quota/'billing/authority.json'
+            auth.unlink()
+            save(auth,dict(scope=prior,phrase='RELINK AND RECOVER '+r['digest'](prior)[:20],utc=now.isoformat()))
+            x.run_lease(after_location=True)
+            x.restart_billing.assert_called_with(x.archive,x.private/(r['NAME']+'-7700576980'))
+            self.assertEqual(x.history_hashes['closedQuota']['billing/authority.json'],r['sha'](auth))
             save(folder/'handoff.json',{})
             with self.assertRaisesRegex(ValueError,'PRIOR_RELINK_NOT_SETTLED'):
                 x.run_lease(True)
@@ -1646,7 +1662,7 @@ class Dispatch(unittest.TestCase):
                 return dict(dockerImages=[dict(uri=x.release['base'],tags=['base-'+p['BASE'][:12]])])
             if url.startswith(r['AR']+':getIamPolicy'): return x.before
             if '/locations?pageSize=' in url:
-                return dict(locations=[dict(locationId=k) for k in ('us','eu','asia','asia-south1')])
+                return dict(locations=[dict(locationId=k) for k in ('us','europe','asia','asia-south1')])
             if url.endswith('/repositories?pageSize=2'):
                 return dict(repositories=[repo] if 'asia-south1' in url else [])
             if url==r['ACCOUNT']: return dict(x.created,disabled=True)

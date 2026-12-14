@@ -2354,7 +2354,7 @@ class ProjectLease(GrantRecovery):
                         decisions=self.scope['decisions']+[7677859460,7678124405,7678288722])
         self.actors=['roles/cloudbuild.serviceAgent']
 
-    def closed_relink(self,folder):
+    def closed_relink(self,folder,key,script):
         billing=folder/'billing'
         need(not folder.is_symlink() and not billing.is_symlink() and (folder/'closed.json').is_file()
              and not list(folder.glob('*.intent')) and not any((folder/name).exists() for name in
@@ -2362,12 +2362,14 @@ class ProjectLease(GrantRecovery):
              'PRIOR_RELINK_NOT_SETTLED')
         saved=read(billing/'authority.json')
         scope=saved['scope']
+        if hasattr(self,'renewal'):
+            need(self.renewal==scope['risk'],'PRIOR_RISK_DRIFT')
         self.renewal=scope['risk']
         anchor=instant(scope['start'])
         history=dict(self.history_hashes,prelink=digest(read(billing/'prelink.json')))
         expected=self.authority(anchor,scope['cost'])
         need(scope==dict(expected,history=history,checkpoint=7678635500,
-                         script='1f68c25c0ce4759b9f92e599b2f97529802391bf14dff3487a20a340fe6c102a')
+                         script=script)
              and saved['phrase']=='RELINK AND RECOVER '+digest(scope)[:20]
              and read(billing/'link.intent')==scope['link'] and read(billing/'alert.json')['name']==scope['alert']
              and read(billing/'unlink.intent')==self.old['unlink'],'PRIOR_RELINK_AUTHORITY')
@@ -2380,18 +2382,23 @@ class ProjectLease(GrantRecovery):
              <=instant(closed['utc'])<=min(now(),self.recover_by)
              and closed==dict(utc=closed['utc'],unlink=sha(billing/'unlinked'),buildVerified=False,executionAllowed=False),
              'PRIOR_RELINK_CLOSURE')
-        self.history_hashes['closedRelink']={name:sha(folder/name) for name in
+        self.history_hashes[key]={name:sha(folder/name) for name in
             ('billing/authority.json','billing/unlinked','cleanup.json','closed.json')}
         print('CLOSED_RELINK_VERIFIED',sha(folder/'closed.json'))
 
-    def run_lease(self,after_quota=False):
+    def run_lease(self,after_quota=False,after_location=False):
         need(sha(Path(proof['__file__']))=='fc209d67a8666d4038bec2143b7d6fe55ffedf7b19d1ecd4e5c40e6cbcb074d0',
              'RENEWAL_VERIFIER')
         self.settled_inputs()
         directory=self.private/(NAME+'-7678288722')
-        if after_quota:
-            self.closed_relink(directory)
+        if after_quota or after_location:
+            self.closed_relink(directory,'closedRelink',
+                               '1f68c25c0ce4759b9f92e599b2f97529802391bf14dff3487a20a340fe6c102a')
             directory=self.private/(NAME+'-7700080273')
+            if after_location:
+                self.closed_relink(directory,'closedQuota',
+                                   '423b621efbad2d89a301ab0ab5b37e27897c8da1f6fb265b78afe5d08f9819e9')
+                directory=self.private/(NAME+'-7700576980')
             if not (directory/'billing/link.intent').exists() and not (directory/'closed.json').exists():
                 proof['validate_renewal'](self.renewal,now())
                 print('BASE_DECISION_REUSED',digest(self.renewal),self.renewal['exclusiveEnd'])
@@ -2556,7 +2563,7 @@ class ProjectLease(GrantRecovery):
             page=response.get('nextPageToken')
             if not page:
                 break
-        need({'asia-south1','us','eu','asia'}<=locations,'LOCATION_COVERAGE')
+        need({'asia-south1','us','europe','asia'}<=locations,'LOCATION_COVERAGE')
         found=[]
         for loc in sorted(locations):
             result=self.api(root+'/'+loc+'/repositories?pageSize=2')
@@ -2665,7 +2672,8 @@ def main():
     reconcile=sys.argv[2:]==['--reconcile-copy']
     grant_recovery=sys.argv[2:]==['--recover-grant1']
     after_quota=sys.argv[2:]==['--after-429']
-    project_lease=after_quota or sys.argv[2:]==['--project-imageio']
+    after_location=sys.argv[2:]==['--after-location']
+    project_lease=after_location or after_quota or sys.argv[2:]==['--project-imageio']
     settled=project_lease or grant_recovery or reconcile or sys.argv[2:]==['--after-unlink']
     need((len(sys.argv)==2 or correct or settled) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
     root=Path(sys.argv[1]).resolve(strict=True)
@@ -2687,7 +2695,7 @@ def main():
         with session:
             runner.reconcile_api(saved)
             if project_lease:
-                runner.run_lease(after_quota)
+                runner.run_lease(after_quota,after_location)
                 return
             if grant_recovery:
                 runner.reconcile_grant()

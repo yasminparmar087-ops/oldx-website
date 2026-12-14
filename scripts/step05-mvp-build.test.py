@@ -1346,6 +1346,96 @@ class Dispatch(unittest.TestCase):
         self.assertFalse((folder/'handoff.json').exists())
         self.assertFalse(r['read'](folder/'billing/authority.json')['scope']['iam'])
 
+    def role_case(self,values,hold=False,granted=False):
+        x=self.lease()
+        x.checking_unlinked=x.billing_off_verified=True
+        x.controllers=dict(locals={})
+        role='roles/example'
+        x.roles={role:['a','b']}
+        policies=dict(project=dict(bindings=[dict(role=role,members=['user:test'])]))
+        x.api=Mock(side_effect=[dict(name=role,includedPermissions=list(v)) for v in values])
+        review=[]
+        def run():
+            return x.expand_roles(policies,'enabled',granted,review=review)
+        with patch('builtins.print'):
+            if hold:
+                with self.assertRaisesRegex(ValueError,'ROLE_CHANGED'):
+                    run()
+            else:
+                self.assertEqual(run(),{role:['a','b']})
+        self.assertEqual(x.roles,{role:['a','b']})
+        self.assertEqual([c.args for c in x.api.call_args_list],[('https://iam.googleapis.com/v1/'+role,)]*len(values))
+        return review
+
+    def test_role_disclosed_before_consent(self):
+        x=self.settled()
+        x.__class__=r['ProjectLease']
+        x.archive=self.out
+        x.history_hashes=x.history()
+        finding=dict(role='roles/example',outcome='TRANSIENT_ROLE_MISMATCH')
+        x.prelink_admission=Mock(return_value=dict(pending={},roleReview=[finding]))
+        x.api.side_effect=[dict(projectId=p['P']),dict(bindings=[dict(role='roles/cloudbuild.serviceAgent')])]
+        with patch('builtins.print') as output:
+            def decline(prompt):
+                self.assertTrue(any(c.args[:2]==('TRANSIENT_ROLE_MISMATCH',finding) for c in output.call_args_list))
+                raise EOFError()
+            with patch('builtins.input',decline),self.assertRaises(EOFError):
+                x.restart_billing(self.out,self.out/'lease')
+        self.assertEqual(x.api.call_count,2)
+        self.assertFalse((self.out/'lease/billing/link.intent').exists())
+
+    def test_role_second_mismatch_no_more_reads(self):
+        x=self.lease()
+        x.checking_unlinked=x.billing_off_verified=True
+        x.controllers=dict(locals={})
+        x.roles={'roles/a':['a'],'roles/b':['b']}
+        policies=dict(project=dict(bindings=[dict(role=k,members=['user:test']) for k in x.roles]))
+        x.api=Mock(side_effect=[dict(name='roles/'+k,includedPermissions=[v])
+                                for k,v in [('a','x'),('a','a'),('a','a'),('b','x')]])
+        with patch('builtins.print'),self.assertRaisesRegex(ValueError,'ROLE_CHANGED'):
+            x.expand_roles(policies,'enabled',False,review=[])
+        self.assertEqual(x.api.call_count,4)
+
+    def test_role_invalid_recheck(self):
+        x=self.lease()
+        x.checking_unlinked=x.billing_off_verified=True
+        x.controllers=dict(locals={})
+        x.roles={'roles/a':['a']}
+        x.api=Mock(side_effect=[dict(name='roles/a',includedPermissions=['x']),dict(name='roles/b',includedPermissions=['a'])])
+        with patch('builtins.print'),self.assertRaisesRegex(ValueError,'ROLE_UNKNOWN'):
+            x.expand_roles(dict(project=dict(bindings=[dict(role='roles/a',members=['user:test'])])),
+                           'enabled',False,review=[])
+        self.assertEqual(x.api.call_count,2)
+        self.assertEqual(r['read'](next(self.out.glob('role-change-*/error.json')))['index'],1)
+
+    def test_role_stable(self):
+        self.assertEqual(self.role_case(['ba']),[])
+        self.assertFalse(list(self.out.glob('role-change-*')))
+
+    def test_role_transient(self):
+        result,=self.role_case(['cca','ab','ba'])
+        folder=self.out/result['receipt']
+        self.assertEqual(result['outcome'],'TRANSIENT_ROLE_MISMATCH')
+        samples=[r['read'](folder/str(i)) for i in range(3)]
+        self.assertEqual(result['samples'],r['digest'](samples))
+        first=samples[0]
+        self.assertEqual((first['added'],first['removed'],first['duplicateChanges']),(['c'],['b'],{'c':[0,2]}))
+        self.assertEqual(first['orderChanges'],[[0,'a','c'],[2,'c','a']])
+        self.assertEqual([s['matches'] for s in samples],[False,True,True])
+
+    def test_role_persistent(self):
+        self.role_case(['ac']*3,True)
+        folder,=self.out.glob('role-change-*')
+        self.assertEqual(r['read'](folder/'result.json')['outcome'],'ROLE_CHANGED')
+        self.assertEqual(set(r['read'](folder/'effects-2')),{'creators','controllersAndExclusion'})
+
+    def test_role_inconsistent(self):
+        for values in (['ac','ab','ac'],['ac','ac','ab'],['abb','abb','abb']):
+            self.role_case(values,True)
+
+    def test_role_active_strict(self):
+        self.role_case(['ac'],True,True)
+
     def test_full_role_prelink_read_only(self):
         self.full_admission(False)
 

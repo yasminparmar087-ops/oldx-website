@@ -1,4 +1,6 @@
+#!/usr/bin/python3 -IB
 """Owner WSL. One synthetic build, no deployment. A consumed attempt can only recover."""
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime,timedelta
 import fcntl
@@ -748,7 +750,88 @@ class Runner:
         self.controllers['builder']=digest([identity,local,keys])
         need(identity['uniqueId'] not in self.release['pinned']['uids'].values(),'UID_REUSE')
 
-    def expand_roles(self,policies,label,granted):
+    def require_role(self,code,name,expected,live,**checks):
+        actual=live.get('includedPermissions')
+        failed=[key for key,ok in checks.items() if not ok]
+        if not isinstance(actual,list) or not all(isinstance(q,str) for q in actual):
+            print(code,name,'INVALID_PERMISSIONS',failed,flush=True)
+            raise ValueError(code)
+        if failed or sorted(expected)!=sorted(actual):
+            print(code,name,json.dumps(dict(failed=failed,
+                  added=sorted((Counter(actual)-Counter(expected)).elements()),
+                  removed=sorted((Counter(expected)-Counter(actual)).elements()))),flush=True)
+            raise ValueError(code)
+
+    def role_read(self,role):
+        try:
+            obj=self.api('https://iam.googleapis.com/v1/'+role)
+            raw=obj.get('includedPermissions') if isinstance(obj,dict) else None
+            need(isinstance(raw,list) and raw and obj.get('name')==role and not obj.get('deleted')
+                 and all(isinstance(q,str) and q and '*' not in q for q in raw),'ROLE_UNKNOWN')
+            return raw
+        except Exception as error:
+            print('ROLE_READ_HOLD',role,reason(error),flush=True)
+            raise
+
+    def role_effects(self,policies,role,permissions):
+        # Counterfactual against retained definitions only. Never use for admission.
+        candidate={**self.roles,role:permissions}
+        effects={}
+        for key,check in (
+            ('creators',lambda:creator_gate(policies['project'],candidate,self.doc['operator'])),
+            ('controllersAndExclusion',lambda:exclusion(self.doc['operator'],self.controllers['locals'],
+                                                       policies,candidate,{}))):
+            try:
+                result=check()
+                effects[key]=dict(hash=digest(result))
+                if key=='controllersAndExclusion':
+                    effects[key].update(paths=digest(result['reviewedProviderPaths']),excluded=len(result['excluded']))
+            except (ValueError,KeyError) as error:
+                effects[key]=dict(hold=reason(error))
+        return effects
+
+    def role_mismatch(self,policies,role,raw,review):
+        baseline=self.roles[role]
+        folder=Path(tempfile.mkdtemp(prefix='role-change-',dir=self.private))
+        retry=(review is not None and not review and self.paired and self.billing_off_verified
+               and getattr(self,'checking_unlinked',False) and not self.propagating)
+        def sample(index,current):
+            ordered=sorted(current)
+            counts=Counter(current)
+            original=Counter(baseline)
+            entry=dict(role=role,index=index,utc=now().isoformat(),baseline=digest(baseline),
+                       baselineCount=len(baseline),current=digest(ordered),rawHash=digest(current),
+                       currentCount=len(current),matches=ordered==baseline,
+                       added=sorted(set(current)-set(baseline)),removed=sorted(set(baseline)-set(current)),
+                       duplicateChanges={q:[original[q],counts[q]] for q in original.keys()|counts.keys()
+                                         if original[q]!=counts[q] and max(original[q],counts[q])>1},
+                       orderOnly=ordered==sorted(baseline) and ordered!=baseline,
+                       orderChanges=[[i,q,current[i]] for i,q in enumerate(ordered) if q!=current[i]])
+            save(folder/str(index),entry)
+            print('ROLE_SAMPLE',folder.name,json.dumps(entry,sort_keys=True),flush=True)
+            if review is not None and not entry['matches']:
+                effects=self.role_effects(policies,role,ordered)
+                save(folder/('effects-'+str(index)),effects)
+                print('ROLE_BASELINE_PROJECTION',json.dumps(effects,sort_keys=True),flush=True)
+            return entry
+        samples=[sample(0,raw)]
+        if retry:
+            for index in (1,2):
+                try:
+                    current=self.role_read(role)
+                except Exception as error:
+                    save(folder/'error.json',dict(index=index,role=role,error=reason(error)))
+                    raise
+                samples.append(sample(index,current))
+        transient=retry and all(row['matches'] for row in samples[1:])
+        result=dict(role=role,receipt=folder.name,samples=digest(samples),
+                    outcome='TRANSIENT_ROLE_MISMATCH' if transient else 'ROLE_CHANGED')
+        save(folder/'result.json',result)
+        print(result['outcome'],role,folder.name,flush=True)
+        need(transient,'ROLE_CHANGED')
+        review.append(result)
+
+    def expand_roles(self,policies,label,granted,*,review=None):
         # Expand each predefined role once per attempt, and refresh at dispatch.
         expanded={}
         names={row['role'] for obj in policies.values() for row in obj.get('bindings',[])}
@@ -758,12 +841,12 @@ class Runner:
             if role not in self.roles or granted or label in ('legacy','enabled'):
                 need(re.fullmatch('roles/[A-Za-z0-9_.]+',role) or
                      role in {g['addOnly']['role'] for g in self.grants},'ROLE_SCOPE')
-                obj=self.api('https://iam.googleapis.com/v1/'+role)
-                perms=sorted(obj['includedPermissions'])
-                need(obj['name']==role and not obj.get('deleted') and perms and
-                     all(isinstance(q,str) and q and '*' not in q for q in perms),'ROLE_UNKNOWN')
-                need(role not in self.roles or self.roles[role]==perms,'ROLE_CHANGED')
-                self.roles[role]=perms
+                raw=self.role_read(role)
+                perms=sorted(raw)
+                if role in self.roles and self.roles[role]!=perms:
+                    self.role_mismatch(policies,role,raw,review if label=='enabled' and not granted else None)
+                elif role not in self.roles:
+                    self.roles[role]=perms
             expanded[role]=self.roles[role]
         return expanded
 
@@ -820,8 +903,9 @@ class Runner:
         if granted:
             for i,name in enumerate(('source','repository','project')):
                 binding=self.grants[i]['addOnly']
-                need(expanded[binding['role']]==sorted(self.doc['setup'][3+i]['body']['role']['includedPermissions']),
-                     'CUSTOM_ROLE_DRIFT')
+                self.require_role('CUSTOM_ROLE_DRIFT',binding['role'],
+                                  self.doc['setup'][3+i]['body']['role']['includedPermissions'],
+                                  dict(includedPermissions=expanded[binding['role']]))
                 additions[name]=binding
         if self.paired:
             creators=creator_gate(project,expanded,self.doc['operator'])
@@ -948,8 +1032,8 @@ class Runner:
             role=read(self.out/(self.role_prefix+str(i)+'.response'))
             want=row['body']['role']
             live=self.api('https://iam.googleapis.com/v1/'+role['name'])
-            need(live['etag']==role['etag'] and not live.get('deleted') and
-                 sorted(live['includedPermissions'])==sorted(want['includedPermissions']),'ROLE_DRIFT')
+            self.require_role('ROLE_DRIFT',role['name'],want['includedPermissions'],live,
+                              etag=live.get('etag')==role['etag'],active=not live.get('deleted'))
 
     def environment(self):
         return dict(PATH=str(self.root/'bin')+':/usr/bin:/bin',HOME=str(Path.home()),
@@ -1503,8 +1587,8 @@ class Runner:
         # Only refresh the new provider roles against the approved full projection.
         for role in self.actors:
             obj=self.api('https://iam.googleapis.com/v1/'+role)
-            need(obj['name']==role and not obj.get('deleted') and
-                 sorted(obj['includedPermissions'])==self.roles[role],'RELEASE_ROLE_DRIFT')
+            self.require_role('RELEASE_ROLE_DRIFT',role,self.roles[role],obj,
+                              identity=obj.get('name')==role,active=not obj.get('deleted'))
         self.selectors()
         default=self.api(BUILD.rsplit('/',1)[0]+'/defaultServiceAccount')
         fallback=default_builder(default)
@@ -1669,6 +1753,8 @@ class SettledRunner(Runner):
             prelink=self.prelink_admission(before)
             self.history_hashes['prelink']=digest(prelink)
             print('PRELINK_INDEPENDENT_CHECKS_VERIFIED',self.history_hashes['prelink'])
+            for finding in prelink.get('roleReview',[]):
+                print('TRANSIENT_ROLE_MISMATCH',finding,'Both rechecks matched. Historical drift remains possible.')
             print('Pending provider reads',prelink['pending'],'Full live admission required after relink.')
             print('Provider powers remain. Cloud Build can create on push. Cloud Run can create repositories.')
             print('No Run deployment, source deploy, trigger, other push or provider action is authorized.')
@@ -1811,9 +1897,10 @@ class CopyRunner(SettledRunner):
 
     def role_shape(self,i,role,deleted):
         step=self.doc['setup'][3+i]['body']
-        need(role['name']==p['PROJECT']+'/roles/'+step['roleId'] and role['etag'] and
-             role.get('deleted',False) is deleted and role['stage']=='GA' and
-             sorted(role['includedPermissions'])==sorted(step['role']['includedPermissions']),'ROLE_SHAPE')
+        name=p['PROJECT']+'/roles/'+step['roleId']
+        self.require_role('ROLE_SHAPE',name,step['role']['includedPermissions'],role,
+                          identity=role.get('name')==name,etag=bool(role.get('etag')),
+                          deletion=role.get('deleted',False) is deleted,stage=role.get('stage')=='GA')
 
     def retired(self):
         identity=self.api(ACCOUNT)
@@ -1822,7 +1909,8 @@ class CopyRunner(SettledRunner):
         for i,role in enumerate(self.saved_roles):
             current=self.api('https://iam.googleapis.com/v1/'+role['name'])
             self.role_shape(i,current,True)
-            need(current['etag']==role['etag'],'RETIREMENT_DRIFT')
+            self.require_role('RETIREMENT_DRIFT',role['name'],role['includedPermissions'],current,
+                              etag=current['etag']==role['etag'])
 
     def destination(self):
         repo=read(self.archive/'repo.verified')
@@ -2254,7 +2342,8 @@ class ProjectLease(GrantRecovery):
                 need(ids[SA]==self.uid,'BUILDER_DRIFT')
                 # Validate the authenticated project boundary before probing metered resources.
                 policies=dict(project=project)
-                roles=self.expand_roles(policies,'enabled',False)
+                review=[]
+                roles=self.expand_roles(policies,'enabled',False,review=review)
                 creators=creator_gate(project,roles,self.doc['operator'])
                 project_access=exclusion(self.doc['operator'],self.controllers['locals'],policies,roles,{})
                 need(all(project_access['reviewedProviderPaths'].get(v['member'],{}).get('role')==k
@@ -2278,7 +2367,7 @@ class ProjectLease(GrantRecovery):
                     inventory=read(self.out/'isolation-review.json')['inventory']
                 need(self.project()==project,'PRELINK_POLICY_DRIFT')
                 self.unlinked()
-                return dict(checkpoint=7678979811,creators=creators,project=digest(project),recipe=recipe,
+                return dict(checkpoint=7679067258,roleReview=review,creators=creators,project=digest(project),recipe=recipe,
                     selectors=self.controllers,provider=provider,excluded=project_access['excluded'],
                     roles=digest(roles),inventory=inventory,source=source,uid=self.uid,
                     prior=sha(self.previous/'closed.json'),billingEnabled=False,checked=checked,

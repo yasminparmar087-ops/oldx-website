@@ -3098,25 +3098,56 @@ class FailedOutputs(ProjectLease):
 
     def provider_audit(self):
         manager='service-agent-manager@system.gserviceaccount.com'
-        start=read(self.out/'grant2.intent')['utc']
-        end=read(self.out/'settled.json')['utc']
-        query=dict(resourceNames=[p['PROJECT']],pageSize=10,filter=(
+        start=instant(read(self.out/'grant2.intent')['utc'])
+        end=instant(read(self.out/'settled.json')['utc'])
+        need(start<=end,'AGENT_AUDIT_WINDOW')
+        stamp=lambda t:t.isoformat().replace('+00:00','Z')
+        margin=timedelta(seconds=30)
+        query=dict(resourceNames=[p['PROJECT']],pageSize=100,filter=(
             'logName="projects/'+P+'/logs/cloudaudit.googleapis.com%2Factivity" AND '
-            'timestamp >= "'+start+'" AND timestamp <= "'+end+'" AND '
-            'protoPayload.methodName =~ "SetIamPolicy$" AND '
-            'protoPayload.authenticationInfo.principalEmail="'+manager+'"'))
-        data=self.api('https://logging.googleapis.com/v2/entries:list',query)
-        need(len(data.get('entries',[]))==1 and not data.get('nextPageToken'),'AGENT_AUDIT_COUNT')
-        event=data['entries'][0]
-        payload=event['protoPayload']
-        auth=payload['authenticationInfo']
-        delta=payload.get('serviceData',{}).get('policyDelta') or payload.get('metadata',{}).get('policyDelta')
-        need(payload['serviceName']=='cloudresourcemanager.googleapis.com' and
-             payload['resourceName'] in (p['PROJECT'],'projects/'+N) and
-             payload['methodName'].endswith('SetIamPolicy') and instant(start)<=instant(event['timestamp'])<=instant(end)
-             and auth['principalEmail']==manager and not auth.get('serviceAccountDelegationInfo')
-             and not payload.get('status',{}).get('code') and delta and not delta.get('auditConfigDeltas')
-             and delta['bindingDeltas']==[dict(action='ADD',role=AGENT_ROLE,member=AGENT)],'AGENT_AUDIT_ORIGIN')
+            'timestamp >= "'+stamp(start-margin)+'" AND timestamp <= "'+stamp(end+margin)+'"'))
+        matches=[]
+        tokens=set()
+        total=owned=0
+        for page in range(1,11):
+            data=self.api('https://logging.googleapis.com/v2/entries:list',query)
+            entries=data.get('entries',[])
+            total+=len(entries)
+            for event in entries:
+                if not start<=instant(event['timestamp'])<=end:
+                    continue
+                payload=event.get('protoPayload',{})
+                delta=payload.get('serviceData',{}).get('policyDelta') or payload.get('metadata',{}).get('policyDelta')
+                if not delta and not payload.get('methodName','').endswith('SetIamPolicy'):
+                    continue
+                auth=payload.get('authenticationInfo',{})
+                need(payload.get('serviceName')=='cloudresourcemanager.googleapis.com' and
+                     payload.get('resourceName') in (p['PROJECT'],'projects/'+N) and
+                     payload.get('methodName','').endswith('SetIamPolicy') and
+                     not auth.get('serviceAccountDelegationInfo') and payload.get('status',{}).get('code',0)==0
+                     and delta and not delta.get('auditConfigDeltas'),'AGENT_AUDIT_ORIGIN')
+                changes=delta.get('bindingDeltas',[])
+                if changes==[dict(action='ADD',role=AGENT_ROLE,member=AGENT)]:
+                    need(auth.get('principalEmail')==manager,'AGENT_AUDIT_ORIGIN')
+                    matches.append(event)
+                    continue
+                # The window starts at our own conditional pair write.
+                expected=[dict(action='ADD',role=g['role'],member=p['MEMBER'],condition=g['condition'])
+                          for g in (row['addOnly'] for row in self.cancel_grants[1:])]
+                need(not owned and auth.get('principalEmail')==self.doc['operator'] and
+                     sorted(changes,key=digest)==sorted(expected,key=digest),'AGENT_AUDIT_DELTA')
+                owned+=1
+            token=data.get('nextPageToken')
+            if not token:
+                break
+            need(isinstance(token,str) and token not in tokens,'AGENT_AUDIT_INCOMPLETE')
+            tokens.add(token)
+            query=dict(query,pageToken=token)
+        else:
+            raise ValueError('AGENT_AUDIT_INCOMPLETE')
+        print('AGENT_AUDIT pages',page,'events',total,'owned',owned,'matching',len(matches),flush=True)
+        need(len(matches)==1,'AGENT_AUDIT_COUNT')
+        event=matches[0]
         return dict(event=digest(event),manager=manager,utc=event['timestamp'],permissions=digest(AGENT_POWERS))
 
     def check_history(self,failed,cancelled):

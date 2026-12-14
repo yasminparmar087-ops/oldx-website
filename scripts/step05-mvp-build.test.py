@@ -1229,6 +1229,38 @@ class Dispatch(unittest.TestCase):
         x.cancel_inverse(before,post,audit)
         self.assertEqual(x.api.call_count,1)
 
+    def test_agent_audit_pages(self):
+        x,_,_=self.failed_fixture()
+        x.doc['operator']='owner@example.test'
+        x.cancel_grants=self.lease().grants
+        x.__class__=r['FailedOutputs']
+        t=r['instant']('2026-12-14T16:01:46.858967Z')
+        save(self.out/'grant2.intent',dict(utc=(t-minute).isoformat()))
+        save(self.out/'settled.json',dict(utc=(t+minute).isoformat()))
+        def event(actor,changes):
+            return dict(timestamp=t.isoformat(),protoPayload=dict(serviceName='cloudresourcemanager.googleapis.com',
+                resourceName='projects/'+r['N'],methodName='SetIamPolicy',status=dict(code=0),
+                authenticationInfo=dict(principalEmail=actor),metadata=dict(policyDelta=dict(bindingDeltas=changes))))
+        agent=event('service-agent-manager@system.gserviceaccount.com',
+                    [dict(action='ADD',role=r['AGENT_ROLE'],member=r['AGENT'])])
+        owner=event(x.doc['operator'],[dict(action='ADD',role=g['role'],member=p['MEMBER'],condition=g['condition'])
+                    for g in (row['addOnly'] for row in x.cancel_grants[1:])])
+        other=dict(timestamp=t.isoformat(),protoPayload=dict(methodName='CreateBuild'))
+        outside=dict(agent,timestamp=(t+minute+r['timedelta'](seconds=1)).isoformat())
+        x.api=Mock(side_effect=[dict(entries=[other,owner],nextPageToken='a'),dict(nextPageToken='b'),
+                                dict(entries=[agent,other,outside])])
+        self.assertEqual(x.provider_audit()['event'],r['digest'](agent))
+        self.assertEqual([c.args[1].get('pageToken') for c in x.api.call_args_list],[None,'a','b'])
+        unknown=r['deepcopy'](owner)
+        unknown['protoPayload']['metadata']['policyDelta']['bindingDeltas'][0]['action']='REMOVE'
+        for entries,code in [([agent,agent],'COUNT'),([outside],'COUNT'),([agent,unknown],'DELTA')]:
+            x.api=Mock(return_value=dict(entries=entries))
+            with self.assertRaisesRegex(ValueError,'AGENT_AUDIT_'+code):
+                x.provider_audit()
+        x.api=Mock(return_value=dict(entries=[agent],nextPageToken='loop'))
+        with self.assertRaisesRegex(ValueError,'AGENT_AUDIT_INCOMPLETE'):
+            x.provider_audit()
+
     def test_cancelled_audit_and_prerequisites(self):
         x,_,_=self.failed_fixture()
         save(self.out/'grant2.intent',dict(utc=start.isoformat()))

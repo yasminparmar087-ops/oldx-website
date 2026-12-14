@@ -1220,21 +1220,149 @@ class Dispatch(unittest.TestCase):
         off=({r['ANALYSIS']:'DISABLED'},'unchanged')
         on=({r['ANALYSIS']:'ENABLED'},'unchanged')
         x.prerequisites=Mock(side_effect=[off,off,on,on])
-        x.api=Mock(side_effect=[dict(name='operations/one',done=True),listing,listing])
+        x.api=Mock(side_effect=[dict(name='operations/one',done=True)])
+        x.execute_verified=True
+        x.continue_verified=Mock()
         def answer(prompt):
-            return prompt.split('Type ')[1].split(':')[0]
-        with patch.dict(x.prepare_verified.__globals__,now=lambda:now),patch('builtins.input',answer),patch.object(
-                r['subprocess'],'run',return_value=Mock(returncode=0,stdout=b'{}')):
+            return 'SETTLED' if 'SETTLED' in prompt else prompt.split('Type ')[1].split(':')[0]
+        with patch.dict(x.prepare_verified.__globals__,now=lambda:now),patch('builtins.input',answer),patch.dict(
+                r['proof'],CLOSURE=r['sha'](x.out/'closed.json')):
             x.prepare_verified()
-            packet=r['read'](x.out/'replacement-review.json')
-            self.assertFalse(packet['executionAllowed'] or packet['originalEligible'])
-            self.assertEqual(packet['request']['options']['requestedVerifyOption'],'VERIFIED')
-            self.assertFalse(set(packet['request']['images']) & set(build['images']))
+            target=x.private/(r['NAME']+'-7703082663')
+            x.continue_verified.assert_called_once_with(target)
             x.out=self.out
             x.prepare_verified()
+            self.assertEqual(x.api.call_count,1)  # No unlinked registry calls or duplicate enable.
+            target.joinpath('billing').mkdir(parents=True)
+            save(target/'billing/link.intent',{})
+            save(target/'billing/authority.json',dict(scope=dict(risk=x.renewal)))
+            x.out=self.out
+            x.prepare_verified()
+            x.continue_verified.assert_called_with(target,x.renewal)
         writes=[c for c in x.api.call_args_list if c.kwargs.get('method')=='POST']
         self.assertEqual(len(writes),1)
         self.assertEqual(writes[0].args,(r['b']['SU']+'projects/'+p['N']+'/services/'+r['ANALYSIS']+':enable',{}))
+
+    def test_verified_replacement_relink_and_recovery_only(self):
+        x,_,_=self.failed_fixture()
+        x.previous=self.out/'failed'
+        x.previous.mkdir()
+        x.archive=self.out
+        x.prior=dict(decisions=[1])
+        x.history_hashes=dict(failed='receipt')
+        x.old=dict(requests=[dict(name='link',method='PUT',url=r['b']['BILL'],body=dict(billingAccountName='bill'))],
+                   unlink=dict(body=dict(billingAccountName='')),alert='alert',grossINR=['510','1020'])
+        now=r['instant']('2026-12-14T15:35:00Z')
+        x.clock=(now,r['time'].monotonic())
+        before=dict(etag='before',bindings=[])
+        x.doc['sourcePolicyPin']=r['digest'](before)
+        for name,value in [('before0',before),('undo0.verified',dict(before,etag='after')),
+                           ('closed.json',dict(utc=(now-minute).isoformat())),('handoff.json',{}),('cleanup.json',{})]:
+            save(x.previous/name,value)
+        for i,step in enumerate(x.doc['setup'][3:]):
+            step['body']['roleId']='role'+str(i)
+            save(x.previous/('restore'+str(i)+'-delete.response'),dict(step['body']['role'],
+                 name=p['PROJECT']+'/roles/role'+str(i),etag='deleted',deleted=True,stage='GA'))
+        for name in ('packet.json','source.tgz','consent.json','apis.verified'):
+            save(x.archive/name,{})
+        target=self.out/'replacement'
+        x.prelink_admission=Mock(return_value=dict(pending={}))
+        x.recover=Mock()
+        off=dict(projectId=p['P'])
+        project=dict(bindings=[dict(role='roles/cloudbuild.serviceAgent')])
+        x.api=Mock(side_effect=[off,project,off,project,TimeoutError()])
+        other=r['copy'](x)
+        def answer(prompt):
+            if 'ACCEPT 41' in prompt:
+                return r['proof']['renewal_phrase']()
+            return self.ready_prompt(prompt)
+        with patch.dict(x.check.__globals__,now=lambda:now),patch.dict(r['m'],project_gate=Mock()),patch('builtins.print'):
+            with patch('builtins.input',answer),self.assertRaises(TimeoutError):
+                x.continue_verified(target)
+            self.assertEqual(x.doc['sourcePolicyPin'],r['digest'](dict(before,etag='after')))
+            self.assertEqual(x.prior['build']['body'],x.release['build'])
+            with patch('builtins.input',return_value='RECOVER'):
+                other.forward=False
+                other.continue_verified(target,x.renewal)
+        x.prelink_admission.assert_called_once()
+        self.assertEqual(x.api.call_count,5)
+        self.assertEqual(x.recover.call_count,2)
+
+    def test_verified_replacement_registry_guard(self):
+        x=self.lease()
+        x.check=Mock()
+        x.s=Mock()
+        x.replacement=True
+        with self.assertRaisesRegex(ValueError,'REGISTRY_BEFORE_RELINK'):
+            x.api(r['AR'])
+        x.s.request.assert_not_called()
+
+    def test_verified_replacement_quarantine_merge(self):
+        x,failed,listing=self.failed_fixture()
+        prior=r['deepcopy'](x.subjects)
+        req=r['proof']['replacement_request'](x.release['build'])
+        self.assertEqual(r['build_destinations'](dict(x.doc,oneBuild=dict(body=req)),dict(x.release,build=req)),r['digest'](req))
+        self.assertFalse(set(req['images']) & set(failed['images']))
+        new=[dict(old,name=name) for name,old in zip(req['images'],failed['results']['images'])]
+        new[0]['digest']='sha256:'+'a'*64
+        combined=r['combined_inventory'](prior,req['images'],new)
+        self.assertEqual(len(combined),6)
+        self.assertEqual(prior,x.subjects)
+        listing=dict(dockerImages=[dict(uri=k,tags=v[::-1]) for k,v in combined.items()])
+        x.replacement=True
+        x.release['build']=req
+        x.api=Mock(return_value=listing)
+        save(x.out/'build.json',dict(results=dict(images=new)))
+        x.inventory({x.release['base']}|{i['name'].split(':')[0]+'@'+i['digest'] for i in new})
+        with self.assertRaisesRegex(ValueError,'UNEXPECTED_IMAGE_OR_TAG'):
+            x.inventory({x.release['base']})
+        with self.assertRaisesRegex(ValueError,'OUTPUT_SUBJECT'):
+            r['combined_inventory'](prior,req['images'],failed['results']['images'])
+
+    def test_verified_replacement_invocation(self):
+        import base64,json
+        proof=r['proof']
+        def entry(job):
+            uri='https://cloudbuild.googleapis.com/v1/projects/'+p['P']+'/locations/asia-south1/builds/'+job
+            statement=dict(predicate=dict(runDetails=dict(metadata=dict(invocationId=uri))))
+            return dict(envelope=dict(payload=base64.b64encode(json.dumps(statement).encode()).decode()))
+        good=entry('fresh')
+        bundle=dict(provenance_summary=dict(provenance=[entry(r['FAILED_JOB']),good]))
+        self.assertEqual(proof['invocation_bundle'](bundle,'fresh')['provenance_summary']['provenance'],[good])
+        with self.assertRaises(ValueError):
+            proof['invocation_bundle'](bundle,r['FAILED_JOB'])
+
+    def test_verified_replacement_selectors(self):
+        x,failed,_=self.failed_fixture()
+        x.replacement=True
+        x.controllers=dict(selectors={})
+        x.api=Mock(side_effect=[{},{},{},dict(builds=[failed])])
+        x.selectors()
+        x.api=Mock(side_effect=[{},{},{},dict(builds=[failed,failed])])
+        with self.assertRaisesRegex(ValueError,'UNEXPECTED_BUILD_HISTORY'):
+            x.selectors()
+
+    def test_verified_replacement_recovery(self):
+        x,failed,listing=self.failed_fixture()
+        x.replacement=True
+        x.release['build']=r['proof']['replacement_request'](x.release['build'])
+        request=x.release['build']
+        names=request['images']
+        rows=[dict(old,name=name) for name,old in zip(names,failed['results']['images'])]
+        for image,row in zip(listing['dockerImages'][1:],rows):
+            image['tags']=image['tags']+[row['name'].split(':')[1]]
+        save(x.out/'accepted.json',dict(id='new'))
+        save(x.out/'settled.json',dict(id='new',status='FAILURE'))
+        save(x.out/'intent.json',dict(generation='1',request=request))
+        save(x.out/'source.tgz',{})
+        live=dict(failed,id='new',images=names,results=dict(images=rows))
+        x.api=Mock(side_effect=[live,listing,live,dict(listing,nextPageToken='x')])
+        with patch.dict(p,build_request=lambda *args:request):
+            x.outputs()
+            self.assertTrue((x.out/'quarantine.json').exists())
+            self.assertFalse((x.out/'provider.json').exists())
+            with self.assertRaisesRegex(ValueError,'INCOMPLETE_IMAGE_LIST'):
+                x.outputs()
 
     def test_provider_push_destinations(self):
         x=self.provider_fixture()

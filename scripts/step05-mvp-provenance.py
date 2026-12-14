@@ -138,6 +138,42 @@ def validate_renewal(decision,at):
     need(instant(RENEWAL['built'])<=instant(decision['approved'])<=at<instant(RENEWAL['exclusiveEnd']))
 
 
+FAILED_JOB='53ef108e-21de-4ad3-a4d7-eb999f5d39ca'
+CLOSURE='ab58af284a25f5647d361317968412772018c949d7375aa15fc12f3ba6ac99b2'
+
+
+def replacement_request(original):
+    # Reconstruct the only allowed changes from the historical pinned packet.
+    from copy import deepcopy
+    req=deepcopy(original)
+    tag='r'+sha(json.dumps([FAILED_JOB,CLOSURE,PACKET],separators=(',',':')).encode())[:24]+'-off'
+    need(len(req['images'])==len(req['steps'])==4 and req['options']['requestedVerifyOption']=='VERIFIED')
+    for i,old in enumerate(req['images']):
+        new=old.rsplit(':',1)[0]+':'+tag
+        script=req['steps'][i]['script']
+        need(new!=old and script.count(old)==1)
+        req['images'][i]=new
+        req['steps'][i]['script']=script.replace(old,new)
+    return req
+
+
+def invocation_bundle(bundle,job):
+    # Selection only. The selected DSSE signature and every claim are still verified offline.
+    need(job!=FAILED_JOB)
+    urls={'https://cloudbuild.googleapis.com/v1/projects/'+project+'/locations/asia-south1/builds/'+job
+          for project in ('bajuto-step05-synth','888378486197')}
+    matches=[]
+    for entry in (bundle.get('provenance_summary') or {}).get('provenance') or []:
+        payload=entry.get('envelope',{}).get('payload','')
+        if not payload:
+            continue
+        raw=base64.b64decode(payload+'='*(-len(payload)%4),altchars=b'-_',validate=True)
+        meta=json.loads(raw).get('predicate',{}).get('runDetails',{}).get('metadata',{})
+        if meta.get('invocationId') in urls:
+            matches.append(entry)
+    return dict(provenance_summary=dict(provenance=matches))
+
+
 def children(directory):
     p,key=load()
     prior=helper('step05-a4c-four-signed-provenance.py','82792223d968be490acca486929fe0faca228019c57dad45040ea9ddf023f6ce')
@@ -147,6 +183,11 @@ def children(directory):
     need(sha(raw)==packet['source'])
     decode=lambda name:p['decode']((directory/name).read_bytes())
     intent=decode('intent.json')
+    approval=decode('approval.json')
+    replacement='replacement' in approval['scope']
+    if replacement:
+        need(approval['scope']['replacement']==CLOSURE and 'baseDecision' in approval['scope'])
+        req=replacement_request(req)
     generation=intent['generation']
     need(isinstance(generation,str) and generation.isascii() and generation.isdigit() and 0<int(generation)<2**63)
     req['source']['storageSource']['generation']=generation
@@ -162,7 +203,6 @@ def children(directory):
          <=instant(build['finishTime'])<expiry<=grant+timedelta(minutes=110))
     need(expiry<=instant(packet['expiry']) and intent['packet']==PACKET
          and intent['approval']==sha((directory/'approval.json').read_bytes()))
-    approval=decode('approval.json')
     if 'baseDecision' in approval['scope']:
         validate_renewal(approval['scope']['baseDecision'],grant)
         need(expiry<instant(RENEWAL['exclusiveEnd']))
@@ -190,7 +230,10 @@ def children(directory):
         layers=[(x['digest'],x['size']) for x in p['decode'](manifest)['layers']]
         need(layers[:len(inherited)]==inherited and len(layers)>len(inherited))
         bundle=(folder/'provenance.json').read_bytes()
-        s=p['authenticated_statement'](p['decode'](bundle),key)
+        entries=p['decode'](bundle)
+        if replacement:
+            entries=invocation_bundle(entries,build['id'])
+        s=p['authenticated_statement'](entries,key)
         claims(p,prior,s,req,build,tag,digest,packet['source'])
         evidence[tag]=dict(manifest=digest,provenance=sha(bundle))
     return dict(job=build['id'],packet=PACKET,subjects=evidence,archive=packet['source'],

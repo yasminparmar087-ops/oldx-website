@@ -1141,6 +1141,85 @@ class Dispatch(unittest.TestCase):
         listing=dict(dockerImages=[dict(uri=k,tags=v) for k,v in x.subjects.items()])
         return x,build,listing
 
+    def test_cancelled_targeted_inverse(self):
+        x=self.lease()
+        x.__class__=r['FailedOutputs']
+        x.cancel_grants=x.grants
+        before=dict(etag='historical',bindings=[dict(role='roles/owner',members=['user:test'])],
+             auditConfigs=[dict(service='iam.googleapis.com',auditLogConfigs=[dict(logType='ADMIN_READ'),dict(logType='DATA_READ')])])
+        post=dict(r['paired_policy'](before,x.grants),etag='post')
+        agent=dict(role='roles/containeranalysis.ServiceAgent',
+                   members=['serviceAccount:service-888378486197@container-analysis.iam.gserviceaccount.com'])
+        live=dict(post,etag='fresh',bindings=post['bindings']+[agent])
+        desired=dict(before,etag='fresh',version=3,bindings=before['bindings']+[agent])
+        x.doc.update(buildPolicy=dict(desired,etag='historical'),priorPolicy=r['digest'](dict(desired,etag='historical')),
+                     buildReceipt=r['m']['AUDIT_RECEIPT'],anticipatedOnly=r['b']['RELEASE'])
+        r['lease_project_gate'](x.doc,live,[])
+        for bad in (dict(live,auditConfigs=[]),dict(live,etag='post'),dict(live,bindings=live['bindings']+[agent]),
+                    dict(live,bindings=post['bindings']+[dict(agent,members=['other'])])):
+            with self.assertRaisesRegex(ValueError,'UNEXPECTED_PROVIDER_DELTA'):
+                r['targeted_inverse'](before,post,bad,x.grants)
+        x.check=Mock()
+        audit=dict(manager='system')
+        phrase='REMOVE PAIR '+r['digest']([live,audit])[:20]
+        x.api=Mock(side_effect=[live,dict(live,etag='race')])
+        with patch('builtins.input',return_value=phrase),self.assertRaisesRegex(ValueError,'RECOVERY_ETAG_DRIFT'):
+            x.cancel_inverse(before,post,audit)
+        self.assertFalse((self.out/'undo2.intent').exists())
+        after=dict(desired,etag='done',version=1)
+        x.api=Mock(side_effect=[live,live,after,after])
+        with patch('builtins.input',return_value=phrase):
+            x.cancel_inverse(before,post,audit)
+        self.assertEqual(x.api.call_args_list[2].args,(r['CRM']+':setIamPolicy',
+                         dict(policy=desired,updateMask='bindings,etag')))
+        x.api=Mock(return_value=after)
+        x.recover_by=r['now']()+minute
+        save(x.consent,dict(utc=(r['now']()-minute).isoformat()))
+        x.cancel_inverse(before,post,audit)
+        self.assertEqual(x.api.call_count,1)
+
+    def test_cancelled_audit_and_prerequisites(self):
+        x,_,_=self.failed_fixture()
+        save(self.out/'grant2.intent',dict(utc=start.isoformat()))
+        save(self.out/'settled.json',dict(utc=(start+minute).isoformat()))
+        auth=dict(principalEmail='service-agent-manager@system.gserviceaccount.com')
+        delta=dict(action='ADD',role=r['AGENT_ROLE'],member=r['AGENT'])
+        event=dict(timestamp=start.isoformat(),protoPayload=dict(authenticationInfo=auth,methodName='SetIamPolicy',
+             resourceName=p['PROJECT'],serviceName='cloudresourcemanager.googleapis.com',
+             serviceData=dict(policyDelta=dict(bindingDeltas=[delta]))))
+        x.api=Mock(return_value=dict(entries=[event]))
+        x.provider_audit()
+        auth['principalEmail']='other'
+        with self.assertRaisesRegex(ValueError,'AGENT_AUDIT_ORIGIN'):
+            x.provider_audit()
+        x.after_cancel=True
+        x.api=lambda url:dict(name=url.split('/v1/')[1].split('?')[0],state='ENABLED')
+        roles={**r['b']['RELEASE'],r['AGENT_ROLE']:r['AGENT']}
+        project=dict(bindings=[dict(role=k,members=[v]) for k,v in roles.items()])
+        x.role_read=lambda role:r['AGENT_POWERS'] if role==r['AGENT_ROLE'] else ['serviceusage.services.use']
+        x.require_build_apis(project)
+        x.role_read=lambda role:['serviceusage.services.use']
+        with self.assertRaisesRegex(ValueError,'AGENT_PERMISSION_DRIFT'):
+            x.require_build_apis(project)
+        project['bindings'].pop()
+        with self.assertRaisesRegex(ValueError,'BUILD_AGENT'):
+            x.require_build_apis(project)
+
+    def test_cancelled_history(self):
+        x,failed,_=self.failed_fixture()
+        req=x.cancel_request=r['proof']['replacement_request'](x.failed_request)
+        rows=[dict(name=name,digest='sha256:'+str(i+4)*64) for i,name in enumerate(req['images'])]
+        cancelled=dict(req,id=r['CANCELLED'],projectId=p['P'],status='CANCELLED',
+                       steps=[dict(step,status='SUCCESS') for step in req['steps']],results=dict(images=rows))
+        x.subjects=r['combined_inventory'](x.subjects,req['images'],rows)
+        self.assertEqual(len(x.subjects),9)
+        x.check_history(failed,cancelled)
+        with self.assertRaisesRegex(ValueError,'FAILED_BUILD_IDENTITY'):
+            x.check_history(failed,dict(cancelled,status='SUCCESS'))
+        new=r['proof']['replacement_request'](req,True)
+        self.assertEqual(new,r['proof']['replacement_request'](x.failed_request,True))
+        self.assertEqual(len(set(new['images']+req['images']+failed['images'])),12)
+
     def test_failed_outputs_quarantine_only(self):
         x,build,listing=self.failed_fixture()
         x.forward=False

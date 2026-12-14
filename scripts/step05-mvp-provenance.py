@@ -142,11 +142,15 @@ FAILED_JOB='53ef108e-21de-4ad3-a4d7-eb999f5d39ca'
 CLOSURE='ab58af284a25f5647d361317968412772018c949d7375aa15fc12f3ba6ac99b2'
 
 
-def replacement_request(original):
+CANCELLED_JOB='bf225735-998b-4ac7-b9bc-8a09ee693eec'
+
+
+def replacement_request(original,after_cancel=False):
     # Reconstruct the only allowed changes from the historical pinned packet.
     from copy import deepcopy
     req=deepcopy(original)
-    tag='r'+sha(json.dumps([FAILED_JOB,CLOSURE,PACKET],separators=(',',':')).encode())[:24]+'-off'
+    seed=[FAILED_JOB,CLOSURE,PACKET]+([CANCELLED_JOB] if after_cancel else [])
+    tag='r'+sha(json.dumps(seed,separators=(',',':')).encode())[:24]+'-off'
     need(len(req['images'])==len(req['steps'])==4 and req['options']['requestedVerifyOption']=='VERIFIED')
     for i,old in enumerate(req['images']):
         new=old.rsplit(':',1)[0]+':'+tag
@@ -159,7 +163,7 @@ def replacement_request(original):
 
 def invocation_bundle(bundle,job):
     # Selection only. The selected DSSE signature and every claim are still verified offline.
-    need(job!=FAILED_JOB)
+    need(job not in (FAILED_JOB,CANCELLED_JOB))
     urls={'https://cloudbuild.googleapis.com/v1/projects/'+project+'/locations/asia-south1/builds/'+job
           for project in ('bajuto-step05-synth','888378486197')}
     matches=[]
@@ -186,8 +190,8 @@ def children(directory):
     approval=decode('approval.json')
     replacement='replacement' in approval['scope']
     if replacement:
-        need(approval['scope']['replacement']==CLOSURE and 'baseDecision' in approval['scope'])
-        req=replacement_request(req)
+        need(approval['scope']['replacement'] in (CLOSURE,CANCELLED_JOB) and 'baseDecision' in approval['scope'])
+        req=replacement_request(req,approval['scope']['replacement']==CANCELLED_JOB)
     generation=intent['generation']
     need(isinstance(generation,str) and generation.isascii() and generation.isdigit() and 0<int(generation)<2**63)
     req['source']['storageSource']['generation']=generation

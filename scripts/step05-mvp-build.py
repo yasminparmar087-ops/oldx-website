@@ -440,6 +440,8 @@ def exclusion(operator,subjects,policies,roles,grants):
     owner='user:'+operator
     builder=p['MEMBER']
     trusted={**b['PAIRS'],**b['RELEASE']}
+    if roles.get(AGENT_ROLE)==AGENT_POWERS:
+        trusted[AGENT_ROLE]=AGENT
     for role,member in (m['phase']['v']['MANAGEMENT'],m['phase']['v']['a']['RULES']):
         trusted[role]=member
     old={'serviceAccount:'+email for email in subjects}
@@ -805,7 +807,13 @@ class Runner:
                 result=self.api(host+'/'+collection)
                 self.controllers['selectors'][location+'/'+collection]=digest(result)
                 rows=result.get(field,[])
-                if self.replacement and field=='builds' and rows:
+                if getattr(self,'after_cancel',False) and field=='builds':
+                    jobs={row['id']:row for row in rows}
+                    need(len(jobs)==len(rows) and (set(jobs)=={FAILED_JOB,CANCELLED} or
+                         (location=='global' and not rows)),'UNEXPECTED_BUILD_HISTORY')
+                    if jobs:
+                        self.check_history(jobs[FAILED_JOB],jobs[CANCELLED])
+                elif self.replacement and field=='builds' and rows:
                     need(len(rows)==1 and failed_subjects(self.failed_request,rows[0],self.release['base'])==self.subjects,
                          'UNEXPECTED_BUILD_HISTORY')
                 else:
@@ -1174,7 +1182,7 @@ class Runner:
         # No HTTP retries for the build POST. A missing acknowledgment blocks resubmission.
         response=self.once('submit',BUILD,request)
         job=response['metadata']['build']['id']
-        need(not self.replacement or job!=FAILED_JOB,'FAILED_JOB_REPLAY')
+        need(not self.replacement or job not in (FAILED_JOB,CANCELLED),'FAILED_JOB_REPLAY')
         need(re.fullmatch(
             '[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}',job),'BUILD_ID')
         save(self.out/'accepted.json',dict(id=job,operation=response['name']))
@@ -1184,6 +1192,8 @@ class Runner:
             if self.paired and time.monotonic()>=self.next_check:
                 try:
                     self.isolation('monitor')
+                    if getattr(self,'after_cancel',False):
+                        self.agent_permissions()
                     need(normalized(self.project(logs=True))==normalized(project),'PROJECT_DRIFT')
                 except ValueError as error:
                     raise ValueError('LEASE_MONITOR_'+reason(error)) from error
@@ -1267,7 +1277,7 @@ class Runner:
             need(consent['scope']['risk']==self.renewal,'RISK_DRIFT')
             scope['baseDecision']=self.renewal
             if self.replacement:
-                scope['replacement']=proof['CLOSURE']
+                scope['replacement']=CANCELLED if getattr(self,'after_cancel',False) else proof['CLOSURE']
         save(self.out/'approval.json',dict(scope=scope))
         need(self.paired,'RETIRED_BUILD_PATH')
         for i in (0,2):
@@ -2016,7 +2026,8 @@ class CopyRunner(SettledRunner):
         need(image+'@sha256:'+p['BASE']==self.release['base'] and tag=='base-'+p['BASE'][:12],'DESTINATION')
         images=self.api(AR+'/dockerImages?pageSize=20')
         if self.replacement:
-            return exact_inventory(images,self.subjects)
+            need(inventory_tags(images)==self.subjects,'QUARANTINE_INVENTORY_DRIFT')
+            return
         rows=images.get('dockerImages',[])
         need(not images.get('nextPageToken') and len(rows)==1 and rows[0]['uri']==self.release['base']
              and rows[0].get('tags')==[tag],'DESTINATION_INVENTORY')
@@ -2441,7 +2452,7 @@ class ProjectLease(GrantRecovery):
         print('CLOSED_RELINK_VERIFIED',sha(folder/'closed.json'))
 
     def run_lease(self,after_quota=False,after_location=False,after_billing=False):
-        need(sha(Path(proof['__file__']))=='333a9ae3f5d53a94e372bf9a01ebb0b856fa9f20a998722920af0507e18ae67d',
+        need(sha(Path(proof['__file__']))=='92d5c7d9234eee1827fa24e2aa5ecffee90c5f2c446732b871e0272f67c66794',
              'RENEWAL_VERIFIER')
         self.settled_inputs()
         directory=self.private/(NAME+'-7678288722')
@@ -2741,8 +2752,64 @@ FAILED_SCRIPT='8d9288153a4d1337e31bfbc094349c1871b53675b78fab0d7f7ccd95f2c08228'
 ANALYSIS='containeranalysis.googleapis.com'
 
 
-def failed_subjects(request,build,base):
-    need(build['id']==FAILED_JOB and build['projectId']==P and build['status']=='FAILURE'
+CANCELLED=proof['CANCELLED_JOB']
+CANCEL_SCRIPT='bd2ee95e3e229e303baf7709a3e9310e47ed0235f429bd9c6260c60e7e8d51b4'
+CANCEL_VERIFIER='333a9ae3f5d53a94e372bf9a01ebb0b856fa9f20a998722920af0507e18ae67d'
+AGENT_ROLE='roles/containeranalysis.ServiceAgent'
+AGENT='serviceAccount:service-'+N+'@container-analysis.iam.gserviceaccount.com'
+AGENT_ROW=dict(role=AGENT_ROLE,members=[AGENT])
+# https://docs.cloud.google.com/iam/docs/roles-permissions/containeranalysis
+AGENT_POWERS=sorted(group+'.'+action for group,actions in {
+    'artifactregistry.attachments':'get list',
+    'artifactregistry.dockerimages':'get list',
+    'artifactregistry.files':'download get list',
+    'artifactregistry.locations':'get list',
+    'artifactregistry.mavenartifacts':'get list',
+    'artifactregistry.npmpackages':'get list',
+    'artifactregistry.packages':'get list',
+    'artifactregistry.projectconfigs':'get',
+    'artifactregistry.projectsettings':'get',
+    'artifactregistry.pythonpackages':'get list',
+    'artifactregistry.repositories':'downloadArtifacts exportArtifacts get list listEffectiveTags listTagBindings readViaVirtualRepository',
+    'artifactregistry.rules':'get list',
+    'artifactregistry.tags':'get list',
+    'artifactregistry.versions':'get list',
+    'containeranalysis.notes':'list',
+    'containeranalysis.occurrences':'create delete get list update',
+    'pubsub.messageTransforms':'validate',
+    'pubsub.schemas':'attach commit create delete get getIamPolicy list listRevisions rollback validate',
+    'pubsub.snapshots':'create delete get list listEffectiveTags listTagBindings seek update',
+    'pubsub.subscriptions':'consume create delete get list listEffectiveTags listTagBindings update',
+    'pubsub.topics':'attachSubscription create delete detachSubscription get list listEffectiveTags listTagBindings publish update updateTag',
+    'resourcemanager.projects':'get list',
+    'serviceusage.catalogs':'listMembers',
+    'serviceusage.consumerpolicy':'analyze get',
+    'serviceusage.effectivepolicy':'get',
+    'serviceusage.groups':'list listExpandedMembers listMembers',
+    'serviceusage.quotas':'get',
+    'serviceusage.services':'get list listApis listDependentServices',
+    'serviceusage.values':'test',
+    'storage.objects':'get list',
+}.items() for action in actions.split())
+
+
+def targeted_inverse(before,post,live,grants):
+    expected=paired_policy(before,grants)
+    need(post.get('etag') and post['etag']!=before['etag'] and
+         normalized(post)==normalized(dict(expected,etag=post['etag'])),'UNKNOWN_POSTIMAGE')
+    need(not any(row['role']==AGENT_ROLE or AGENT in row['members'] for row in before['bindings'])
+         and live.get('etag') and live['etag'] not in (post['etag'],before['etag'])
+         and normalized(live)==normalized(dict(post,etag=live['etag'],bindings=post['bindings']+[AGENT_ROW])),
+         'UNEXPECTED_PROVIDER_DELTA')
+    desired=deepcopy(live)
+    for grant in grants[1:]:
+        desired['bindings'].remove(grant['addOnly'])
+    return desired
+
+
+def failed_subjects(request,build,base,cancelled=False):
+    need(build['id']==(CANCELLED if cancelled else FAILED_JOB) and build['projectId']==P
+         and build['status']==('CANCELLED' if cancelled else 'FAILURE')
          and request['options']['requestedVerifyOption']=='VERIFIED'
          and all(build[k]==request[k] for k in ('source','images','serviceAccount','timeout','queueTtl'))
          and all(build['options'].get(k)==v for k,v in request['options'].items()),'FAILED_BUILD_IDENTITY')
@@ -2756,7 +2823,7 @@ def failed_subjects(request,build,base):
     expected={base:['base-'+p['BASE'][:12]]}
     for row in rows:
         image,tag=row['name'].rsplit(':',1)
-        need(tag=='r6eb5e71f2c915ddaf3c913c3-off' and re.fullmatch('sha256:[0-9a-f]{64}',row['digest'])
+        need((cancelled or tag=='r6eb5e71f2c915ddaf3c913c3-off') and re.fullmatch('sha256:[0-9a-f]{64}',row['digest'])
              and row['digest']!='sha256:'+p['BASE'],'FAILED_IMAGE_ID')
         expected[image+'@'+row['digest']]=[tag]
     return expected
@@ -2771,19 +2838,23 @@ def exact_inventory(result,expected):
 
 class FailedOutputs(ProjectLease):
     # Reuse the historical chain up to the last directory. Never enter restart_billing's forward path.
-    def restart_billing(self,parent,directory):
+    def authenticate_job(self,directory,cancelled=False):
+        script=CANCEL_SCRIPT if cancelled else FAILED_SCRIPT
+        job=CANCELLED if cancelled else FAILED_JOB
+        checkpoint='7703082663' if cancelled else '7701108471'
+        deadline='2026-12-14T20:46:01.907287Z' if cancelled else '2026-12-14T18:59:22.402082Z'
         self.forward=False
         self.out=directory
         self.billing=directory/'billing'
         self.consent=directory/'handoff.json'
         load=lambda name:read(directory/name)
-        need(directory==self.private/(NAME+'-7701108471') and not directory.is_symlink()
+        need(directory==self.private/(NAME+'-'+checkpoint) and not directory.is_symlink()
              and not self.billing.is_symlink() and not (directory/'provider.json').exists(),'FAILED_ATTEMPT')
         self.history_hashes['prelink']=digest(load('billing/prelink.json'))
         auth=load('billing/authority.json')
         scope=auth['scope']
-        need(scope==dict(self.authority(instant(scope['start']),scope['cost']),script=FAILED_SCRIPT)
-             and self.recover_by==instant('2026-12-14T18:59:22.402082Z')
+        need(scope==dict(self.authority(instant(scope['start']),scope['cost']),script=script)
+             and self.recover_by==instant(deadline)
              and auth['phrase']=='RELINK AND RECOVER '+digest(scope)[:20]
              and load('billing/link.intent')==scope['link'] and load('billing/alert.json')['name']==scope['alert'],
              'FAILED_LINK_AUTHORITY')
@@ -2791,7 +2862,10 @@ class FailedOutputs(ProjectLease):
         self.bind_restart(scope)
         handoff=read(self.consent)
         review=handoff['scope']
-        need(review==load('review.json')==dict(self.lease_scope(review['cost']),script=FAILED_SCRIPT)
+        expected=dict(self.lease_scope(review['cost']),script=script)
+        if cancelled:
+            expected['verifier']=CANCEL_VERIFIER
+        need(review==load('review.json')==expected
              and handoff['phrase']=='APPROVE PROJECT IMAGEIO AND RECOVER '+digest(review)[:20]
              and instant(scope['start'])<=instant(auth['utc'])<=instant(handoff['utc'])<self.end
              and load('builder.response')==self.created,'FAILED_BUILD_HANDOFF')
@@ -2807,22 +2881,35 @@ class FailedOutputs(ProjectLease):
              and instant(intent['grantExpiry'])==expiry and approval==dict(packet=proof['PACKET'],request=request,
                  generation=generation,access=sha(directory/'access-grant.json'),ownerConsent=sha(self.consent),
                  grantStart=begin.isoformat(),grantExpiry=expiry.isoformat(),grants=leased['grants'],
-                 uid=self.uid,baseDecision=self.renewal),'FAILED_DISPATCH')
+                 uid=self.uid,baseDecision=self.renewal,**({'replacement':proof['CLOSURE']} if cancelled else {})),'FAILED_DISPATCH')
         submitted=load('submit.intent')
         response=load('submit.response')
-        build=load('build.json')
         settled=load('settled.json')
         need(submitted==dict(method='POST',url=BUILD,body=request,utc=submitted['utc'])
-             and load('accepted.json')==dict(id=FAILED_JOB,operation=response['name'])
-             and response['metadata']['build']['id']==settled['id']==FAILED_JOB and settled['status']=='FAILURE'
+             and load('accepted.json')==dict(id=job,operation=response['name'])
+             and response['metadata']['build']['id']==settled['id']==job
+             and settled['status']==('CANCELLED' if cancelled else 'FAILURE')
              and instant(handoff['utc'])<=begin<=instant(intent['dispatch'])<=instant(submitted['utc'])<expiry
-             and instant(build['createTime'])<=instant(build['startTime'])<=instant(build['finishTime'])
+             and instant(settled['utc'])<=min(now(),self.recover_by),'FAILED_SETTLEMENT')
+        self.generation=generation
+        if cancelled:
+            need(expiry==instant('2026-12-14T17:43:17Z'),'CANCELLED_LEASE')
+            self.cancel_request=request
+            self.cancel_grants=leased['grants']
+            return
+        self.failed_request=request
+
+    def restart_billing(self,parent,directory):
+        self.authenticate_job(directory)
+        request=self.failed_request
+        load=lambda name:read(directory/name)
+        build=load('build.json')
+        settled=load('settled.json')
+        need(instant(build['createTime'])<=instant(build['startTime'])<=instant(build['finishTime'])
              <=instant(settled['utc'])<=min(now(),self.recover_by),'FAILED_SETTLEMENT')
         self.subjects=failed_subjects(request,build,self.release['base'])
         print('FAILED_JOB_BOUND',FAILED_JOB,'status=FAILURE steps=4 images=4')
         exact_inventory(load('quarantine.json'),self.subjects)
-        self.generation=generation
-        self.failed_request=request
         self.failure_pins={name:sha(directory/name) for name in ('handoff.json','approval.json','intent.json',
             'accepted.json','build.json','settled.json','quarantine.json','undo0.verified','undo2.verified')}
         if self.prepare:
@@ -2888,6 +2975,11 @@ class FailedOutputs(ProjectLease):
         role='roles/cloudbuild.serviceAgent'
         need(dict(role=role,members=[b['RELEASE'][role]]) in project['bindings']
              and 'serviceusage.services.use' in self.role_read(role),'BUILD_AGENT_USE')
+        if getattr(self,'after_cancel',False):
+            for name,member in {**b['RELEASE'],AGENT_ROLE:AGENT}.items():
+                need([row for row in project['bindings'] if row['role']==name]==
+                     [dict(role=name,members=[member])],'BUILD_AGENT_'+name.split('/')[1].upper())
+            self.agent_permissions()
         return states,digest(normalized(project))
 
     def require_build_apis(self,project):
@@ -2909,6 +3001,9 @@ class FailedOutputs(ProjectLease):
         self.previous=self.out
         target=self.private/(NAME+'-7703082663')
         need(not target.is_symlink() and not (target/'billing').is_symlink(),'JOURNAL_PATH')
+        if getattr(self,'cancel_mode',False):
+            need((target/'billing/link.intent').is_file(),'CANCELLED_JOURNAL_REQUIRED')
+            return self.continue_verified(target,read(target/'billing/authority.json')['scope']['risk'])
         if (target/'closed.json').exists():
             print('Replacement closed. No replay.')
             return
@@ -2981,7 +3076,164 @@ class FailedOutputs(ProjectLease):
         else:
             self.renewal=resume
             need(instant(resume['approved'])>=instant(self.selector_since),'STALE_BUILD_DECISION')
+        if getattr(self,'cancel_mode',False):
+            return self.cancelled(target)
         ProjectLease.restart_billing(self,self.archive,target)
+
+    def agent_permissions(self):
+        self.require_role('AGENT_PERMISSION_DRIFT',AGENT_ROLE,AGENT_POWERS,
+                          dict(includedPermissions=self.role_read(AGENT_ROLE)))
+
+    def provider_audit(self):
+        manager='service-agent-manager@system.gserviceaccount.com'
+        start=read(self.out/'grant2.intent')['utc']
+        end=read(self.out/'settled.json')['utc']
+        query=dict(resourceNames=[p['PROJECT']],pageSize=10,filter=(
+            'logName="projects/'+P+'/logs/cloudaudit.googleapis.com%2Factivity" AND '
+            'timestamp >= "'+start+'" AND timestamp <= "'+end+'" AND '
+            'protoPayload.methodName =~ "SetIamPolicy$" AND '
+            'protoPayload.authenticationInfo.principalEmail="'+manager+'"'))
+        data=self.api('https://logging.googleapis.com/v2/entries:list',query)
+        need(len(data.get('entries',[]))==1 and not data.get('nextPageToken'),'AGENT_AUDIT_COUNT')
+        event=data['entries'][0]
+        payload=event['protoPayload']
+        auth=payload['authenticationInfo']
+        delta=payload.get('serviceData',{}).get('policyDelta') or payload.get('metadata',{}).get('policyDelta')
+        need(payload['serviceName']=='cloudresourcemanager.googleapis.com' and
+             payload['resourceName'] in (p['PROJECT'],'projects/'+N) and
+             payload['methodName'].endswith('SetIamPolicy') and instant(start)<=instant(event['timestamp'])<=instant(end)
+             and auth['principalEmail']==manager and not auth.get('serviceAccountDelegationInfo')
+             and not payload.get('status',{}).get('code') and delta and not delta.get('auditConfigDeltas')
+             and delta['bindingDeltas']==[dict(action='ADD',role=AGENT_ROLE,member=AGENT)],'AGENT_AUDIT_ORIGIN')
+        return dict(event=digest(event),manager=manager,utc=event['timestamp'],permissions=digest(AGENT_POWERS))
+
+    def check_history(self,failed,cancelled):
+        base=self.release['base']
+        prior=failed_subjects(self.failed_request,failed,base)
+        failed_subjects(self.cancel_request,cancelled,base,True)
+        need(combined_inventory(prior,self.cancel_request['images'],cancelled['results']['images'])==self.subjects,
+             'QUARANTINE_HISTORY')
+
+    def cancel_inverse(self,before,post,audit):
+        path=self.out/'analysis-recovery.json'
+        intent=self.out/'undo2.intent'
+        live=self.policy(2)
+        if intent.exists():
+            saved=read(path)
+            desired=targeted_inverse(before,post,saved['policy'],self.cancel_grants)
+            need(saved['audit']==audit and saved['phrase']=='REMOVE PAIR '+digest([saved['policy'],audit])[:20],
+                 'RECOVERY_AUTHORITY')
+            self.check_intent('undo2',CRM+':setIamPolicy','POST',dict(policy=desired,updateMask='bindings,etag'))
+            need(live.get('etag') and live['etag']!=desired['etag'] and
+                 normalized(dict(live,etag=desired['etag'],version=3))==normalized(desired),'UNDO2_UNRESOLVED')
+            if not (self.out/'undo2.verified').exists():
+                save(self.out/'undo2.verified',live)
+            return
+        desired=targeted_inverse(before,post,live,self.cancel_grants)
+        print('Preserve',AGENT_ROW,'audit unchanged. Verified manager',audit['manager'],len(AGENT_POWERS),'permissions.')
+        print('Retained powers include registry export, storage reads, occurrence and Pub/Sub changes.')
+        print('Remove only', [g['addOnly'] for g in self.cancel_grants[1:]],'then retire remaining temporary roles.')
+        phrase='REMOVE PAIR '+digest([live,audit])[:20]
+        need(input('Owner only. Type '+phrase+': ')==phrase,'NO_INVERSE_CONSENT')
+        need(normalized(self.policy(2))==normalized(live),'RECOVERY_ETAG_DRIFT')
+        record=dict(policy=live,audit=audit,phrase=phrase)
+        if not path.exists():
+            save(path,record)
+        need(read(path)==record,'RECOVERY_SCOPE_DRIFT')
+        self.set_policy(2,desired,True)
+
+    def cancelled(self,target):
+        self.authenticate_job(target,True)
+        load=lambda name:read(target/name)
+        closed=target/'closed.json'
+        if self.after_recovery:
+            need(closed.exists() and (self.billing/'unlink.intent').exists(),'CANCELLED_G8_REQUIRED')
+        elif closed.exists():
+            print('Already closed. No replay.',sha(closed))
+            return
+        before=load('before2')
+        post=load('grant2.verified')
+        need(normalized(before)==normalized(load('project.preimage')) and
+             normalized(post)==normalized(load('grant2.response')),'GRANT_RECEIPT')
+        agents=sorted(row['role'] for row in before['bindings'] if row['role'] in b['RELEASE'])
+        m['project_gate'](self.doc,before,agents)
+        baseline=deepcopy(self.doc['buildPolicy'])
+        baseline['bindings'].append(AGENT_ROW)
+        self.doc=dict(self.doc,buildPolicy=baseline,priorPolicy=digest(baseline))
+        self.roles[AGENT_ROLE]=AGENT_POWERS
+        self.subjects=inventory_tags(load('quarantine.json'))
+        need(len(self.subjects)==9,'NINE_SUBJECTS_REQUIRED')
+        if not (self.billing/'unlink.intent').exists():
+            self.check(90)
+            print('CANCELLED recovery only',CANCELLED,'deadline',self.recover_by.isoformat())
+            need(input('Type RECOVER for owned recovery only: ')=='RECOVER','RECOVERY_ONLY')
+            job=self.api(BUILD+'/'+CANCELLED)
+            self.check_history(read(self.previous/'build.json'),job)
+            need(instant(job['finishTime'])<=instant(load('settled.json')['utc']) and
+                 inventory_tags(self.api(AR+'/dockerImages?pageSize=20'))==self.subjects,'CANCELLED_OUTPUT_DRIFT')
+            identity=self.api(ACCOUNT)
+            need(identity['uniqueId']==self.uid and identity['email']==SA and identity['projectId']==P and
+                 identity.get('disabled') is True,'DISABLE_UNSETTLED')
+            source=load('undo0.verified')
+            original=load('before0')
+            need(digest(original)==self.doc['sourcePolicyPin'] and normalized(self.policy(0))==normalized(source)
+                 and normalized(dict(source,version=3,etag=original['etag']))==normalized(dict(original,version=3)),
+                 'SOURCE_INVERSE_DRIFT')
+            meta=load('source.response')
+            need(meta['generation']==self.generation and meta['bucket']==BUCKET and meta['name']==self.src['object'],
+                 'SOURCE_OWNER')
+            self.api(self.object+'?generation='+self.generation,absent=True)
+            self.source_vacancy()
+            print('CANCELLED_VERIFIED steps=4 subjects=9 disabled=1 source=absent')
+            self.agent_permissions()
+            self.cancel_inverse(before,post,self.provider_audit())
+            need(normalized(self.project())==normalized(load('undo2.verified')),'PROJECT_INVERSE_DRIFT')
+            for i in (1,2):
+                self.role_shape(i,load('restore'+str(i)+'.response'),False)
+                self.retire_role(i)
+            self.saved_roles=[load('restore'+str(i)+'-delete.response') for i in range(3)]
+            self.retired()
+            need(normalized(self.project())==normalized(load('undo2.verified')),'FINAL_POLICY_DRIFT')
+            if not (target/'cleanup.json').exists():
+                save(target/'cleanup.json',dict(utc=now().isoformat(),job=CANCELLED,quarantine=self.subjects,
+                    audit=sha(target/'analysis-recovery.json'),inverse=sha(target/'undo2.verified'),
+                    roles=digest(self.saved_roles),releaseAccepted=False,deployment=False))
+            print('G8_READBACK_VERIFIED removed=2 retired=3 disabled=1 source=absent subjects=9 accepted=0')
+        cleanup=load('cleanup.json')
+        self.saved_roles=[load('restore'+str(i)+'-delete.response') for i in range(3)]
+        need(cleanup==dict(utc=cleanup['utc'],job=CANCELLED,quarantine=self.subjects,
+             audit=sha(target/'analysis-recovery.json'),inverse=sha(target/'undo2.verified'),
+             roles=digest(self.saved_roles),releaseAccepted=False,deployment=False)
+             and instant(load('settled.json')['utc'])<=instant(cleanup['utc'])<=min(now(),self.recover_by),
+             'CANCELLED_CLEANUP')
+        if (self.billing/'unlink.intent').exists():
+            need(load('billing/unlink.intent')==self.old['unlink'],'UNLINK_INTENT')
+        if not self.after_recovery:
+            return self.close_billing()
+        state=load('billing/unlinked')
+        receipt=read(closed)
+        need(receipt==dict(utc=receipt['utc'],unlink=sha(self.billing/'unlinked'),buildVerified=False,executionAllowed=False)
+             and state['projectId']==P and not state.get('billingEnabled') and not state.get('billingAccountName')
+             and instant(cleanup['utc'])<=instant(receipt['utc'])<=min(now(),self.recover_by),'CANCELLED_G8')
+        self.after_cancel=True
+        self.selector_since=receipt['utc']
+        self.previous=target
+        build=proof['replacement_request'](self.release['build'],True)
+        self.release=dict(self.release,build=build)
+        self.doc=dict(self.doc,sourcePolicyPin=digest(load('undo0.verified')),oneBuild=dict(self.doc['oneBuild'],body=build))
+        self.history_hashes=dict(previousHistory=digest(self.history_hashes),cancelled=sha(closed),
+            cleanup=sha(target/'cleanup.json'),recipe=build_destinations(self.doc,self.release))
+        self.prior=dict(self.prior,build=self.doc['oneBuild'],priorConsent=sha(self.consent),
+                        decisions=self.prior['decisions']+[7705574357])
+        fresh=self.private/(NAME+'-7705574357')
+        if (fresh/'billing/link.intent').exists():
+            self.renewal=read(fresh/'billing/authority.json')['scope']['risk']
+            need(instant(self.renewal['approved'])>=instant(self.selector_since),'STALE_BUILD_DECISION')
+        else:
+            self.pending_renewal=True  # The evidence survives, the one-build consent was consumed.
+            proof['validate_renewal'](self.renewal,now())
+            print('VERIFIED_BUILD',build['images'],'Retain reviewed Analysis agent and quarantined images.')
+        ProjectLease.restart_billing(self,self.archive,fresh)
 
     def inventory(self,expected):
         if not self.replacement:
@@ -3001,7 +3253,8 @@ class FailedOutputs(ProjectLease):
             return super().outputs()
         ack=read(self.out/'accepted.json')
         settled=read(self.out/'settled.json')
-        need(ack['id']==settled['id']!=FAILED_JOB and settled['status'] in ENDSTATES,'OUTPUT_JOB')
+        need(ack['id']==settled['id']!=FAILED_JOB and (not getattr(self,'after_cancel',False) or ack['id']!=CANCELLED)
+             and settled['status'] in ENDSTATES,'OUTPUT_JOB')
         live=self.api(BUILD+'/'+ack['id'])
         intent=read(self.out/'intent.json')
         request=p['build_request'](self.release,intent['generation'],(self.out/'source.tgz').read_bytes())
@@ -3052,7 +3305,8 @@ def main():
     grant_recovery=sys.argv[2:]==['--recover-grant1']
     after_quota=sys.argv[2:]==['--after-429']
     after_location=sys.argv[2:]==['--after-location']
-    failed=sys.argv[2:] in (['--recover-outputs'],['--prepare-verified'],['--verified-build'])
+    cancel=sys.argv[2:] in (['--recover-cancelled'],['--after-cancelled'])
+    failed=cancel or sys.argv[2:] in (['--recover-outputs'],['--prepare-verified'],['--verified-build'])
     after_billing=failed or sys.argv[2:]==['--after-billing']
     project_lease=after_billing or after_location or after_quota or sys.argv[2:]==['--project-imageio']
     settled=project_lease or grant_recovery or reconcile or sys.argv[2:]==['--after-unlink']
@@ -3063,6 +3317,8 @@ def main():
     need(out.is_dir() and not out.is_symlink(),'ORIGINAL_JOURNAL_REQUIRED')
     runner=(FailedOutputs if failed else ProjectLease if project_lease else GrantRecovery if grant_recovery else CopyRunner if reconcile else SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
     if failed:
+        runner.cancel_mode=cancel
+        runner.after_recovery=sys.argv[2:]==['--after-cancelled']
         runner.prepare=sys.argv[2:] != ['--recover-outputs']
         runner.execute_verified=sys.argv[2:]==['--verified-build']
     with (private/'owner.json').open('rb') as lock:

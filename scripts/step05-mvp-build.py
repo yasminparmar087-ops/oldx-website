@@ -546,19 +546,52 @@ class Runner:
         self.object=STORAGE+'/o/'+quote(self.src['object'],safe='')
         self.grants=doc['grants']
 
+    def clock_delta(self,t):
+        shift=(t-self.clock[0]).total_seconds()-(time.monotonic()-self.clock[1])
+        if abs(shift)>=30:
+            print('CLOCK_SHIFT stage',self.stage,'utc',t.isoformat(),'wall_minus_monotonic_s',f'{shift:+.6f}',flush=True)
+            raise ValueError('CLOCK_SHIFT')
+        return shift
+
+    def clock_preflight(self,stage):
+        # Bracket each Windows reading with WSL UTC. Never rebase the lease clock.
+        self.stage=stage
+        samples=[]
+        for i in range(2):
+            if i:
+                time.sleep(5)
+            begin=time.monotonic()
+            left=now()
+            host=subprocess.run(['/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+                '-NoProfile','-NonInteractive','-Command','[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()'],
+                stdin=subprocess.DEVNULL,capture_output=True,timeout=8)
+            right=now()
+            elapsed=time.monotonic()-begin
+            drift=self.clock_delta(right)
+            need(host.returncode==0 and re.fullmatch(rb'[0-9]{13}',host.stdout.strip()),'WINDOWS_UTC_UNAVAILABLE')
+            offset=int(host.stdout.strip())/1000-(left.timestamp()+right.timestamp())/2
+            print('CLOCK_SAMPLE',stage,'host_minus_wsl_s',f'{offset:+.3f}','uncertainty_s',round(elapsed/2,3),
+                  'wall_minus_monotonic_s',f'{drift:+.6f}',flush=True)
+            need(elapsed<=4 and abs(offset)+elapsed/2<5 and abs(drift)<2,'CLOCK_UNSTABLE')
+            samples.append((drift,offset,elapsed))
+        a,b=samples
+        need(abs(b[0]-a[0])<0.5 and abs(b[1]-a[1])<1+(a[2]+b[2])/2,'CLOCK_UNSTABLE')
+        return samples
+
     def check(self,margin=0):
         t=now()
         if self.forward:
             if hasattr(self,'archive'):
                 need(not (self.archive/'STOP').exists(),'MANUAL_STOP')
             need(not (self.out/'STOP').exists(),'MANUAL_STOP')
-            need(abs((t-self.clock[0]).total_seconds()-(time.monotonic()-self.clock[1]))<30,'CLOCK_SHIFT')
+            self.clock_delta(t)
             if self.end:
                 need(t+timedelta(seconds=margin)<self.end,'RUN_EXPIRED')
         else:
             need(t+timedelta(seconds=margin)<self.recover_by,'RECOVERY_EXPIRED')
 
     def api(self,url,body=None,*,method=None,absent=False,raw=False):
+        need(not getattr(self,'clock_preview',False),'LOCAL_ONLY')
         self.check(30)
         method=method or ('GET' if body is None else 'POST')
         if self.replacement and self.forward and url.startswith(AR_ROOT):
@@ -570,6 +603,7 @@ class Runner:
         retryable=(method=='GET' and body is None) or (method=='POST' and (
             url in (CRM+':getIamPolicy','https://logging.googleapis.com/v2/entries:list') or
             (url.startswith(b['IAM']+'/') and url.endswith(':getIamPolicy') and '?' not in url)))
+        crm=retryable and url in (CRM,CRM+':getIamPolicy') and getattr(self,'crm_session',None) is not None
         retries=0
         quota_end=None
         kwargs={'allow_redirects':False,'timeout':25}
@@ -581,7 +615,14 @@ class Runner:
             kwargs['json']=body
         while True:
             try:
-                r=self.s.request(method,url,**kwargs)
+                if crm:
+                    delay=getattr(self,'next_crm',0)-time.monotonic()
+                    if delay>0:
+                        self.check(30+delay)
+                        time.sleep(delay)
+                        self.check(30)
+                    self.next_crm=time.monotonic()+3
+                r=(self.crm_session if crm else self.s).request(method,url,**kwargs)
             except Exception as error:
                 print('PROVIDER_ERROR',endpoint_label(method,url),type(error).__name__,flush=True)
                 raise
@@ -611,7 +652,7 @@ class Runner:
                     if self.propagating:
                         quota_end=min(quota_end,self.propagation_limit)
                 hint=r.headers.get('Retry-After')
-                delay=3*2**retries+random.uniform(0,1)
+                delay=(6 if crm else 3)*2**retries+random.uniform(0,1)
                 if hint:
                     try:
                         seconds=int(hint) if hint.isdigit() else (parsedate_to_datetime(hint)-now()).total_seconds()
@@ -814,10 +855,15 @@ class Runner:
                 rows=result.get(field,[])
                 if getattr(self,'after_cancel',False) and field=='builds':
                     jobs={row['id']:row for row in rows}
-                    need(len(jobs)==len(rows) and (set(jobs)=={FAILED_JOB,CANCELLED} or
+                    expected={FAILED_JOB,CANCELLED}
+                    if getattr(self,'after_clock',False):
+                        expected.add(CLOCK_JOB)
+                    need(len(jobs)==len(rows) and (set(jobs)==expected or
                          (location=='global' and not rows)),'UNEXPECTED_BUILD_HISTORY')
                     if jobs:
                         self.check_history(jobs[FAILED_JOB],jobs[CANCELLED])
+                        if CLOCK_JOB in jobs:
+                            self.third_history(jobs[CLOCK_JOB])
                 elif self.replacement and field=='builds' and rows:
                     need(len(rows)==1 and failed_subjects(self.failed_request,rows[0],self.release['base'])==self.subjects,
                          'UNEXPECTED_BUILD_HISTORY')
@@ -1168,8 +1214,10 @@ class Runner:
         self.control()
         self.builder(created)
         self.verify_roles()
-        project=self.project(logs=True)
-        need(normalized(project)==normalized(read(self.out/'grant2.verified')),'GRANT_DRIFT')
+        # Evaluate the acknowledged grant, then enforce fresh equality after all dispatch probes.
+        project=read(self.out/'grant2.verified')
+        if not self.paired:
+            need(normalized(self.project(logs=True))==normalized(project),'GRANT_DRIFT')
         prior=self.access
         final=self.admit('dispatch',project,created,True)
         if self.replacement:
@@ -1177,6 +1225,8 @@ class Runner:
         self.inventory({self.release['base']})
         if self.paired:
             self.isolation('dispatch')
+            if getattr(self,'after_clock',False):
+                self.clock_preflight('pre-dispatch')
             need(normalized(self.project(logs=True))==normalized(project),'PROJECT_DRIFT')
         self.check(120*60)
         dispatch=now()
@@ -1190,7 +1240,7 @@ class Runner:
         # No HTTP retries for the build POST. A missing acknowledgment blocks resubmission.
         response=self.once('submit',BUILD,request)
         job=response['metadata']['build']['id']
-        need(not self.replacement or job not in (FAILED_JOB,CANCELLED),'FAILED_JOB_REPLAY')
+        need(not self.replacement or job not in (FAILED_JOB,CANCELLED,CLOCK_JOB),'FAILED_JOB_REPLAY')
         need(re.fullmatch(
             '[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}',job),'BUILD_ID')
         save(self.out/'accepted.json',dict(id=job,operation=response['name']))
@@ -1288,7 +1338,8 @@ class Runner:
             need(consent['scope']['risk']==self.renewal,'RISK_DRIFT')
             scope['baseDecision']=self.renewal
             if self.replacement:
-                scope['replacement']=CANCELLED if getattr(self,'after_cancel',False) else proof['CLOSURE']
+                scope['replacement']=CLOCK_JOB if getattr(self,'after_clock',False) else (
+                    CANCELLED if getattr(self,'after_cancel',False) else proof['CLOSURE'])
         save(self.out/'approval.json',dict(scope=scope))
         need(self.paired,'RETIRED_BUILD_PATH')
         for i in (0,2):
@@ -1889,6 +1940,8 @@ class SettledRunner(Runner):
         print('Confirm no outstanding billing requests, provider changes or outstanding dependencies.')
         phrase='RELINK AND RECOVER '+digest(scope)[:20]
         need(input('Owner confirms current evidence and monitoring. Type '+phrase+': ')==phrase,'NO_RELINK')
+        if getattr(self,'after_clock',False):
+            self.clock_preflight('pre-billing')
         self.check(125*60)
         self.unlinked()
         need(self.api(CRM+':getIamPolicy',m['POLICY'])==before,'PRELINK_POLICY_DRIFT')
@@ -2464,7 +2517,7 @@ class ProjectLease(GrantRecovery):
         print('CLOSED_RELINK_VERIFIED',sha(folder/'closed.json'))
 
     def run_lease(self,after_quota=False,after_location=False,after_billing=False):
-        need(sha(Path(proof['__file__']))=='190f9b0d4f7be19784ea77e209292e07c9610298ca7337608eab96bcbba5b85c',
+        need(sha(Path(proof['__file__']))=='9f4af03737b81124c4acfd81f500bb2cfc893cc03a775583a26adb28edbe8fa5',
              'RENEWAL_VERIFIER')
         self.settled_inputs()
         directory=self.private/(NAME+'-7678288722')
@@ -2764,6 +2817,10 @@ FAILED_SCRIPT='8d9288153a4d1337e31bfbc094349c1871b53675b78fab0d7f7ccd95f2c08228'
 ANALYSIS='containeranalysis.googleapis.com'
 
 
+CLOCK_JOB=proof['CLOCK_JOB']
+CLOCK_CLOSURE='0e65ffdd34dd135e2ddc27730180f27d3d8fffc2857d7e070e6937af64a66fc1'
+CLOCK_SCRIPT='3be77d973ac9fa9cc37cd187f5ca8b8cc898f812b1e2c0df09f26a5c2ddc882f'
+CLOCK_VERIFIER='190f9b0d4f7be19784ea77e209292e07c9610298ca7337608eab96bcbba5b85c'
 CANCELLED=proof['CANCELLED_JOB']
 CANCEL_SCRIPT='bd2ee95e3e229e303baf7709a3e9310e47ed0235f429bd9c6260c60e7e8d51b4'
 CANCEL_VERIFIER='333a9ae3f5d53a94e372bf9a01ebb0b856fa9f20a998722920af0507e18ae67d'
@@ -2858,11 +2915,13 @@ def exact_inventory(result,expected):
 
 class FailedOutputs(ProjectLease):
     # Reuse the historical chain up to the last directory. Never enter restart_billing's forward path.
-    def authenticate_job(self,directory,cancelled=False):
+    def authenticate_job(self,directory,cancelled=False,third=False):
         script=CANCEL_SCRIPT if cancelled else FAILED_SCRIPT
         job=CANCELLED if cancelled else FAILED_JOB
         checkpoint='7703082663' if cancelled else '7701108471'
         deadline='2026-12-14T20:46:01.907287Z' if cancelled else '2026-12-14T18:59:22.402082Z'
+        if third:
+            script,job,checkpoint=CLOCK_SCRIPT,CLOCK_JOB,'7705574357'
         self.forward=False
         self.out=directory
         self.billing=directory/'billing'
@@ -2874,7 +2933,7 @@ class FailedOutputs(ProjectLease):
         auth=load('billing/authority.json')
         scope=auth['scope']
         need(scope==dict(self.authority(instant(scope['start']),scope['cost']),script=script)
-             and self.recover_by==instant(deadline)
+             and (third or self.recover_by==instant(deadline))
              and auth['phrase']=='RELINK AND RECOVER '+digest(scope)[:20]
              and load('billing/link.intent')==scope['link'] and load('billing/alert.json')['name']==scope['alert'],
              'FAILED_LINK_AUTHORITY')
@@ -2884,7 +2943,7 @@ class FailedOutputs(ProjectLease):
         review=handoff['scope']
         expected=dict(self.lease_scope(review['cost']),script=script)
         if cancelled:
-            expected['verifier']=CANCEL_VERIFIER
+            expected['verifier']=CLOCK_VERIFIER if third else CANCEL_VERIFIER
         need(review==load('review.json')==expected
              and handoff['phrase']=='APPROVE PROJECT IMAGEIO AND RECOVER '+digest(review)[:20]
              and instant(scope['start'])<=instant(auth['utc'])<=instant(handoff['utc'])<self.end
@@ -2901,7 +2960,7 @@ class FailedOutputs(ProjectLease):
              and instant(intent['grantExpiry'])==expiry and approval==dict(packet=proof['PACKET'],request=request,
                  generation=generation,access=sha(directory/'access-grant.json'),ownerConsent=sha(self.consent),
                  grantStart=begin.isoformat(),grantExpiry=expiry.isoformat(),grants=leased['grants'],
-                 uid=self.uid,baseDecision=self.renewal,**({'replacement':proof['CLOSURE']} if cancelled else {})),'FAILED_DISPATCH')
+                 uid=self.uid,baseDecision=self.renewal,**({'replacement':CANCELLED if third else proof['CLOSURE']} if cancelled else {})),'FAILED_DISPATCH')
         submitted=load('submit.intent')
         response=load('submit.response')
         settled=load('settled.json')
@@ -2912,6 +2971,10 @@ class FailedOutputs(ProjectLease):
              and instant(handoff['utc'])<=begin<=instant(intent['dispatch'])<=instant(submitted['utc'])<expiry
              and instant(settled['utc'])<=min(now(),self.recover_by),'FAILED_SETTLEMENT')
         self.generation=generation
+        if third:
+            need(instant(settled['utc'])==instant('2026-12-14T18:37:11.028529Z'),'CLOCK_SETTLEMENT')
+            self.third_request=request
+            return
         if cancelled:
             need(expiry==instant('2026-12-14T17:43:17Z'),'CANCELLED_LEASE')
             self.cancel_request=request
@@ -2993,13 +3056,19 @@ class FailedOutputs(ProjectLease):
         if project is None:
             project=self.project()
         role='roles/cloudbuild.serviceAgent'
+        # The immediately preceding enabled/dispatch admission already expanded both live roles.
+        admitted=getattr(self,'after_clock',False) and self.stage in ('access-enabled','access-dispatch')
+        permissions=self.roles[role] if admitted else self.role_read(role)
         need(dict(role=role,members=[b['RELEASE'][role]]) in project['bindings']
-             and 'serviceusage.services.use' in self.role_read(role),'BUILD_AGENT_USE')
+             and 'serviceusage.services.use' in permissions,'BUILD_AGENT_USE')
         if getattr(self,'after_cancel',False):
             for name,member in {**b['RELEASE'],AGENT_ROLE:AGENT}.items():
                 need([row for row in project['bindings'] if row['role']==name]==
                      [dict(role=name,members=[member])],'BUILD_AGENT_'+name.split('/')[1].upper())
-            self.agent_permissions()
+            if admitted:
+                need(self.roles[AGENT_ROLE]==AGENT_POWERS,'AGENT_PERMISSION_DRIFT')
+            else:
+                self.agent_permissions()
         return states,digest(normalized(project))
 
     def require_build_apis(self,project):
@@ -3198,7 +3267,7 @@ class FailedOutputs(ProjectLease):
         base=self.release['base']
         prior=failed_subjects(self.failed_request,failed,base)
         failed_subjects(self.cancel_request,cancelled,base,True)
-        need(combined_inventory(prior,self.cancel_request['images'],cancelled['results']['images'])==self.subjects,
+        need(combined_inventory(prior,self.cancel_request['images'],cancelled['results']['images'])==getattr(self,'second_roots',self.subjects),
              'QUARANTINE_HISTORY')
 
     def cancel_inverse(self,before,post):
@@ -3363,7 +3432,89 @@ class FailedOutputs(ProjectLease):
             self.pending_renewal=True  # The evidence survives, the one-build consent was consumed.
             proof['validate_renewal'](self.renewal,now())
             print('VERIFIED_BUILD',build['images'],'Retain reviewed Analysis agent and quarantined images.')
+        if getattr(self,'after_clock',False):
+            return self.clock_continuation(fresh)
         ProjectLease.restart_billing(self,self.archive,fresh)
+
+    def third_history(self,job):
+        request=self.third_request
+        need(job['id']==CLOCK_JOB and job['projectId']==P and job['status']=='CANCELLED'
+             and all(job[k]==request[k] for k in ('source','serviceAccount','images'))
+             and instant(job['finishTime'])<=instant(self.third_settled),'CLOCK_JOB_DRIFT')
+        rows=job.get('results',{}).get('images',[])
+        need(combined_inventory(self.second_roots,request['images'],rows)==self.subjects,'CLOCK_OUTPUT_DRIFT')
+
+    def clock_continuation(self,directory):
+        self.stage='third-history'
+        need((directory/'billing/link.intent').is_file() and not (directory/'build.json').exists()
+             and sha(directory/'closed.json')==CLOCK_CLOSURE,'CLOCK_CLOSURE_PIN')
+        self.authenticate_job(directory,True,third=True)
+        load=lambda name:read(directory/name)
+        closed=load('closed.json')
+        state=load('billing/unlinked')
+        cleanup=load('cleanup.json')
+        self.third_settled=load('settled.json')['utc']
+        need(closed==dict(utc=closed['utc'],unlink=sha(self.billing/'unlinked'),buildVerified=False,executionAllowed=False)
+             and load('billing/unlink.intent')==self.old['unlink'] and state['projectId']==P
+             and not state.get('billingEnabled') and not state.get('billingAccountName')
+             and cleanup['deployment'] is False and instant(self.third_settled)<=instant(cleanup['utc'])
+             <=instant(closed['utc'])<=min(now(),self.recover_by),'CLOCK_G8')
+        for i in (0,2):
+            before=load('before'+str(i))
+            undo=load('undo'+str(i)+'.verified')
+            need(undo.get('etag') and normalized(dict(undo,etag=before['etag'],version=3))==
+                 normalized(dict(before,version=3)),'CLOCK_INVERSE')
+        need(digest(load('before0'))==self.doc['sourcePolicyPin'] and
+             normalized(load('before2'))==normalized(load('project.preimage')),'CLOCK_PREIMAGE')
+        self.saved_roles=[load('restore'+str(i)+'-delete.response') for i in range(3)]
+        for i,role in enumerate(self.saved_roles):
+            self.role_shape(i,role,True)
+        self.attachment_prior=self.previous
+        self.second_roots=self.subjects
+        self.third_inventory=inventory_tags(load('quarantine.json'))
+        prior=read(self.previous/'inventory-reconciled.json')['inventory']
+        need(all(ref in self.third_inventory and set(tags)<=set(self.third_inventory[ref])
+                 for ref,tags in prior.items()),'CLOCK_QUARANTINE_LOSS')
+        self.subjects={ref:tags for ref,tags in self.third_inventory.items() if tags}
+        added=[dict(name=ref.split('@')[0]+':'+tag,digest=ref.split('@')[1])
+               for ref,tags in self.subjects.items() for tag in tags if tag not in prior.get(ref,[])]
+        need(combined_inventory(self.second_roots,self.third_request['images'],added)==self.subjects,
+             'CLOCK_QUARANTINE_TAGS')
+        self.previous=directory
+        self.selector_since=closed['utc']
+        build=proof['replacement_request'](self.release['build'],True,True)
+        self.release=dict(self.release,build=build)
+        self.doc=dict(self.doc,sourcePolicyPin=digest(load('undo0.verified')),oneBuild=dict(self.doc['oneBuild'],body=build))
+        recipe=build_destinations(self.doc,self.release)
+        self.history_hashes=dict(previousHistory=digest(self.history_hashes),third=CLOCK_CLOSURE,
+            cleanup=sha(directory/'cleanup.json'),quarantine=digest(self.third_inventory),recipe=recipe,crmReadQuota=P,
+            roles=digest(self.saved_roles),sourcePolicy=self.doc['sourcePolicyPin'])
+        self.prior=dict(self.prior,build=self.doc['oneBuild'],priorConsent=sha(self.consent),
+                        decisions=self.prior['decisions']+[7710136757])
+        print('THREE_CLOSED_ATTEMPTS',CLOCK_JOB,CLOCK_CLOSURE,'retained',len(self.third_inventory),'recipe',recipe)
+        fresh=self.private/(NAME+'-7710136757')
+        if self.clock_preview:
+            self.clock_preflight('local-preview')
+            print('LOCAL_PREVIEW_ONLY cloudCalls=0 billing=OFF_at_closure riskExpiry',self.renewal['exclusiveEnd'],
+                  'Pending final costs, owner approval, current provider history and inventory.')
+            return
+        if (fresh/'billing/link.intent').exists():
+            self.renewal=read(fresh/'billing/authority.json')['scope']['risk']
+            need(instant(self.renewal['approved'])>=instant(self.selector_since),'STALE_BUILD_DECISION')
+            return ProjectLease.restart_billing(self,self.archive,fresh)
+        self.clock_preflight('before-admission')
+        proof['validate_renewal'](self.renewal,now())
+        self.pending_renewal=True
+        print('Confirm prior final costs settled. Use only',P,'for CRM read quota in this session.')
+        phrase='APPROVE VERIFIED CONTINUATION AND CRM QUOTA '+recipe[:20]
+        need(input('Owner only. Type '+phrase+': ')==phrase,'NO_CONTINUATION_CONSENT')
+        from google.auth.transport.requests import AuthorizedSession
+        credentials=self.s.credentials.with_quota_project(P)
+        need(credentials.quota_project_id==P,'QUOTA_PROJECT')
+        with AuthorizedSession(credentials,max_refresh_attempts=0) as session:
+            session.trust_env=False
+            self.crm_session=session
+            return ProjectLease.restart_billing(self,self.archive,fresh)
 
     def list_images(self,collection='dockerImages'):
         rows=[]
@@ -3413,9 +3564,10 @@ class FailedOutputs(ProjectLease):
     def attachment_inventory(self,expected,roots):
         cancelled={name.split(':')[0]+'@sha256:'+pin:name.split(':')[1]
                    for name,pin in zip(self.cancel_request['images'],self.cancel_pins)}
-        need(len(cancelled)==4 and all(self.subjects.get(ref)==[tag] for ref,tag in cancelled.items()),
+        need(len(cancelled)==4 and all(tag in self.subjects.get(ref,[]) for ref,tag in cancelled.items()),
              'CANCELLED_TARGET_DRIFT')
-        targets=set(cancelled)|{ref for ref,tags in roots.items() if tags!=self.subjects.get(ref)}
+        previous=getattr(self,'second_roots',self.subjects)
+        targets=set(cancelled)|{ref for ref,tags in roots.items() if tags!=previous.get(ref)}
         prefix=r'projects/(?:'+P+'|'+N+')/locations/asia-south1/repositories/'+REPO
         def version(value):
             match=re.fullmatch(prefix+r'/packages/([a-z0-9-]+)/versions/sha256(?::|%3[Aa])([0-9a-f]{64})',value)
@@ -3452,7 +3604,7 @@ class FailedOutputs(ProjectLease):
             expected[ref]=[]
             counts[target]+=1
         if getattr(self,'after_cancel',False):
-            prior=read(self.previous/'inventory-reconciled.json')['attachments']
+            prior=read(getattr(self,'attachment_prior',self.previous)/'inventory-reconciled.json')['attachments']
             need(all(links.get(ref)==link for ref,link in prior.items()),'PRIOR_ATTACHMENT_DRIFT')
         else:
             need(all(counts[ref]==2 for ref in cancelled),'CANCELLED_ATTACHMENTS_INCOMPLETE')
@@ -3472,6 +3624,7 @@ class FailedOutputs(ProjectLease):
                     need(child not in roots,'CHILD_ROOT_COLLISION')
                     expected[child]=[]
         self.attachments=self.attachment_inventory(expected,roots)
+        need(getattr(self,'third_inventory',{}).keys()<=expected.keys(),'CLOCK_INVENTORY_LOSS')
         return expected,graph
 
     def reconcile_inventory(self):
@@ -3514,6 +3667,7 @@ class FailedOutputs(ProjectLease):
         ack=read(self.out/'accepted.json')
         settled=read(self.out/'settled.json')
         need(ack['id']==settled['id']!=FAILED_JOB and (not getattr(self,'after_cancel',False) or ack['id']!=CANCELLED)
+             and (not getattr(self,'after_clock',False) or ack['id']!=CLOCK_JOB)
              and settled['status'] in ENDSTATES,'OUTPUT_JOB')
         live=self.api(BUILD+'/'+ack['id'])
         intent=read(self.out/'intent.json')
@@ -3566,20 +3720,24 @@ def main():
     grant_recovery=sys.argv[2:]==['--recover-grant1']
     after_quota=sys.argv[2:]==['--after-429']
     after_location=sys.argv[2:]==['--after-location']
-    cancel=sys.argv[2:] in (['--recover-cancelled'],['--after-cancelled'])
+    preview=sys.argv[1:]==['--prepare-after-clock']
+    clock_mode=preview or sys.argv[2:]==['--after-clock']
+    cancel=clock_mode or sys.argv[2:] in (['--recover-cancelled'],['--after-cancelled'])
     failed=cancel or sys.argv[2:] in (['--recover-outputs'],['--prepare-verified'],['--verified-build'])
     after_billing=failed or sys.argv[2:]==['--after-billing']
     project_lease=after_billing or after_location or after_quota or sys.argv[2:]==['--project-imageio']
     settled=project_lease or grant_recovery or reconcile or sys.argv[2:]==['--after-unlink']
     need((len(sys.argv)==2 or correct or settled) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
-    root=Path(sys.argv[1]).resolve(strict=True)
+    root=HERE.parent if preview else Path(sys.argv[1]).resolve(strict=True)
     private,old,doc,release=m['existing'](Path.home(),recovering=True)
     out=private/NAME
     need(out.is_dir() and not out.is_symlink(),'ORIGINAL_JOURNAL_REQUIRED')
     runner=(FailedOutputs if failed else ProjectLease if project_lease else GrantRecovery if grant_recovery else CopyRunner if reconcile else SettledRunner if settled else Runner)(None,root,private,old,doc,release,out)
     if failed:
         runner.cancel_mode=cancel
-        runner.after_recovery=sys.argv[2:]==['--after-cancelled']
+        runner.after_clock=clock_mode
+        runner.clock_preview=preview
+        runner.after_recovery=clock_mode or sys.argv[2:]==['--after-cancelled']
         runner.prepare=sys.argv[2:] != ['--recover-outputs']
         runner.execute_verified=sys.argv[2:]==['--verified-build']
     with (private/'owner.json').open('rb') as lock:
@@ -3590,6 +3748,9 @@ def main():
             print('G8 already recorded. No replay.',sha(out/'closed.json'))
             return
         saved=runner.original(archived=settled)
+        if preview:
+            runner.reconcile_api(saved)
+            return runner.run_lease(after_billing=True)
         actor,session=sdk['sdk'](sys.argv[1])
         need(actor==doc['operator'],'OWNER')
         runner.s=session

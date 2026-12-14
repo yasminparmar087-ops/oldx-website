@@ -1999,6 +1999,106 @@ class Dispatch(unittest.TestCase):
         response.headers={} if hint is None else {'Retry-After':hint}
         return response
 
+    def test_clock_preflight_and_signed_shift(self):
+        x=self.runner
+        x.clock=(start,0)
+        def sample(seconds):
+            return Mock(returncode=0,stdout=str(int((start.timestamp()+seconds)*1000)).encode())
+        with patch.dict(x.check.__globals__,now=Mock(side_effect=[start,start,start+minute,start+minute])), \
+             patch.object(r['time'],'monotonic',side_effect=[0,0,0,60,60,60]),patch.object(r['time'],'sleep'), \
+             patch.object(r['subprocess'],'run',side_effect=[sample(0),sample(60)]):
+            x.clock_preflight('pre-dispatch')
+        with patch.dict(x.check.__globals__,now=lambda:start),patch.object(r['time'],'monotonic',return_value=0), \
+             patch.object(r['subprocess'],'run',return_value=sample(10)),self.assertRaisesRegex(ValueError,'CLOCK_UNSTABLE'):
+            x.clock_preflight('pre-billing')
+        for seconds in (-30,30):
+            with patch.object(r['time'],'monotonic',return_value=0),patch('builtins.print') as log, \
+                 self.assertRaisesRegex(ValueError,'CLOCK_SHIFT'):
+                x.clock_delta(start+r['timedelta'](seconds=seconds))
+            self.assertIn(f'{seconds:+.6f}',str(log.call_args))
+        self.assertEqual(x.clock,(start,0))
+
+    def test_clock_scoped_quota(self):
+        x=self.propagation()
+        x.crm_session=Mock()
+        x.crm_session.request.side_effect=[self.quota_response(),self.billing_response()]
+        with patch.object(r['time'],'sleep'):
+            x.api(r['CRM']+':getIamPolicy',r['m']['POLICY'])
+        self.assertEqual(x.crm_session.request.call_count,2)
+        x.propagating=False
+        x.s.request.return_value=self.quota_response()
+        with self.assertRaisesRegex(ValueError,'HTTP_429'):
+            x.api(r['CRM']+':setIamPolicy',{})
+        x.s.request.assert_called_once()
+        x.clock_preview=True
+        with self.assertRaisesRegex(ValueError,'LOCAL_ONLY'):
+            x.api(r['CRM'])
+        self.assertEqual(x.crm_session.request.call_count,2)
+
+    def test_clock_closed_preview(self):
+        x,_,listing=self.failed_fixture()
+        previous=self.out/'second'
+        previous.mkdir()
+        x.previous=previous
+        save(previous/'inventory-reconciled.json',dict(inventory=x.subjects))
+        x.billing=self.out/'billing'
+        x.billing.mkdir()
+        x.old=dict(unlink={'name':'unlink'})
+        save(x.billing/'link.intent',{})
+        save(x.billing/'unlink.intent',x.old['unlink'])
+        save(x.billing/'unlinked',dict(projectId=r['P'],billingEnabled=False))
+        x.recover_by=start+minute
+        save(self.out/'closed.json',dict(utc=start.isoformat(),unlink=r['sha'](x.billing/'unlinked'),
+             buildVerified=False,executionAllowed=False))
+        save(self.out/'cleanup.json',dict(utc=start.isoformat(),deployment=False))
+        save(self.out/'settled.json',dict(utc=start.isoformat()))
+        save(self.out/'quarantine.json',listing)
+        before=dict(etag='before',bindings=[])
+        for i in (0,2):
+            save(self.out/f'before{i}',before)
+            save(self.out/f'undo{i}.verified',dict(before,etag='after'))
+        save(self.out/'project.preimage',before)
+        x.doc['sourcePolicyPin']=r['digest'](before)
+        for i in range(3):
+            save(self.out/f'restore{i}-delete.response',{})
+        x.history_hashes={}
+        x.prior=dict(decisions=[])
+        x.renewal=dict(exclusiveEnd='test')
+        save(x.consent,{})
+        x.clock_preview=True
+        x.third_request=x.release['build']
+        x.role_shape=Mock()
+        x.authenticate_job=Mock()
+        x.clock_preflight=Mock()
+        x.s=Mock()
+        with patch.dict(x.clock_continuation.__globals__,CLOCK_CLOSURE=r['sha'](self.out/'closed.json')):
+            x.clock_continuation(self.out)
+        x.clock_preflight.assert_called_once_with('local-preview')
+        self.assertFalse(x.s.mock_calls)
+        self.assertFalse((self.out/(r['NAME']+'-7710136757')).exists())
+        with self.assertRaisesRegex(ValueError,'CLOCK_CLOSURE_PIN'):
+            x.clock_continuation(self.out)
+
+    def test_clock_third_history_and_tags(self):
+        x,failed,_=self.failed_fixture()
+        proof=r['proof']
+        second=proof['replacement_request'](x.failed_request)
+        third=proof['replacement_request'](second,True)
+        fresh=proof['replacement_request'](third,True,True)
+        self.assertEqual(fresh,proof['replacement_request'](x.failed_request,True,True))
+        self.assertEqual(len(set(failed['images']+second['images']+third['images']+fresh['images'])),16)
+        with self.assertRaises(ValueError):
+            proof['invocation_bundle']({},r['CLOCK_JOB'])
+        x.third_request=third
+        x.third_settled=start.isoformat()
+        x.second_roots=x.subjects
+        job=dict(third,id=r['CLOCK_JOB'],projectId=p['P'],status='CANCELLED',finishTime=start.isoformat())
+        x.third_history(job)
+        with self.assertRaisesRegex(ValueError,'CLOCK_JOB_DRIFT'):
+            x.third_history(dict(job,status='SUCCESS'))
+        with self.assertRaisesRegex(ValueError,'CLOCK_OUTPUT_DRIFT'):
+            x.third_history(dict(job,results=dict(images=[dict(name=third['images'][0],digest='sha256:'+'e'*64)])))
+
     def test_quota_read_retries(self):
         x=self.propagation()
         ok=Mock(status_code=200,content=b'{}')

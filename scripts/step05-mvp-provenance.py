@@ -145,11 +145,17 @@ CLOSURE='ab58af284a25f5647d361317968412772018c949d7375aa15fc12f3ba6ac99b2'
 CANCELLED_JOB='bf225735-998b-4ac7-b9bc-8a09ee693eec'
 
 
-def replacement_request(original,after_cancel=False):
+CLOCK_JOB='33dab2f3-b54a-4ac8-b5fe-67aec71fea0a'
+
+
+def replacement_request(original,after_cancel=False,after_clock=False):
     # Reconstruct the only allowed changes from the historical pinned packet.
     from copy import deepcopy
     req=deepcopy(original)
     seed=[FAILED_JOB,CLOSURE,PACKET]+([CANCELLED_JOB] if after_cancel else [])
+    if after_clock:
+        need(after_cancel)
+        seed.append(CLOCK_JOB)
     tag='r'+sha(json.dumps(seed,separators=(',',':')).encode())[:24]+'-off'
     need(len(req['images'])==len(req['steps'])==4 and req['options']['requestedVerifyOption']=='VERIFIED')
     for i,old in enumerate(req['images']):
@@ -163,7 +169,7 @@ def replacement_request(original,after_cancel=False):
 
 def invocation_bundle(bundle,job):
     # Selection only. The selected DSSE signature and every claim are still verified offline.
-    need(job not in (FAILED_JOB,CANCELLED_JOB))
+    need(job not in (FAILED_JOB,CANCELLED_JOB,CLOCK_JOB))
     urls={'https://cloudbuild.googleapis.com/v1/projects/'+project+'/locations/asia-south1/builds/'+job
           for project in ('bajuto-step05-synth','888378486197')}
     matches=[]
@@ -238,8 +244,9 @@ def children(directory):
     approval=decode('approval.json')
     replacement='replacement' in approval['scope']
     if replacement:
-        need(approval['scope']['replacement'] in (CLOSURE,CANCELLED_JOB) and 'baseDecision' in approval['scope'])
-        req=replacement_request(req,approval['scope']['replacement']==CANCELLED_JOB)
+        prior_job=approval['scope']['replacement']
+        need(prior_job in (CLOSURE,CANCELLED_JOB,CLOCK_JOB) and 'baseDecision' in approval['scope'])
+        req=replacement_request(req,prior_job!=CLOSURE,prior_job==CLOCK_JOB)
     generation=intent['generation']
     need(isinstance(generation,str) and generation.isascii() and generation.isdigit() and 0<int(generation)<2**63)
     req['source']['storageSource']['generation']=generation

@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -IB
 """Owner WSL. One synthetic build, no deployment. A consumed attempt can only recover."""
 from collections import Counter
-from copy import deepcopy
+from copy import copy,deepcopy
 from datetime import datetime,timedelta
 import fcntl
 import json
@@ -620,9 +620,17 @@ class Runner:
                 if time.monotonic()+25>=quota_end:
                     raise error
                 continue
-            if not isinstance(error,BillingDisabled) or not self.propagating or not self.forward:
+            if not (isinstance(error,BillingDisabled) and self.propagating and self.forward
+                    and self.link_visible and retryable and url!=b['BILL']):
                 raise error
             self.propagation_wait()
+            state=self.api(b['BILL'])
+            need(state.get('projectId')==P and state.get('billingEnabled') is True and
+                 state.get('billingAccountName')==self.old['requests'][0]['body']['billingAccountName'],
+                 'BILLING_LINK_CHANGED')
+            self.check(125*60)
+            need(time.monotonic()+25<self.propagation_limit,'BILLING_PROPAGATION_TIMEOUT')
+            print('BILLING_RECHECK_VERIFIED',endpoint_label(method,url),flush=True)
         if raw:
             return r.content
         try:
@@ -2107,6 +2115,8 @@ class CopyRunner(SettledRunner):
         self.pre_restore()
         if self.paired:
             self.isolation('restore')
+            self.check(125*60)
+            self.propagating=False
         for i,step in enumerate(self.scope['restore']):
             role=self.once('restore'+str(i),step['url'],step['body'])
             self.role_shape(i,role,False)
@@ -2354,11 +2364,13 @@ class ProjectLease(GrantRecovery):
                         decisions=self.scope['decisions']+[7677859460,7678124405,7678288722])
         self.actors=['roles/cloudbuild.serviceAgent']
 
-    def closed_relink(self,folder,key,script):
+    def closed_relink(self,folder,key,script,*,consumed=False):
         billing=folder/'billing'
+        forbidden=('approval.json','intent.json','accepted.json','build.json','provider.json','STOP')
+        if not consumed:
+            forbidden+=('handoff.json','review.json')
         need(not folder.is_symlink() and not billing.is_symlink() and (folder/'closed.json').is_file()
-             and not list(folder.glob('*.intent')) and not any((folder/name).exists() for name in
-             ('handoff.json','review.json','approval.json','intent.json','provider.json','STOP')),
+             and not list(folder.glob('*.intent')) and not any((folder/name).exists() for name in forbidden),
              'PRIOR_RELINK_NOT_SETTLED')
         saved=read(billing/'authority.json')
         scope=saved['scope']
@@ -2382,23 +2394,41 @@ class ProjectLease(GrantRecovery):
              <=instant(closed['utc'])<=min(now(),self.recover_by)
              and closed==dict(utc=closed['utc'],unlink=sha(billing/'unlinked'),buildVerified=False,executionAllowed=False),
              'PRIOR_RELINK_CLOSURE')
-        self.history_hashes[key]={name:sha(folder/name) for name in
-            ('billing/authority.json','billing/unlinked','cleanup.json','closed.json')}
+        pins=('billing/authority.json','billing/unlinked','cleanup.json','closed.json')
+        if consumed:
+            need(all((folder/name).is_file() for name in ('review.json','handoff.json')),'CONSUMED_HANDOFF_MISSING')
+            prior=copy(self)
+            prior.out,prior.billing,prior.history_hashes=folder,billing,history
+            prior.bind_restart(scope)
+            handoff=read(folder/'handoff.json')
+            review=read(folder/'review.json')
+            need(handoff['scope']==review==dict(prior.lease_scope(review['cost']),script=script)
+                 and handoff['phrase']=='APPROVE PROJECT IMAGEIO AND RECOVER '+digest(review)[:20]
+                 and instant(saved['utc'])<=instant(handoff['utc'])<self.end
+                 and instant(handoff['utc'])<=instant(cleanup['utc'])
+                 and read(folder/'builder.response')==self.created,'CONSUMED_HANDOFF_DRIFT')
+            pins+=('review.json','handoff.json')
+            print('CONSUMED_HANDOFF_VERIFIED',sha(folder/'handoff.json'))
+        self.history_hashes[key]={name:sha(folder/name) for name in pins}
         print('CLOSED_RELINK_VERIFIED',sha(folder/'closed.json'))
 
-    def run_lease(self,after_quota=False,after_location=False):
+    def run_lease(self,after_quota=False,after_location=False,after_billing=False):
         need(sha(Path(proof['__file__']))=='fc209d67a8666d4038bec2143b7d6fe55ffedf7b19d1ecd4e5c40e6cbcb074d0',
              'RENEWAL_VERIFIER')
         self.settled_inputs()
         directory=self.private/(NAME+'-7678288722')
-        if after_quota or after_location:
+        if after_quota or after_location or after_billing:
             self.closed_relink(directory,'closedRelink',
                                '1f68c25c0ce4759b9f92e599b2f97529802391bf14dff3487a20a340fe6c102a')
             directory=self.private/(NAME+'-7700080273')
-            if after_location:
+            if after_location or after_billing:
                 self.closed_relink(directory,'closedQuota',
                                    '423b621efbad2d89a301ab0ab5b37e27897c8da1f6fb265b78afe5d08f9819e9')
                 directory=self.private/(NAME+'-7700576980')
+            if after_billing:
+                self.closed_relink(directory,'closedLocation',
+                                   '12f015641e80f7d916af1ebd6525436cba59eadfe3a4f517f7edd143d3e8cdda',consumed=True)
+                directory=self.private/(NAME+'-7701108471')
             if not (directory/'billing/link.intent').exists() and not (directory/'closed.json').exists():
                 proof['validate_renewal'](self.renewal,now())
                 print('BASE_DECISION_REUSED',digest(self.renewal),self.renewal['exclusiveEnd'])
@@ -2620,7 +2650,6 @@ class ProjectLease(GrantRecovery):
     def remaining_build(self):
         self.retained_files()
         self.verify_linked()
-        self.propagating=False
         print('Accept residual provider authority only if safe. Run retains direct create and Build retains createOnPush.')
         print('No Run/source deploys, triggers, other builds or pushes. Monitoring cannot prevent creation.')
         print('Project-wide temporary Step05ImageIO on',P,'for UID',self.uid,IMAGE_PERMS)
@@ -2640,6 +2669,8 @@ class ProjectLease(GrantRecovery):
         if input('Owner only. Type '+phrase+' or Enter for recovery: ')!=phrase:
             return
         self.check(125*60)
+        # Bound post-consent reads separately from human review time. Keep the shared retry count.
+        self.propagation_limit=time.monotonic()+180
         need(scope==read(self.out/'review.json')==self.lease_scope(cost) and
              normalized(self.project())==normalized(read(self.out/'project.preimage')),'LEASE_SCOPE_DRIFT')
         self.scope=scope
@@ -2673,7 +2704,8 @@ def main():
     grant_recovery=sys.argv[2:]==['--recover-grant1']
     after_quota=sys.argv[2:]==['--after-429']
     after_location=sys.argv[2:]==['--after-location']
-    project_lease=after_location or after_quota or sys.argv[2:]==['--project-imageio']
+    after_billing=sys.argv[2:]==['--after-billing']
+    project_lease=after_billing or after_location or after_quota or sys.argv[2:]==['--project-imageio']
     settled=project_lease or grant_recovery or reconcile or sys.argv[2:]==['--after-unlink']
     need((len(sys.argv)==2 or correct or settled) and sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TERMINAL')
     root=Path(sys.argv[1]).resolve(strict=True)
@@ -2695,7 +2727,7 @@ def main():
         with session:
             runner.reconcile_api(saved)
             if project_lease:
-                runner.run_lease(after_quota,after_location)
+                runner.run_lease(after_quota,after_location,after_billing)
                 return
             if grant_recovery:
                 runner.reconcile_grant()

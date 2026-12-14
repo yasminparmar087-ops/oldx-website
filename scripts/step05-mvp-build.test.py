@@ -1195,7 +1195,14 @@ class Dispatch(unittest.TestCase):
         x.propagating=True
         x.propagation_limit=r['time'].monotonic()+180
         x.propagation_count=0
+        x.link_visible=True
+        x.old=dict(requests=[dict(body=dict(billingAccountName='bill'))])
         return x
+
+    def billing_response(self,**changes):
+        response=Mock(status_code=200,content=b'{}')
+        response.json.return_value=dict(dict(projectId=p['P'],billingEnabled=True,billingAccountName='bill'),**changes)
+        return response
 
     def legacy_storage_response(self,reason='accountDisabled',message=None):
         message=message or 'The billing account for the owning project is disabled in state absent'
@@ -1250,7 +1257,7 @@ class Dispatch(unittest.TestCase):
             with patch('time.sleep') as sleep,self.assertRaisesRegex(ValueError,'HTTP_403'):
                 x.source_vacancy()
             sleep.assert_not_called()
-        x.s.request.side_effect=[self.legacy_storage_response(),Mock(status_code=404),Mock(status_code=200)]
+        x.s.request.side_effect=[self.legacy_storage_response(),self.billing_response(),Mock(status_code=404),Mock(status_code=200)]
         with patch('time.sleep') as sleep:
             self.assertEqual(x.source_vacancy(),404)
             sleep.assert_called_once_with(2)
@@ -1264,13 +1271,49 @@ class Dispatch(unittest.TestCase):
         x=self.propagation()
         ok=Mock(status_code=200,content=b'{}')
         ok.json.return_value={'name':'repo'}
-        x.s.request.side_effect=[self.error_response(),self.error_response(),ok]
+        x.s.request.side_effect=[self.error_response(),self.billing_response(),self.error_response(),self.billing_response(),ok]
         with patch('time.sleep') as sleep:
             self.assertEqual(x.api(r['AR']),{'name':'repo'})
         self.assertEqual([c.args[0] for c in sleep.call_args_list],[2,4])
         with self.assertRaisesRegex(ValueError,'ADMISSION_READ_ONLY'):
             x.api(r['b']['BILL'],{},method='PUT')
-        self.assertEqual(x.s.request.call_count,3)
+        self.assertEqual([c.args[1] for c in x.s.request.call_args_list],[r['AR'],r['b']['BILL']]*2+[r['AR']])
+
+    def test_post_consent_billing_recheck(self):
+        x=self.lease_ready()
+        x.s=Mock()
+        x.old=dict(requests=[dict(body=dict(billingAccountName='bill'))])
+        x.propagating=x.link_visible=True
+        x.propagation_count=0
+        x.propagation_limit=0
+        x.s.request.side_effect=[self.error_response(),self.billing_response(),Mock(status_code=200,content=b'')]
+        def restore():
+            self.assertTrue((x.out/'handoff.json').exists())
+            x.api(r['AR']+':getIamPolicy?options.requestedPolicyVersion=3')
+        x.restore_build.side_effect=restore
+        def approve(prompt):
+            if 'INR rate' in prompt: return '85 1 20 255'
+            return 'APPROVE PROJECT IMAGEIO AND RECOVER '+r['digest'](r['read'](x.out/'review.json'))[:20]
+        with patch('builtins.input',approve),patch('time.sleep'),patch('builtins.print'):
+            x.remaining_build()
+        calls=x.s.request.call_args_list
+        self.assertEqual(len(calls),3)
+        self.assertEqual(calls[0],calls[2])
+        self.assertEqual(calls[1].args,('GET',r['b']['BILL']))
+
+    def test_billing_recheck_stop(self):
+        x=self.propagation()
+        for bad in [self.billing_response(billingEnabled=False),self.billing_response(projectId='other'),
+                    self.billing_response(billingAccountName='other'),self.error_response()]:
+            x.s.request.reset_mock()
+            x.s.request.side_effect=[self.error_response(),bad]
+            with patch('time.sleep'),self.assertRaises(ValueError):
+                x.api(r['AR'])
+            self.assertEqual(x.s.request.call_count,2)
+        x.link_visible=False
+        x.s.request.side_effect=[self.error_response()]
+        with self.assertRaises(r['BillingDisabled']):
+            x.api(r['AR'])
 
     def test_propagation_bound_and_permanent_denial(self):
         x=self.propagation()
@@ -1278,7 +1321,7 @@ class Dispatch(unittest.TestCase):
         with patch('time.sleep') as sleep,self.assertRaisesRegex(ValueError,'HTTP_403'):
             x.api(r['AR'])
         sleep.assert_not_called()
-        x.s.request.return_value=self.error_response()
+        x.s.request.side_effect=lambda method,url,**kw:self.billing_response() if url==r['b']['BILL'] else self.error_response()
         with patch('time.sleep') as sleep,self.assertRaisesRegex(ValueError,'BILLING_PROPAGATION_TIMEOUT'):
             x.api(r['AR'])
         self.assertEqual(sleep.call_count,8)
@@ -1517,6 +1560,40 @@ class Dispatch(unittest.TestCase):
             x.run_lease(after_location=True)
             x.restart_billing.assert_called_with(x.archive,x.private/(r['NAME']+'-7700576980'))
             self.assertEqual(x.history_hashes['closedQuota']['billing/authority.json'],r['sha'](auth))
+            latest=x.private/(r['NAME']+'-7700576980')
+            shutil.copytree(quota,latest)
+            auth=latest/'billing/authority.json'
+            auth.unlink()
+            bound=dict(prior,script='12f015641e80f7d916af1ebd6525436cba59eadfe3a4f517f7edd143d3e8cdda',
+                       history=dict(x.history_hashes,prelink=r['digest']({})))
+            save(auth,dict(scope=bound,phrase='RELINK AND RECOVER '+r['digest'](bound)[:20],utc=now.isoformat()))
+            x.previous=x.archive
+            x.uid='1'*21
+            x.created=dict(uniqueId=x.uid)
+            x.saved_roles=[]
+            for name in ('copy.reconciled.json','handoff.json'):
+                save(x.archive/name,{})
+            for name in ('project.preimage','access-enabled.json','isolation-review.json','linked-admission.json'):
+                save(latest/name,{})
+            save(latest/'builder.response',x.created)
+            prev=r['copy'](x)
+            prev.out,prev.billing,prev.history_hashes=latest,latest/'billing',bound['history']
+            prev.bind_restart(bound)
+            review=dict(prev.lease_scope(bound['cost']),script=bound['script'])
+            save(latest/'review.json',review)
+            def handoff(phrase):
+                save(latest/'handoff.json',dict(scope=review,phrase=phrase,utc=now.isoformat()))
+            handoff('wrong')
+            with self.assertRaisesRegex(ValueError,'CONSUMED_HANDOFF_DRIFT'):
+                x.run_lease(after_billing=True)
+            (latest/'handoff.json').unlink()
+            handoff('APPROVE PROJECT IMAGEIO AND RECOVER '+r['digest'](review)[:20])
+            x.run_lease(after_billing=True)
+            x.restart_billing.assert_called_with(x.archive,x.private/(r['NAME']+'-7701108471'))
+            self.assertEqual(x.history_hashes['closedLocation']['handoff.json'],r['sha'](latest/'handoff.json'))
+            save(latest/'restore0.intent',{})
+            with self.assertRaisesRegex(ValueError,'PRIOR_RELINK_NOT_SETTLED'):
+                x.run_lease(after_billing=True)
             save(folder/'handoff.json',{})
             with self.assertRaisesRegex(ValueError,'PRIOR_RELINK_NOT_SETTLED'):
                 x.run_lease(True)

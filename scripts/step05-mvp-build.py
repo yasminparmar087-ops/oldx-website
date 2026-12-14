@@ -3293,13 +3293,22 @@ class FailedOutputs(ProjectLease):
             self.retired()
             print('RETIREMENT_READBACK_VERIFIED roles=3 IAM_writes=0')
             self.stage='provider-audit'
-            audit=self.provider_audit()
+            receipt=target/'analysis-recovery.json'
+            if receipt.exists():
+                saved=read(receipt)
+                audit=saved['audit']
+                need(saved['policy']==live and saved['inverse']==sha(target/'undo2.verified')
+                     and audit['manager']=='service-agent-manager@system.gserviceaccount.com'
+                     and instant(audit['utc'])==instant('2026-12-14T16:01:46.858967Z')
+                     and audit['permissions']==digest(AGENT_POWERS)
+                     and audit['failedCount']==len(audit['failed'])>0,'AGENT_RECEIPT_DRIFT')
+                print('AGENT_AUDIT_REUSED',sha(receipt))
+            else:
+                audit=self.provider_audit()
             self.stage='agent-permissions'
             self.agent_permissions()
-            receipt=target/'analysis-recovery.json'
             if not receipt.exists():
                 save(receipt,dict(policy=live,audit=audit,inverse=sha(target/'undo2.verified')))
-            need(read(receipt)['audit']==audit,'AGENT_RECEIPT_DRIFT')
         baseline=deepcopy(self.doc['buildPolicy'])
         baseline['bindings'].append(AGENT_ROW)
         self.doc=dict(self.doc,buildPolicy=baseline,priorPolicy=digest(baseline))
@@ -3356,40 +3365,99 @@ class FailedOutputs(ProjectLease):
             print('VERIFIED_BUILD',build['images'],'Retain reviewed Analysis agent and quarantined images.')
         ProjectLease.restart_billing(self,self.archive,fresh)
 
-    def list_images(self):
+    def list_images(self,collection='dockerImages'):
         rows=[]
         seen=set()
-        url=AR+'/dockerImages?pageSize=20'
+        url=AR+'/'+collection+'?pageSize=20'
         for _ in range(10):
             page=self.api(url)
             need(not page.get('unreachable'),'INCOMPLETE_IMAGE_LIST')
-            rows.extend(page.get('dockerImages',[]))
+            rows.extend(page.get(collection,[]))
             token=page.get('nextPageToken')
             if not token:
-                return dict(dockerImages=rows)
+                return {collection:rows}
             need(token not in seen,'INCOMPLETE_IMAGE_LIST')
             seen.add(token)
-            url=AR+'/dockerImages?pageSize=20&pageToken='+quote(token,safe='')
+            url=AR+'/'+collection+'?pageSize=20&pageToken='+quote(token,safe='')
         raise ValueError('INCOMPLETE_IMAGE_LIST')
+
+    def manifest_bytes(self,image,key):
+        cache=self.__dict__.setdefault('manifest_cache',{})
+        uri=image+'@'+key
+        if uri not in cache:
+            raw=self.registry(image,'manifests/'+key)
+            need('sha256:'+proof['sha'](raw)==key,'MANIFEST_DIGEST')
+            cache[uri]=raw
+        return cache[uri]
 
     def manifest_tree(self,ref,folder=None):
         image,root=ref.split('@')
-        cache=self.__dict__.setdefault('manifest_cache',{})
         def fetch(kind,key):
-            uri=image+'@'+key
-            if uri not in cache:
-                raw=self.registry(image,'manifests/'+key)
-                need('sha256:'+proof['sha'](raw)==key,'MANIFEST_DIGEST')
-                cache[uri]=raw
+            raw=self.manifest_bytes(image,key)
             if folder:
-                write_bytes(folder/(kind+'.json'),cache[uri])
-            return cache[uri]
+                write_bytes(folder/(kind+'.json'),raw)
+            return raw
         try:
             _,children=proof['platform_manifest'](fetch('manifest',root),fetch)
         except (KeyError,TypeError,ValueError) as error:
             print('MANIFEST_HOLD',ref,reason(error))
             raise ValueError('MANIFEST_GRAPH') from error
         return {kind:image+'@'+key for kind,key in children.items()}
+
+    # Build request order is authenticated by build_destinations. Checkpoint 7708739205.
+    cancel_pins=('e58c0c3412de334d917aa9599e1e51ad2b21b1fe4ef21c7dd3ff62f746ec1a49',
+              'e54aea2169e8820f2fe4af4799ce3bb3e41ad33a75cb35430e10db02dfb945ce',
+              '0ed37e393338bf8a1475028e4298b30af2beeb05b84ebca5837d4f59ab0c5db1',
+              '190ac20e0fa4af5e2abda58c4522adaee807878dc6bf7507f5177106824f02bd')
+
+    def attachment_inventory(self,expected,roots):
+        cancelled={name.split(':')[0]+'@sha256:'+pin:name.split(':')[1]
+                   for name,pin in zip(self.cancel_request['images'],self.cancel_pins)}
+        need(len(cancelled)==4 and all(self.subjects.get(ref)==[tag] for ref,tag in cancelled.items()),
+             'CANCELLED_TARGET_DRIFT')
+        targets=set(cancelled)|{ref for ref,tags in roots.items() if tags!=self.subjects.get(ref)}
+        prefix=r'projects/(?:'+P+'|'+N+')/locations/asia-south1/repositories/'+REPO
+        def version(value):
+            match=re.fullmatch(prefix+r'/packages/([a-z0-9-]+)/versions/sha256(?::|%3[Aa])([0-9a-f]{64})',value)
+            need(match,'ATTACHMENT_VERSION_SCOPE')
+            return p['REGISTRY']+'/'+match[1]+'@sha256:'+match[2]
+        names=set()
+        links={}
+        counts=Counter()
+        for row in self.list_images('attachments')['attachments']:
+            name=row.get('name','')
+            identity=re.fullmatch(prefix+r'/attachments/([^/]+)',name)
+            need(identity and identity[1] not in names,'ATTACHMENT_IDENTITY')
+            names.add(identity[1])
+            need(row.get('attachmentNamespace')=='cloudbuild.googleapis.com','ATTACHMENT_NAMESPACE')
+            need(row.get('type')=='application/vnd.in-toto.provenance+dsse','ATTACHMENT_TYPE')
+            target=version(row.get('target',''))
+            ref=version(row.get('ociVersionName',''))
+            image,key=ref.split('@')
+            need(target in targets and target.split('@')[0]==image,'ATTACHMENT_TARGET')
+            need(ref not in expected,'ATTACHMENT_COLLISION')
+            raw=self.manifest_bytes(image,key)
+            manifest=json.loads(raw)
+            need(manifest.get('schemaVersion')==2 and manifest.get('mediaType') in
+                 (proof['OCI_MANIFEST'],proof['DOCKER_MANIFEST']),'ATTACHMENT_MANIFEST')
+            need(manifest.get('artifactType',row['type'])==row['type'],'ATTACHMENT_ARTIFACT_TYPE')
+            if 'subject' in manifest:
+                subject=manifest['subject']
+                root=self.manifest_cache[target]
+                need(subject.get('digest')==target.split('@')[1] and
+                     subject.get('size',len(root))==len(root) and
+                     subject.get('mediaType',json.loads(root)['mediaType'])==json.loads(root)['mediaType'],
+                     'ATTACHMENT_SUBJECT')
+            links[ref]=dict(name=name,target=target,metadata=digest(row),subject='subject' in manifest)
+            expected[ref]=[]
+            counts[target]+=1
+        if getattr(self,'after_cancel',False):
+            prior=read(self.previous/'inventory-reconciled.json')['attachments']
+            need(all(links.get(ref)==link for ref,link in prior.items()),'PRIOR_ATTACHMENT_DRIFT')
+        else:
+            need(all(counts[ref]==2 for ref in cancelled),'CANCELLED_ATTACHMENTS_INCOMPLETE')
+        print('ATTACHMENTS_VERIFIED count',len(links),'targets',len(counts),'quarantine only')
+        return links
 
     def expanded_inventory(self,roots):
         if not getattr(self,'cancel_mode',False):
@@ -3403,6 +3471,7 @@ class FailedOutputs(ProjectLease):
                 for child in children.values():
                     need(child not in roots,'CHILD_ROOT_COLLISION')
                     expected[child]=[]
+        self.attachments=self.attachment_inventory(expected,roots)
         return expected,graph
 
     def reconcile_inventory(self):
@@ -3413,14 +3482,14 @@ class FailedOutputs(ProjectLease):
                   'changedTags',sorted(k for k in actual.keys() & expected.keys() if actual[k]!=expected[k]))
             raise ValueError('CANCELLED_OUTPUT_DRIFT')
         record=dict(job=CANCELLED,original=sha(self.out/'quarantine.json'),inventory=actual,
-                    children=graph,releaseAccepted=False)
+                    children=graph,attachments=self.attachments,releaseAccepted=False)
         path=self.out/'inventory-reconciled.json'
         if not path.exists():
             save(path,record)
         need(read(path)==record,'INVENTORY_RECEIPT_DRIFT')
         for ref,children in graph.items():
             print('OCI_RELATION',ref,'platform',children['platform'],'attestation',children['attestation'])
-        print('QUARANTINE_VERIFIED roots',len(self.subjects),'children',len(actual)-len(self.subjects),'receipt',sha(path))
+        print('QUARANTINE_VERIFIED roots',len(self.subjects),'children',len(actual)-len(self.subjects)-len(self.attachments),'attachments',len(self.attachments),'receipt',sha(path))
 
     def inventory(self,expected):
         if not self.replacement:
@@ -3428,13 +3497,16 @@ class FailedOutputs(ProjectLease):
         rows=[] if expected=={self.release['base']} else read(self.out/'build.json')['results']['images']
         wanted=combined_inventory(self.subjects,self.release['build']['images'],rows)
         need(set(wanted)==set(self.subjects)|expected,'OUTPUT_REFERENCE_DRIFT')
-        wanted,_=self.expanded_inventory(wanted)
+        roots=wanted
         def complete(result):
-            current=inventory_tags(result)
+            wanted,current=result
             need(all(k in wanted and set(tags)<=set(wanted[k]) for k,tags in current.items()),
                  'UNEXPECTED_IMAGE_OR_TAG')
             return current==wanted
-        self.poll(self.list_images,complete,60)
+        def snapshot():
+            wanted,_=self.expanded_inventory(roots)
+            return wanted,inventory_tags(self.list_images())
+        self.poll(snapshot,complete,60)
 
     def outputs(self):
         if not self.replacement:

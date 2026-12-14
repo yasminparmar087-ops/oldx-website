@@ -1141,9 +1141,80 @@ class Dispatch(unittest.TestCase):
         listing=dict(dockerImages=[dict(uri=k,tags=v) for k,v in x.subjects.items()])
         return x,build,listing
 
+    def test_cancelled_attachments(self):
+        x,_,_=self.failed_fixture()
+        x.cancel_mode=True
+        x.cancel_request=r['proof']['replacement_request'](x.failed_request)
+        kind='application/vnd.in-toto.provenance+dsse'
+        namespace='cloudbuild.googleapis.com'
+        media=r['proof']['OCI_MANIFEST']
+        rows=[]
+        extras=[]
+        blobs={}
+        parent=r['AR'].split('/v1/')[1]
+        def manifest(image,**fields):
+            raw=r['json'].dumps(dict(schemaVersion=2,mediaType=media,**fields)).encode()
+            key='sha256:'+r['proof']['sha'](raw)
+            blobs[image,key]=raw
+            return key
+        x.subjects={x.release['base']:x.subjects[x.release['base']]}
+        for image,tag in [name.split(':') for name in x.failed_request['images']]:
+            old=manifest(image,config={'size':2},layers=[{'size':2}],package=image)
+            x.subjects[image+'@'+old]=[tag]
+        for image,tag in [name.split(':') for name in x.cancel_request['images']]:
+            root=manifest(image,config={'size':1},layers=[{'size':2}],package=image)
+            x.subjects[image+'@'+root]=[tag]
+            version=parent+'/packages/'+image.split('/')[-1]+'/versions/'
+            for i in range(2):
+                key=manifest(image,artifactType=kind,subject=dict(digest=root),layers=[{'size':i+1}])
+                extras.append(dict(uri=image+'@'+key))
+                rows.append(dict(name=parent+'/attachments/id-'+str(len(rows)),attachmentNamespace=namespace,
+                                 type=kind,target=version+root,ociVersionName=version+key))
+        x.cancel_pins=tuple(row['target'].split('sha256:')[1] for row in rows[::2])
+        original=[dict(uri=k,tags=v) for k,v in x.subjects.items()]
+        save(x.out/'quarantine.json',dict(dockerImages=original))
+        x.registry=Mock(side_effect=lambda package,path:blobs[package,path.split('/')[1]])
+        x.api=Mock(side_effect=[dict(attachments=rows[:3],nextPageToken='n/1'),dict(attachments=rows[3:]),
+                                dict(dockerImages=original+extras)])
+        x.reconcile_inventory()
+        self.assertIn('attachments?pageSize=20&pageToken=n%2F1',x.api.call_args_list[1].args[0])
+        receipt=r['read'](x.out/'inventory-reconciled.json')
+        self.assertEqual((len(receipt['inventory']),len(receipt['attachments'])),(17,8))
+        self.assertFalse(receipt['releaseAccepted'])
+        self.assertEqual(r['read'](x.out/'quarantine.json')['dockerImages'],original)
+        for change,code in [(dict(attachmentNamespace='other'),'NAMESPACE'),(dict(type='other'),'TYPE'),
+                            (dict(name=rows[1]['name']),'IDENTITY'),(dict(target=rows[2]['target']),'TARGET'),
+                            (dict(target=rows[0]['target'][:-64]+'f'*64),'TARGET'),
+                            (dict(ociVersionName=rows[1]['ociVersionName']),'COLLISION')]:
+            x.api=Mock(return_value=dict(attachments=[dict(rows[0],**change),*rows[1:]]))
+            with self.assertRaisesRegex(ValueError,'ATTACHMENT_'+code):
+                x.reconcile_inventory()
+        x.api=Mock(return_value=dict(attachments=rows[:-1]))
+        with self.assertRaisesRegex(ValueError,'CANCELLED_ATTACHMENTS_INCOMPLETE'):
+            x.reconcile_inventory()
+        x.api=Mock(return_value=dict(attachments=rows))
+        incorrect=manifest(image,subject=dict(digest='sha256:'+'e'*64))
+        x.api=Mock(return_value=dict(attachments=rows[:-1]+[dict(rows[-1],ociVersionName=version+incorrect)]))
+        with self.assertRaisesRegex(ValueError,'ATTACHMENT_SUBJECT'):
+            x.reconcile_inventory()
+        x.after_cancel=True
+        x.previous=x.out
+        fresh=manifest(image,config={'size':3},layers=[{'size':4}])
+        attachment=manifest(image,subject=dict(digest=fresh))
+        new=dict(rows[-1],name=parent+'/attachments/new',target=version+fresh,ociVersionName=version+attachment)
+        x.api=Mock(return_value=dict(attachments=rows+[new]))
+        expected,_=x.expanded_inventory({**x.subjects,image+'@'+fresh:['new']})
+        self.assertEqual(expected[image+'@'+attachment],[])
+        x.api=Mock(return_value=dict(attachments=rows))
+        del x.manifest_cache[image+'@'+key]
+        blobs[image,key]+=b' '
+        with self.assertRaisesRegex(ValueError,'MANIFEST_DIGEST'):
+            x.reconcile_inventory()
+
     def test_oci_cancelled_inventory(self):
         x,_,_=self.failed_fixture()
         x.cancel_mode=True
+        x.attachment_inventory=Mock(return_value={})
         proof=r['proof']
         blobs={}
         roots={x.release['base']:['base']}

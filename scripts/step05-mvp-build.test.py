@@ -1211,22 +1211,42 @@ class Dispatch(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'UNEXPECTED_PROVIDER_DELTA'):
                 r['targeted_inverse'](before,post,bad,x.grants)
         x.check=Mock()
-        audit=dict(manager='system')
-        phrase='REMOVE PAIR '+r['digest']([live,audit])[:20]
+        phrase='REMOVE PAIR '+r['digest']([live,desired])[:20]
         x.api=Mock(side_effect=[live,dict(live,etag='race')])
         with patch('builtins.input',return_value=phrase),self.assertRaisesRegex(ValueError,'RECOVERY_ETAG_DRIFT'):
-            x.cancel_inverse(before,post,audit)
+            x.recover_pair(before,post)
         self.assertFalse((self.out/'undo2.intent').exists())
         after=dict(desired,etag='done',version=1)
-        x.api=Mock(side_effect=[live,live,after,after])
-        with patch('builtins.input',return_value=phrase):
-            x.cancel_inverse(before,post,audit)
-        self.assertEqual(x.api.call_args_list[2].args,(r['CRM']+':setIamPolicy',
+        x.after_recovery=False
+        x.billing=self.out/'billing'
+        x.recover_by=r['now']()+minute
+        x.uid='uid'
+        x.generation='42'
+        x.authenticate_job=x.source_vacancy=x.role_shape=x.retire_role=x.retired=Mock()
+        x.provider_audit=Mock(side_effect=ValueError('AGENT_AUDIT_ORIGIN'))
+        x.doc.update(buildPolicy=before,priorPolicy=r['digest'](before),sourcePolicyPin=r['digest'](before))
+        x.close_billing=Mock()
+        for key,value in {'before2':before,'project.preimage':before,'grant2.verified':post,'grant2.response':post,
+                'before0':before,'undo0.verified':before,'settled.json':dict(utc=start.isoformat()),
+                'source.response':dict(bucket=r['BUCKET'],name=x.src['object'],generation='42')}.items():
+            save(self.out/key,value)
+        for i in range(3):
+            save(self.out/f'restore{i}-delete.response',{})
+            save(self.out/f'restore{i}.response',{})
+        job=dict(id=r['CANCELLED'],projectId=r['P'],status='CANCELLED',finishTime=start.isoformat())
+        identity=dict(uniqueId=x.uid,email=r['SA'],projectId=r['P'],disabled=True)
+        x.api=Mock(side_effect=[job,live,live,after,after,identity,before,404,after])
+        with patch('builtins.input',side_effect=['RECOVER',phrase]),self.assertRaisesRegex(ValueError,'AGENT_AUDIT_ORIGIN'):
+            x.cancelled(self.out)
+        self.assertEqual(r['read'](self.out/'undo2.verified'),after)
+        self.assertFalse((self.out/'analysis-recovery.json').exists())
+        x.close_billing.assert_not_called()
+        self.assertEqual(x.api.call_args_list[3].args,(r['CRM']+':setIamPolicy',
                          dict(policy=desired,updateMask='bindings,etag')))
         x.api=Mock(return_value=after)
         x.recover_by=r['now']()+minute
         save(x.consent,dict(utc=(r['now']()-minute).isoformat()))
-        x.cancel_inverse(before,post,audit)
+        x.recover_pair(before,post)
         self.assertEqual(x.api.call_count,1)
 
     def test_agent_audit_pages(self):
@@ -1245,7 +1265,9 @@ class Dispatch(unittest.TestCase):
                     [dict(action='ADD',role=r['AGENT_ROLE'],member=r['AGENT'])])
         owner=event(x.doc['operator'],[dict(action='ADD',role=g['role'],member=p['MEMBER'],condition=g['condition'])
                     for g in (row['addOnly'] for row in x.cancel_grants[1:])])
-        other=dict(timestamp=t.isoformat(),protoPayload=dict(methodName='CreateBuild'))
+        other=r['deepcopy'](agent)
+        other['protoPayload'].update(resourceName='projects/other/buckets/other',serviceName='storage.googleapis.com',
+                                     status=dict(code=7))
         outside=dict(agent,timestamp=(t+minute+r['timedelta'](seconds=1)).isoformat())
         x.api=Mock(side_effect=[dict(entries=[other,owner],nextPageToken='a'),dict(nextPageToken='b'),
                                 dict(entries=[agent,other,outside])])
@@ -1263,11 +1285,12 @@ class Dispatch(unittest.TestCase):
 
     def test_cancelled_audit_and_prerequisites(self):
         x,_,_=self.failed_fixture()
-        save(self.out/'grant2.intent',dict(utc=start.isoformat()))
-        save(self.out/'settled.json',dict(utc=(start+minute).isoformat()))
+        t=r['instant']('2026-12-14T16:01:46.858967Z')
+        save(self.out/'grant2.intent',dict(utc=t.isoformat()))
+        save(self.out/'settled.json',dict(utc=(t+minute).isoformat()))
         auth=dict(principalEmail='service-agent-manager@system.gserviceaccount.com')
         delta=dict(action='ADD',role=r['AGENT_ROLE'],member=r['AGENT'])
-        event=dict(timestamp=start.isoformat(),protoPayload=dict(authenticationInfo=auth,methodName='SetIamPolicy',
+        event=dict(timestamp=t.isoformat(),protoPayload=dict(authenticationInfo=auth,methodName='SetIamPolicy',
              resourceName=p['PROJECT'],serviceName='cloudresourcemanager.googleapis.com',
              serviceData=dict(policyDelta=dict(bindingDeltas=[delta]))))
         x.api=Mock(return_value=dict(entries=[event]))

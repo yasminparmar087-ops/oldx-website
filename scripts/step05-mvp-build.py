@@ -2805,17 +2805,25 @@ AGENT_POWERS=sorted(group+'.'+action for group,actions in {
 }.items() for action in actions.split())
 
 
-def targeted_inverse(before,post,live,grants):
+def owned_inverse(before,post,live,grants):
     expected=paired_policy(before,grants)
     need(post.get('etag') and post['etag']!=before['etag'] and
          normalized(post)==normalized(dict(expected,etag=post['etag'])),'UNKNOWN_POSTIMAGE')
+    need(live.get('etag') and live.get('version')==3,'INVERSE_V3_ETAG_REQUIRED')
+    desired=deepcopy(live)
+    for grant in grants[1:]:
+        row=grant['addOnly']
+        need(desired['bindings'].count(row)==1,'OWNED_BINDING_MISSING_OR_DUPLICATE')
+        desired['bindings'].remove(row)
+    return desired
+
+
+def targeted_inverse(before,post,live,grants):
+    desired=owned_inverse(before,post,live,grants)
     need(not any(row['role']==AGENT_ROLE or AGENT in row['members'] for row in before['bindings'])
          and live.get('etag') and live['etag'] not in (post['etag'],before['etag'])
          and normalized(live)==normalized(dict(post,etag=live['etag'],bindings=post['bindings']+[AGENT_ROW])),
          'UNEXPECTED_PROVIDER_DELTA')
-    desired=deepcopy(live)
-    for grant in grants[1:]:
-        desired['bindings'].remove(grant['addOnly'])
     return desired
 
 
@@ -3108,7 +3116,10 @@ class FailedOutputs(ProjectLease):
             'timestamp >= "'+stamp(start-margin)+'" AND timestamp <= "'+stamp(end+margin)+'"'))
         matches=[]
         tokens=set()
-        total=owned=0
+        total=owned=unrelated=0
+        resources={prefix+'projects/'+key for key in (P,N)
+                   for prefix in ('','//cloudresourcemanager.googleapis.com/')}
+        confirmed=instant('2026-12-14T16:01:46.858967Z')
         for page in range(1,11):
             data=self.api('https://logging.googleapis.com/v2/entries:list',query)
             entries=data.get('entries',[])
@@ -3118,17 +3129,30 @@ class FailedOutputs(ProjectLease):
                     continue
                 payload=event.get('protoPayload',{})
                 delta=payload.get('serviceData',{}).get('policyDelta') or payload.get('metadata',{}).get('policyDelta')
-                if not delta and not payload.get('methodName','').endswith('SetIamPolicy'):
+                method=payload.get('methodName','').split('.')[-1]
+                project=payload.get('resourceName') in resources
+                if not project or method!='SetIamPolicy':
+                    if instant(event['timestamp'])==confirmed:
+                        print('AGENT_EVENT_SCOPE projectMatch',project,'methodMatch',method=='SetIamPolicy',
+                              'crm',payload.get('serviceName')=='cloudresourcemanager.googleapis.com')
+                    need(not (project and delta),'AGENT_AUDIT_PROJECT_METHOD')
+                    unrelated+=1
                     continue
                 auth=payload.get('authenticationInfo',{})
-                need(payload.get('serviceName')=='cloudresourcemanager.googleapis.com' and
-                     payload.get('resourceName') in (p['PROJECT'],'projects/'+N) and
-                     payload.get('methodName','').endswith('SetIamPolicy') and
-                     not auth.get('serviceAccountDelegationInfo') and payload.get('status',{}).get('code',0)==0
-                     and delta and not delta.get('auditConfigDeltas'),'AGENT_AUDIT_ORIGIN')
-                changes=delta.get('bindingDeltas',[])
+                changes=(delta or {}).get('bindingDeltas',[])
+                status=payload.get('status',{}).get('code',0)
+                print('PROJECT_IAM_EVENT',event['timestamp'],'crm',payload.get('serviceName')=='cloudresourcemanager.googleapis.com',
+                      'manager',auth.get('principalEmail')==manager,'status',status,
+                      'delegated',bool(auth.get('serviceAccountDelegationInfo')),'changes',len(changes),
+                      'auditChanges',bool((delta or {}).get('auditConfigDeltas')),flush=True)
+                need(payload.get('serviceName')=='cloudresourcemanager.googleapis.com','AGENT_AUDIT_SERVICE')
+                need(not auth.get('serviceAccountDelegationInfo'),'AGENT_AUDIT_DELEGATION')
+                need(status==0,'AGENT_AUDIT_STATUS')
+                need(delta and changes,'AGENT_AUDIT_MISSING_DELTA')
+                need(not delta.get('auditConfigDeltas'),'AGENT_AUDIT_CONFIG_CHANGED')
                 if changes==[dict(action='ADD',role=AGENT_ROLE,member=AGENT)]:
                     need(auth.get('principalEmail')==manager,'AGENT_AUDIT_ORIGIN')
+                    need(instant(event['timestamp'])==confirmed,'AGENT_AUDIT_TIMESTAMP')
                     matches.append(event)
                     continue
                 # The window starts at our own conditional pair write.
@@ -3145,7 +3169,7 @@ class FailedOutputs(ProjectLease):
             query=dict(query,pageToken=token)
         else:
             raise ValueError('AGENT_AUDIT_INCOMPLETE')
-        print('AGENT_AUDIT pages',page,'events',total,'owned',owned,'matching',len(matches),flush=True)
+        print('AGENT_AUDIT pages',page,'events',total,'unrelated',unrelated,'owned',owned,'matching',len(matches),flush=True)
         need(len(matches)==1,'AGENT_AUDIT_COUNT')
         event=matches[0]
         return dict(event=digest(event),manager=manager,utc=event['timestamp'],permissions=digest(AGENT_POWERS))
@@ -3157,33 +3181,43 @@ class FailedOutputs(ProjectLease):
         need(combined_inventory(prior,self.cancel_request['images'],cancelled['results']['images'])==self.subjects,
              'QUARANTINE_HISTORY')
 
-    def cancel_inverse(self,before,post,audit):
-        path=self.out/'analysis-recovery.json'
+    def cancel_inverse(self,before,post):
+        self.stage='owned-pair'
+        path=self.out/'pair-consent.json'
         intent=self.out/'undo2.intent'
         live=self.policy(2)
         if intent.exists():
-            saved=read(path)
-            desired=targeted_inverse(before,post,saved['policy'],self.cancel_grants)
-            need(saved['audit']==audit and saved['phrase']=='REMOVE PAIR '+digest([saved['policy'],audit])[:20],
-                 'RECOVERY_AUTHORITY')
+            saved=read(path if path.exists() else self.out/'analysis-recovery.json')
+            desired=owned_inverse(before,post,saved['policy'],self.cancel_grants)
+            scope=saved.get('audit',desired)
+            need(saved['phrase']=='REMOVE PAIR '+digest([saved['policy'],scope])[:20],'RECOVERY_AUTHORITY')
             self.check_intent('undo2',CRM+':setIamPolicy','POST',dict(policy=desired,updateMask='bindings,etag'))
-            need(live.get('etag') and live['etag']!=desired['etag'] and
+            need(live.get('etag') and live['etag']!=desired['etag'] and live.get('version',1) in (1,3) and
                  normalized(dict(live,etag=desired['etag'],version=3))==normalized(desired),'UNDO2_UNRESOLVED')
-            if not (self.out/'undo2.verified').exists():
-                save(self.out/'undo2.verified',live)
-            return
-        desired=targeted_inverse(before,post,live,self.cancel_grants)
-        print('Preserve',AGENT_ROW,'audit unchanged. Verified manager',audit['manager'],len(AGENT_POWERS),'permissions.')
-        print('Retained powers include registry export, storage reads, occurrence and Pub/Sub changes.')
-        print('Remove only', [g['addOnly'] for g in self.cancel_grants[1:]],'then retire remaining temporary roles.')
-        phrase='REMOVE PAIR '+digest([live,audit])[:20]
+            verified=self.out/'undo2.verified'
+            if not verified.exists():
+                save(verified,live)
+            need(normalized(read(verified))==normalized(live),'UNDO2_READBACK_DRIFT')
+            return saved['policy']
+        desired=owned_inverse(before,post,live,self.cancel_grants)
+        print('Project',P,'remove only',[g['addOnly'] for g in self.cancel_grants[1:]])
+        print('Preserve all other bindings and audit configuration. Agent attribution pending.')
+        phrase='REMOVE PAIR '+digest([live,desired])[:20]
         need(input('Owner only. Type '+phrase+': ')==phrase,'NO_INVERSE_CONSENT')
         need(normalized(self.policy(2))==normalized(live),'RECOVERY_ETAG_DRIFT')
-        record=dict(policy=live,audit=audit,phrase=phrase)
+        record=dict(policy=live,phrase=phrase)
         if not path.exists():
             save(path,record)
         need(read(path)==record,'RECOVERY_SCOPE_DRIFT')
         self.set_policy(2,desired,True)
+        return live
+
+    def recover_pair(self,before,post):
+        live=self.cancel_inverse(before,post)
+        print('PAIR_REMOVED_VERIFIED removed=2 agent_attribution=pending',flush=True)
+        self.stage='post-revocation-policy'
+        targeted_inverse(before,post,live,self.cancel_grants)
+        return live
 
     def cancelled(self,target):
         self.authenticate_job(target,True)
@@ -3200,17 +3234,16 @@ class FailedOutputs(ProjectLease):
              normalized(post)==normalized(load('grant2.response')),'GRANT_RECEIPT')
         agents=sorted(row['role'] for row in before['bindings'] if row['role'] in b['RELEASE'])
         m['project_gate'](self.doc,before,agents)
-        baseline=deepcopy(self.doc['buildPolicy'])
-        baseline['bindings'].append(AGENT_ROW)
-        self.doc=dict(self.doc,buildPolicy=baseline,priorPolicy=digest(baseline))
-        self.roles[AGENT_ROLE]=AGENT_POWERS
         if not (self.billing/'unlink.intent').exists():
             self.check(90)
             print('CANCELLED recovery only',CANCELLED,'deadline',self.recover_by.isoformat())
             need(input('Type RECOVER for owned recovery only: ')=='RECOVER','RECOVERY_ONLY')
+            self.stage='cancelled-settlement'
             job=self.api(BUILD+'/'+CANCELLED)
             need(job['id']==CANCELLED and job['projectId']==P and job['status']=='CANCELLED'
                  and instant(job['finishTime'])<=instant(load('settled.json')['utc']),'CANCELLED_SETTLEMENT')
+            live=self.recover_pair(before,post)
+            self.stage='builder-source'
             identity=self.api(ACCOUNT)
             need(identity['uniqueId']==self.uid and identity['email']==SA and identity['projectId']==P and
                  identity.get('disabled') is True,'DISABLE_UNSETTLED')
@@ -3225,25 +3258,41 @@ class FailedOutputs(ProjectLease):
             self.api(self.object+'?generation='+self.generation,absent=True)
             self.source_vacancy()
             print('CANCELLED_SETTLED disabled=1 source=absent')
-            self.agent_permissions()
-            self.cancel_inverse(before,post,self.provider_audit())
-            need(normalized(self.project())==normalized(load('undo2.verified')),'PROJECT_INVERSE_DRIFT')
+            self.stage='retire-roles'
+            need(normalized(self.policy(2))==normalized(load('undo2.verified')),'PROJECT_INVERSE_DRIFT')
             for i in (1,2):
                 self.role_shape(i,load('restore'+str(i)+'.response'),False)
                 self.retire_role(i)
             self.saved_roles=[load('restore'+str(i)+'-delete.response') for i in range(3)]
             self.retired()
+            self.stage='provider-audit'
+            audit=self.provider_audit()
+            self.stage='agent-permissions'
+            self.agent_permissions()
+            receipt=target/'analysis-recovery.json'
+            if not receipt.exists():
+                save(receipt,dict(policy=live,audit=audit,inverse=sha(target/'undo2.verified')))
+            need(read(receipt)['audit']==audit,'AGENT_RECEIPT_DRIFT')
+        baseline=deepcopy(self.doc['buildPolicy'])
+        baseline['bindings'].append(AGENT_ROW)
+        self.doc=dict(self.doc,buildPolicy=baseline,priorPolicy=digest(baseline))
+        self.roles[AGENT_ROLE]=AGENT_POWERS
+        if not (self.billing/'unlink.intent').exists():
+            self.stage='final-policy'
             need(normalized(self.project())==normalized(load('undo2.verified')),'FINAL_POLICY_DRIFT')
             print('IAM_RECOVERED removed=2 retired=3 agent_and_audit=preserved',flush=True)
         self.subjects=inventory_tags(load('quarantine.json'))
         if not (self.billing/'unlink.intent').exists():
+            self.stage='quarantine-history'
             self.check_history(read(self.previous/'build.json'),job)
+            self.stage='oci-reconciliation'
             self.reconcile_inventory()
             if not (target/'cleanup.json').exists():
                 save(target/'cleanup.json',dict(utc=now().isoformat(),job=CANCELLED,quarantine=self.subjects,inventory=sha(target/'inventory-reconciled.json'),
                     audit=sha(target/'analysis-recovery.json'),inverse=sha(target/'undo2.verified'),
                     roles=digest(self.saved_roles),releaseAccepted=False,deployment=False))
             print('G8_READBACK_VERIFIED removed=2 retired=3 disabled=1 source=absent accepted=0')
+        self.stage='g8-closure'
         cleanup=load('cleanup.json')
         self.saved_roles=[load('restore'+str(i)+'-delete.response') for i in range(3)]
         need(cleanup==dict(utc=cleanup['utc'],job=CANCELLED,quarantine=self.subjects,inventory=sha(target/'inventory-reconciled.json'),
@@ -3448,7 +3497,14 @@ def main():
         with session:
             runner.reconcile_api(saved)
             if project_lease:
-                runner.run_lease(after_quota,after_location,after_billing)
+                try:
+                    runner.run_lease(after_quota,after_location,after_billing)
+                except (Exception,KeyboardInterrupt) as error:
+                    if cancel:
+                        print('RECOVERY_HOLD stage',runner.stage,'reason',reason(error),
+                              'undoIntent',(runner.out/'undo2.intent').exists(),
+                              'undoVerified',(runner.out/'undo2.verified').exists(),flush=True)
+                    raise
                 return
             if grant_recovery:
                 runner.reconcile_grant()

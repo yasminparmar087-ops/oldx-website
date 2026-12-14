@@ -178,6 +178,54 @@ def invocation_bundle(bundle,job):
     return dict(provenance_summary=dict(provenance=matches))
 
 
+OCI_INDEX='application/vnd.oci.image.index.v1+json'
+OCI_MANIFEST='application/vnd.oci.image.manifest.v1+json'
+DOCKER_MANIFEST='application/vnd.docker.distribution.manifest.v2+json'
+
+
+def platform_manifest(raw,fetch):
+    # A BuildKit index authenticates both children. Only its platform supplies image layers.
+    import re
+    def unique(pairs):
+        need(len(dict(pairs))==len(pairs))
+        return dict(pairs)
+    decode=lambda data:json.loads(data,object_pairs_hook=unique)
+    root=decode(raw)
+    need(root['schemaVersion']==2)
+    if root['mediaType']!=OCI_INDEX:
+        need(root['mediaType'] in (OCI_MANIFEST,DOCKER_MANIFEST) and 'manifests' not in root and
+             root['layers'] and root['config'])
+        return root,{}
+    rows=root['manifests']
+    need(len(rows)==2)
+    by_platform={(d['platform']['os'],d['platform']['architecture']):d for d in rows}
+    need(set(by_platform)=={('linux','amd64'),('unknown','unknown')})
+    image,att=by_platform['linux','amd64'],by_platform['unknown','unknown']
+    annotations=att['annotations']
+    need(annotations['vnd.docker.reference.type']=='attestation-manifest' and
+         annotations['vnd.docker.reference.digest']==image['digest']!=att['digest'] and
+         'vnd.docker.reference.type' not in image.get('annotations',{}))
+    children={}
+    for kind,d in [('platform',image),('attestation',att)]:
+        need(d['mediaType']==OCI_MANIFEST and re.fullmatch('sha256:[0-9a-f]{64}',d['digest'])
+             and type(d['size']) is int and 0<d['size']<=4194304)
+        data=fetch(kind,d['digest'])
+        need(len(data)==d['size'] and 'sha256:'+sha(data)==d['digest'])
+        child=decode(data)
+        need(child['schemaVersion']==2 and child['mediaType']==OCI_MANIFEST and child['config']
+             and child['layers'] and 'manifests' not in child)
+        if kind=='platform':
+            need(child['config']['mediaType']=='application/vnd.oci.image.config.v1+json' and
+                 all(layer['mediaType'].startswith('application/vnd.oci.image.layer.v1.tar') for layer in child['layers']))
+            platform=child
+        else:
+            need(all(layer['mediaType']=='application/vnd.in-toto+json' for layer in child['layers']))
+            if 'subject' in child:
+                need(all(child['subject'][k]==image[k] for k in ('digest','size','mediaType')))
+        children[kind]=d['digest']
+    return platform,children
+
+
 def children(directory):
     p,key=load()
     prior=helper('step05-a4c-four-signed-provenance.py','82792223d968be490acca486929fe0faca228019c57dad45040ea9ddf023f6ce')
@@ -231,7 +279,8 @@ def children(directory):
         manifest=(folder/'manifest.json').read_bytes()
         digest=sha(manifest)
         need(item['digest']=='sha256:'+digest and digest!=BASE_PINS['manifest.json'])
-        layers=[(x['digest'],x['size']) for x in p['decode'](manifest)['layers']]
+        platform,_=platform_manifest(manifest,lambda kind,key:(folder/(kind+'.json')).read_bytes())
+        layers=[(x['digest'],x['size']) for x in platform['layers']]
         need(layers[:len(inherited)]==inherited and len(layers)>len(inherited))
         bundle=(folder/'provenance.json').read_bytes()
         entries=p['decode'](bundle)

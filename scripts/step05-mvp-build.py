@@ -378,6 +378,9 @@ def verify_host(directory=None):
                 base=item['name'].rsplit('/',1)[1].split(':')[0]
                 need(re.fullmatch('[a-z0-9-]+',base),'IMAGE_NAME')
                 items.extend([base+'/manifest.json',base+'/provenance.json'])
+                for child in ('platform.json','attestation.json'):
+                    if (directory/base/child).exists():
+                        items.append(base+'/'+child)
             for f in items:
                 (root/'input'/f).parent.mkdir(parents=True,exist_ok=True)
                 shutil.copyfile(directory/f,root/'input'/f)
@@ -570,6 +573,8 @@ class Runner:
         retries=0
         quota_end=None
         kwargs={'allow_redirects':False,'timeout':25}
+        if raw and '/manifests/' in url:
+            kwargs['headers']={'Accept':', '.join(proof[k] for k in ('OCI_INDEX','OCI_MANIFEST','DOCKER_MANIFEST'))}
         if isinstance(body,bytes):
             kwargs.update(data=body,headers={'Content-Type':'application/gzip'})
         elif body is not None:
@@ -1053,6 +1058,9 @@ class Runner:
         self.check(45)
         need(image.startswith(p['REGISTRY']+'/') and re.fullmatch(r'[a-z0-9-]+',image.split('/')[-1]),'REGISTRY')
         url='https://asia-south1-docker.pkg.dev/v2/'+image.split('/',1)[1]+'/'+suffix
+        if suffix.startswith('manifests/sha256:'):
+            need(re.fullmatch('manifests/sha256:[0-9a-f]{64}',suffix),'REGISTRY_DIGEST')
+            return self.api(url,raw=True)
         headers={'Accept':'application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'}
         from requests import Session
         with Session() as plain:
@@ -1220,9 +1228,12 @@ class Runner:
             need(re.fullmatch('sha256:[0-9a-f]{64}',item['digest']),'CHILD_ID')
             folder=self.out/image.split('/')[-1]
             folder.mkdir()
-            raw=self.registry(image,'manifests/'+item['digest'])
-            need('sha256:'+proof['sha'](raw)==item['digest'],'CHILD_DIGEST')
-            write_bytes(folder/'manifest.json',raw)
+            if getattr(self,'cancel_mode',False):
+                self.manifest_tree(ref,folder)
+            else:
+                raw=self.registry(image,'manifests/'+item['digest'])
+                need('sha256:'+proof['sha'](raw)==item['digest'],'CHILD_DIGEST')
+                write_bytes(folder/'manifest.json',raw)
             def bundle():
                 r=subprocess.run([str(executable(self.root)),'--quiet','--account='+self.doc['operator'],
                     '--project='+P,'artifacts','docker','images','describe',ref,'--show-provenance','--format=json'],
@@ -2024,10 +2035,11 @@ class CopyRunner(SettledRunner):
              live['dockerConfig']['immutableTags'] is True,'REPOSITORY_CHANGED')
         image,tag=self.doc['copy'][3].split(':')
         need(image+'@sha256:'+p['BASE']==self.release['base'] and tag=='base-'+p['BASE'][:12],'DESTINATION')
-        images=self.api(AR+'/dockerImages?pageSize=20')
         if self.replacement:
-            need(inventory_tags(images)==self.subjects,'QUARANTINE_INVENTORY_DRIFT')
+            expected,_=self.expanded_inventory(self.subjects)
+            need(inventory_tags(self.list_images())==expected,'QUARANTINE_INVENTORY_DRIFT')
             return
+        images=self.api(AR+'/dockerImages?pageSize=20')
         rows=images.get('dockerImages',[])
         need(not images.get('nextPageToken') and len(rows)==1 and rows[0]['uri']==self.release['base']
              and rows[0].get('tags')==[tag],'DESTINATION_INVENTORY')
@@ -2452,7 +2464,7 @@ class ProjectLease(GrantRecovery):
         print('CLOSED_RELINK_VERIFIED',sha(folder/'closed.json'))
 
     def run_lease(self,after_quota=False,after_location=False,after_billing=False):
-        need(sha(Path(proof['__file__']))=='92d5c7d9234eee1827fa24e2aa5ecffee90c5f2c446732b871e0272f67c66794',
+        need(sha(Path(proof['__file__']))=='190f9b0d4f7be19784ea77e209292e07c9610298ca7337608eab96bcbba5b85c',
              'RENEWAL_VERIFIER')
         self.settled_inputs()
         directory=self.private/(NAME+'-7678288722')
@@ -3161,16 +3173,13 @@ class FailedOutputs(ProjectLease):
         baseline['bindings'].append(AGENT_ROW)
         self.doc=dict(self.doc,buildPolicy=baseline,priorPolicy=digest(baseline))
         self.roles[AGENT_ROLE]=AGENT_POWERS
-        self.subjects=inventory_tags(load('quarantine.json'))
-        need(len(self.subjects)==9,'NINE_SUBJECTS_REQUIRED')
         if not (self.billing/'unlink.intent').exists():
             self.check(90)
             print('CANCELLED recovery only',CANCELLED,'deadline',self.recover_by.isoformat())
             need(input('Type RECOVER for owned recovery only: ')=='RECOVER','RECOVERY_ONLY')
             job=self.api(BUILD+'/'+CANCELLED)
-            self.check_history(read(self.previous/'build.json'),job)
-            need(instant(job['finishTime'])<=instant(load('settled.json')['utc']) and
-                 inventory_tags(self.api(AR+'/dockerImages?pageSize=20'))==self.subjects,'CANCELLED_OUTPUT_DRIFT')
+            need(job['id']==CANCELLED and job['projectId']==P and job['status']=='CANCELLED'
+                 and instant(job['finishTime'])<=instant(load('settled.json')['utc']),'CANCELLED_SETTLEMENT')
             identity=self.api(ACCOUNT)
             need(identity['uniqueId']==self.uid and identity['email']==SA and identity['projectId']==P and
                  identity.get('disabled') is True,'DISABLE_UNSETTLED')
@@ -3184,7 +3193,7 @@ class FailedOutputs(ProjectLease):
                  'SOURCE_OWNER')
             self.api(self.object+'?generation='+self.generation,absent=True)
             self.source_vacancy()
-            print('CANCELLED_VERIFIED steps=4 subjects=9 disabled=1 source=absent')
+            print('CANCELLED_SETTLED disabled=1 source=absent')
             self.agent_permissions()
             self.cancel_inverse(before,post,self.provider_audit())
             need(normalized(self.project())==normalized(load('undo2.verified')),'PROJECT_INVERSE_DRIFT')
@@ -3194,14 +3203,19 @@ class FailedOutputs(ProjectLease):
             self.saved_roles=[load('restore'+str(i)+'-delete.response') for i in range(3)]
             self.retired()
             need(normalized(self.project())==normalized(load('undo2.verified')),'FINAL_POLICY_DRIFT')
+            print('IAM_RECOVERED removed=2 retired=3 agent_and_audit=preserved',flush=True)
+        self.subjects=inventory_tags(load('quarantine.json'))
+        if not (self.billing/'unlink.intent').exists():
+            self.check_history(read(self.previous/'build.json'),job)
+            self.reconcile_inventory()
             if not (target/'cleanup.json').exists():
-                save(target/'cleanup.json',dict(utc=now().isoformat(),job=CANCELLED,quarantine=self.subjects,
+                save(target/'cleanup.json',dict(utc=now().isoformat(),job=CANCELLED,quarantine=self.subjects,inventory=sha(target/'inventory-reconciled.json'),
                     audit=sha(target/'analysis-recovery.json'),inverse=sha(target/'undo2.verified'),
                     roles=digest(self.saved_roles),releaseAccepted=False,deployment=False))
-            print('G8_READBACK_VERIFIED removed=2 retired=3 disabled=1 source=absent subjects=9 accepted=0')
+            print('G8_READBACK_VERIFIED removed=2 retired=3 disabled=1 source=absent accepted=0')
         cleanup=load('cleanup.json')
         self.saved_roles=[load('restore'+str(i)+'-delete.response') for i in range(3)]
-        need(cleanup==dict(utc=cleanup['utc'],job=CANCELLED,quarantine=self.subjects,
+        need(cleanup==dict(utc=cleanup['utc'],job=CANCELLED,quarantine=self.subjects,inventory=sha(target/'inventory-reconciled.json'),
              audit=sha(target/'analysis-recovery.json'),inverse=sha(target/'undo2.verified'),
              roles=digest(self.saved_roles),releaseAccepted=False,deployment=False)
              and instant(load('settled.json')['utc'])<=instant(cleanup['utc'])<=min(now(),self.recover_by),
@@ -3235,18 +3249,85 @@ class FailedOutputs(ProjectLease):
             print('VERIFIED_BUILD',build['images'],'Retain reviewed Analysis agent and quarantined images.')
         ProjectLease.restart_billing(self,self.archive,fresh)
 
+    def list_images(self):
+        rows=[]
+        seen=set()
+        url=AR+'/dockerImages?pageSize=20'
+        for _ in range(10):
+            page=self.api(url)
+            need(not page.get('unreachable'),'INCOMPLETE_IMAGE_LIST')
+            rows.extend(page.get('dockerImages',[]))
+            token=page.get('nextPageToken')
+            if not token:
+                return dict(dockerImages=rows)
+            need(token not in seen,'INCOMPLETE_IMAGE_LIST')
+            seen.add(token)
+            url=AR+'/dockerImages?pageSize=20&pageToken='+quote(token,safe='')
+        raise ValueError('INCOMPLETE_IMAGE_LIST')
+
+    def manifest_tree(self,ref,folder=None):
+        image,root=ref.split('@')
+        cache=self.__dict__.setdefault('manifest_cache',{})
+        def fetch(kind,key):
+            uri=image+'@'+key
+            if uri not in cache:
+                raw=self.registry(image,'manifests/'+key)
+                need('sha256:'+proof['sha'](raw)==key,'MANIFEST_DIGEST')
+                cache[uri]=raw
+            if folder:
+                write_bytes(folder/(kind+'.json'),cache[uri])
+            return cache[uri]
+        try:
+            _,children=proof['platform_manifest'](fetch('manifest',root),fetch)
+        except (KeyError,TypeError,ValueError) as error:
+            print('MANIFEST_HOLD',ref,reason(error))
+            raise ValueError('MANIFEST_GRAPH') from error
+        return {kind:image+'@'+key for kind,key in children.items()}
+
+    def expanded_inventory(self,roots):
+        if not getattr(self,'cancel_mode',False):
+            return roots,{}
+        expected=dict(roots)
+        graph={}
+        for ref in sorted(set(roots)-{self.release['base']}):
+            children=self.manifest_tree(ref)
+            if children:
+                graph[ref]=children
+                for child in children.values():
+                    need(child not in roots,'CHILD_ROOT_COLLISION')
+                    expected[child]=[]
+        return expected,graph
+
+    def reconcile_inventory(self):
+        expected,graph=self.expanded_inventory(self.subjects)
+        actual=inventory_tags(self.list_images())
+        if actual!=expected:
+            print('OUTPUT_DRIFT extra',sorted(actual.keys()-expected.keys()),'missing',sorted(expected.keys()-actual.keys()),
+                  'changedTags',sorted(k for k in actual.keys() & expected.keys() if actual[k]!=expected[k]))
+            raise ValueError('CANCELLED_OUTPUT_DRIFT')
+        record=dict(job=CANCELLED,original=sha(self.out/'quarantine.json'),inventory=actual,
+                    children=graph,releaseAccepted=False)
+        path=self.out/'inventory-reconciled.json'
+        if not path.exists():
+            save(path,record)
+        need(read(path)==record,'INVENTORY_RECEIPT_DRIFT')
+        for ref,children in graph.items():
+            print('OCI_RELATION',ref,'platform',children['platform'],'attestation',children['attestation'])
+        print('QUARANTINE_VERIFIED roots',len(self.subjects),'children',len(actual)-len(self.subjects),'receipt',sha(path))
+
     def inventory(self,expected):
         if not self.replacement:
             return super().inventory(expected)
         rows=[] if expected=={self.release['base']} else read(self.out/'build.json')['results']['images']
         wanted=combined_inventory(self.subjects,self.release['build']['images'],rows)
         need(set(wanted)==set(self.subjects)|expected,'OUTPUT_REFERENCE_DRIFT')
+        wanted,_=self.expanded_inventory(wanted)
         def complete(result):
             current=inventory_tags(result)
             need(all(k in wanted and set(tags)<=set(wanted[k]) for k,tags in current.items()),
                  'UNEXPECTED_IMAGE_OR_TAG')
             return current==wanted
-        self.poll(lambda:self.api(AR+'/dockerImages?pageSize=20'),complete,60)
+        self.poll(self.list_images,complete,60)
 
     def outputs(self):
         if not self.replacement:
@@ -3263,7 +3344,8 @@ class FailedOutputs(ProjectLease):
                 ('images','source','serviceAccount')),'OUTPUT_OWNERSHIP')
         rows=live.get('results',{}).get('images',[])
         wanted=combined_inventory(self.subjects,request['images'],rows)
-        listing=self.api(AR+'/dockerImages?pageSize=20')
+        wanted,_=self.expanded_inventory(wanted)
+        listing=self.list_images()
         need(inventory_tags(listing)==wanted,'RECOVERY_INVENTORY_DRIFT')
         if (self.out/'provider.json').exists():
             need(live['status']=='SUCCESS' and len(rows)==4 and

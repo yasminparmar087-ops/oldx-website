@@ -1141,6 +1141,57 @@ class Dispatch(unittest.TestCase):
         listing=dict(dockerImages=[dict(uri=k,tags=v) for k,v in x.subjects.items()])
         return x,build,listing
 
+    def test_oci_cancelled_inventory(self):
+        x,_,_=self.failed_fixture()
+        x.cancel_mode=True
+        proof=r['proof']
+        blobs={}
+        roots={x.release['base']:['base']}
+        extras=[]
+        def put(media,**fields):
+            raw=r['json'].dumps(dict(schemaVersion=2,mediaType=media,**fields)).encode()
+            key='sha256:'+proof['sha'](raw)
+            blobs[image,key]=raw
+            return dict(digest=key,size=len(raw),mediaType=media)
+        for name in x.failed_request['images']:
+            image=name.split(':')[0]
+            config=dict(mediaType='application/vnd.oci.image.config.v1+json')
+            layers=[dict(mediaType='application/vnd.oci.image.layer.v1.tar+gzip')]
+            plain=put(proof['DOCKER_MANIFEST'],config=config,layers=layers)
+            platform=put(proof['OCI_MANIFEST'],config=config,layers=layers)
+            att=put(proof['OCI_MANIFEST'],config=config,layers=[dict(mediaType='application/vnd.in-toto+json')])
+            platform.update(platform=dict(os='linux',architecture='amd64'))
+            att.update(platform=dict(os='unknown',architecture='unknown'),annotations={
+                'vnd.docker.reference.type':'attestation-manifest','vnd.docker.reference.digest':platform['digest']})
+            index=put(proof['OCI_INDEX'],manifests=[att,platform])
+            for tag,d in [('old',plain),('cancelled',index)]:
+                roots[image+'@'+d['digest']]=[tag]
+            extras.extend(dict(uri=image+'@'+d['digest']) for d in (att,platform))
+        x.subjects=roots
+        x.registry=Mock(side_effect=lambda package,path:blobs[package,path.split('/')[1]])
+        original=dict(dockerImages=[dict(uri=k,tags=v) for k,v in roots.items()])
+        save(x.out/'quarantine.json',original)
+        x.api=Mock(side_effect=[dict(original,nextPageToken='a/b'),dict(dockerImages=extras)])
+        x.reconcile_inventory()
+        self.assertTrue(x.api.call_args.args[0].endswith('pageToken=a%2Fb'))
+        receipt=r['read'](x.out/'inventory-reconciled.json')
+        self.assertEqual((len(receipt['inventory']),len(receipt['children'])),(17,4))
+        self.assertEqual(r['read'](x.out/'quarantine.json'),original)
+        for bad in (extras[:-1],extras+[dict(uri=image+'@sha256:'+'f'*64)],
+                    [dict(extras[0],tags=['unexpected'])]+extras[1:]):
+            x.api=Mock(return_value=dict(dockerImages=original['dockerImages']+bad))
+            with self.assertRaisesRegex(ValueError,'CANCELLED_OUTPUT_DRIFT'):
+                x.reconcile_inventory()
+        self.assertEqual(x.registry.call_count,16)
+        att['annotations']['vnd.docker.reference.digest']=plain['digest']
+        bad=put(proof['OCI_INDEX'],manifests=[platform,att])
+        with self.assertRaisesRegex(ValueError,'MANIFEST_GRAPH'):
+            x.manifest_tree(image+'@'+bad['digest'])
+        x.manifest_cache.clear()
+        blobs[image,att['digest']]+=b' '
+        with self.assertRaisesRegex(ValueError,'MANIFEST_GRAPH'):
+            x.manifest_tree(image+'@'+index['digest'])
+
     def test_cancelled_targeted_inverse(self):
         x=self.lease()
         x.__class__=r['FailedOutputs']
@@ -1435,7 +1486,7 @@ class Dispatch(unittest.TestCase):
         save(x.out/'intent.json',dict(generation='1',request=request))
         save(x.out/'source.tgz',{})
         live=dict(failed,id='new',images=names,results=dict(images=rows))
-        x.api=Mock(side_effect=[live,listing,live,dict(listing,nextPageToken='x')])
+        x.api=Mock(side_effect=[live,listing,live,dict(listing,nextPageToken='x'),dict(listing,nextPageToken='x')])
         with patch.dict(p,build_request=lambda *args:request):
             x.outputs()
             self.assertTrue((x.out/'quarantine.json').exists())

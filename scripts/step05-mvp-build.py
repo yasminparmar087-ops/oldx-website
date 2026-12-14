@@ -3121,57 +3121,58 @@ class FailedOutputs(ProjectLease):
         resources={prefix+'projects/'+key for key in (P,N)
                    for prefix in ('','//cloudresourcemanager.googleapis.com/')}
         confirmed=instant('2026-12-14T16:01:46.858967Z')
+        seen=set()
+        problems=[]
+        def classify(event):
+            nonlocal owned,unrelated
+            when=instant(event['timestamp'])
+            if not start<=when<=end:
+                return
+            payload=event['protoPayload']
+            deltas=[payload.get(field,{}).get('policyDelta',{}) for field in ('serviceData','metadata')]
+            project=payload.get('resourceName') in resources
+            if not project or payload.get('methodName','').split('.')[-1]!='SetIamPolicy':
+                need(not (project and any(deltas)),'AGENT_AUDIT_PROJECT_METHOD')
+                unrelated+=1
+                return
+            key=event.get('insertId') or digest(event)
+            need(key not in seen,'AGENT_AUDIT_DUPLICATE')
+            seen.add(key)
+            auth=payload.get('authenticationInfo',{})
+            status=payload.get('status',{}).get('code',0)
+            need(payload.get('serviceName')=='cloudresourcemanager.googleapis.com','AGENT_AUDIT_SERVICE')
+            need(not auth.get('serviceAccountDelegationInfo'),'AGENT_AUDIT_DELEGATION')
+            if status==3:
+                need(auth.get('principalEmail')==manager and when<confirmed,'AGENT_AUDIT_FAILED_ORIGIN')
+                need(not any(d.get('bindingDeltas') or d.get('auditConfigDeltas') for d in deltas),
+                     'AGENT_AUDIT_FAILED_DELTA')
+                failed.append(event)
+                print('AGENT_FAILED_NO_REPORTED_DELTA',event['timestamp'],digest(event),flush=True)
+                return
+            need(status==0,'AGENT_AUDIT_STATUS')
+            need(not any(d.get('auditConfigDeltas') for d in deltas),'AGENT_AUDIT_CONFIG_CHANGED')
+            changes=[d.get('bindingDeltas',[]) for d in deltas if d]
+            need(len(changes)==1 and changes[0],'AGENT_AUDIT_MISSING_OR_AMBIGUOUS_DELTA')
+            if changes[0]==[dict(action='ADD',role=AGENT_ROLE,member=AGENT)]:
+                need(auth.get('principalEmail')==manager,'AGENT_AUDIT_ORIGIN')
+                need(when==confirmed,'AGENT_AUDIT_TIMESTAMP')
+                matches.append(event)
+                return
+            expected=[dict(action='ADD',role=g['role'],member=p['MEMBER'],condition=g['condition'])
+                      for g in (row['addOnly'] for row in self.cancel_grants[1:])]
+            need(not owned and when<confirmed and auth.get('principalEmail')==self.doc['operator'] and
+                 sorted(changes[0],key=digest)==sorted(expected,key=digest),'AGENT_AUDIT_DELTA')
+            owned+=1
+
         for page in range(1,11):
             data=self.api('https://logging.googleapis.com/v2/entries:list',query)
             entries=data.get('entries',[])
             total+=len(entries)
             for event in entries:
-                if not start<=instant(event['timestamp'])<=end:
-                    continue
-                payload=event.get('protoPayload',{})
-                delta=payload.get('serviceData',{}).get('policyDelta') or payload.get('metadata',{}).get('policyDelta')
-                method=payload.get('methodName','').split('.')[-1]
-                project=payload.get('resourceName') in resources
-                if not project or method!='SetIamPolicy':
-                    if instant(event['timestamp'])==confirmed:
-                        print('AGENT_EVENT_SCOPE projectMatch',project,'methodMatch',method=='SetIamPolicy',
-                              'crm',payload.get('serviceName')=='cloudresourcemanager.googleapis.com')
-                    need(not (project and delta),'AGENT_AUDIT_PROJECT_METHOD')
-                    unrelated+=1
-                    continue
-                auth=payload.get('authenticationInfo',{})
-                changes=(delta or {}).get('bindingDeltas',[])
-                status=payload.get('status',{}).get('code',0)
-                print('PROJECT_IAM_EVENT',event['timestamp'],'crm',payload.get('serviceName')=='cloudresourcemanager.googleapis.com',
-                      'manager',auth.get('principalEmail')==manager,'status',status,
-                      'delegated',bool(auth.get('serviceAccountDelegationInfo')),'changes',len(changes),
-                      'auditChanges',bool((delta or {}).get('auditConfigDeltas')),flush=True)
-                need(payload.get('serviceName')=='cloudresourcemanager.googleapis.com','AGENT_AUDIT_SERVICE')
-                need(not auth.get('serviceAccountDelegationInfo'),'AGENT_AUDIT_DELEGATION')
-                if status==3:
-                    need(event['timestamp']=='2026-12-14T16:01:42.858716Z' and
-                         auth.get('principalEmail')==manager,'AGENT_AUDIT_FAILED_ORIGIN')
-                    for field in ('serviceData','metadata'):
-                        reported=payload.get(field,{}).get('policyDelta',{})
-                        need(not reported.get('bindingDeltas') and not reported.get('auditConfigDeltas'),
-                             'AGENT_AUDIT_FAILED_DELTA')
-                    failed.append(event)
-                    print('AGENT_FAILED_NO_REPORTED_DELTA',event['timestamp'],digest(event),flush=True)
-                    continue
-                need(status==0,'AGENT_AUDIT_STATUS')
-                need(delta and changes,'AGENT_AUDIT_MISSING_DELTA')
-                need(not delta.get('auditConfigDeltas'),'AGENT_AUDIT_CONFIG_CHANGED')
-                if changes==[dict(action='ADD',role=AGENT_ROLE,member=AGENT)]:
-                    need(auth.get('principalEmail')==manager,'AGENT_AUDIT_ORIGIN')
-                    need(instant(event['timestamp'])==confirmed,'AGENT_AUDIT_TIMESTAMP')
-                    matches.append(event)
-                    continue
-                # The window starts at our own conditional pair write.
-                expected=[dict(action='ADD',role=g['role'],member=p['MEMBER'],condition=g['condition'])
-                          for g in (row['addOnly'] for row in self.cancel_grants[1:])]
-                need(not owned and auth.get('principalEmail')==self.doc['operator'] and
-                     sorted(changes,key=digest)==sorted(expected,key=digest),'AGENT_AUDIT_DELTA')
-                owned+=1
+                try:
+                    classify(event)
+                except (ValueError,KeyError,TypeError,AttributeError) as error:
+                    problems.append((event.get('timestamp') if isinstance(event,dict) else None,reason(error)))
             token=data.get('nextPageToken')
             if not token:
                 break
@@ -3180,15 +3181,18 @@ class FailedOutputs(ProjectLease):
             query=dict(query,pageToken=token)
         else:
             raise ValueError('AGENT_AUDIT_INCOMPLETE')
-        print('AGENT_AUDIT pages',page,'events',total,'unrelated',unrelated,'owned',owned,'matching',len(matches),flush=True)
+        print('AGENT_AUDIT pages',page,'events',total,'unrelated',unrelated,'owned',owned,
+              'failed',len(failed),'matching',len(matches),'rejected',problems,flush=True)
+        if problems:
+            raise ValueError(problems[0][1])
         need(len(matches)==1,'AGENT_AUDIT_COUNT')
-        need(len(failed)==1,'AGENT_AUDIT_FAILED_COUNT')
         need(owned==1,'AGENT_AUDIT_OWNED_COUNT')
         event=matches[0]
-        need(failed[0]['protoPayload']['methodName']==event['protoPayload']['methodName'] and
-             instant(failed[0]['timestamp'])<instant(event['timestamp']),'AGENT_AUDIT_SEQUENCE')
+        need(failed and all(item['protoPayload']['methodName']==event['protoPayload']['methodName']
+                            for item in failed),'AGENT_AUDIT_SEQUENCE')
+        records=[dict(event=digest(item),utc=item['timestamp'],status=3,reportedChanges=0) for item in failed]
         return dict(event=digest(event),manager=manager,utc=event['timestamp'],permissions=digest(AGENT_POWERS),
-                    failed=dict(event=digest(failed[0]),utc=failed[0]['timestamp'],status=3,reportedChanges=0))
+                    failedCount=len(records),failed=sorted(records,key=lambda row:(instant(row['utc']),row['event'])))
 
     def check_history(self,failed,cancelled):
         base=self.release['base']

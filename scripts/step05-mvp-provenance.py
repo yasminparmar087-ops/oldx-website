@@ -75,7 +75,24 @@ def check_external(ext,source,resolved):
          and all(isinstance(path[k],str) and path[k]==source[k] for k in ('bucket','object')))
 
 
-def claims(p,prior,s,req,build,tag,digest,archive):
+def check_hashes(groups,source_uri,archive,raw):
+    need(isinstance(groups,dict) and set(groups)=={source_uri})
+    group=groups[source_uri]
+    need(isinstance(group,dict) and set(group)=={'fileHash'})
+    rows=group['fileHash']
+    need(isinstance(rows,list) and len(rows) in (1,2))
+    expected={'SHA256':base64.b64encode(bytes.fromhex(archive)).decode()}
+    if len(rows)==2:
+        # Supplementary checksum only. raw already passed the packet SHA256 pin.
+        expected['MD5']=base64.b64encode(hashlib.md5(raw,usedforsecurity=False).digest()).decode()
+    for row in rows:
+        need(isinstance(row,dict) and set(row)=={'type','value'})
+        kind=row['type']
+        need(isinstance(kind,str) and kind in expected and row['value']==expected.pop(kind))
+    need(not expected)
+
+
+def claims(p,prior,s,req,build,tag,digest,archive,raw):
     pred=s['predicate']
     definition=pred['buildDefinition']
     details=pred['runDetails']
@@ -107,8 +124,7 @@ def claims(p,prior,s,req,build,tag,digest,archive):
     proof=cfg['sourceProvenance']
     need(proof==build['sourceProvenance'] and proof['resolvedStorageSource']==source)
     uri='gs://'+source['bucket']+'/'+source['object']
-    hashes=list(proof['fileHashes'].values())
-    need(len(hashes)==1 and hashes[0]['fileHash']==[dict(type='SHA256',value=base64.b64encode(bytes.fromhex(archive)).decode())])
+    check_hashes(proof['fileHashes'],uri+'#'+source['generation'],archive,raw)
     workers={step['name'] for step in req['steps']}
     source_count=0
     for dep in definition['resolvedDependencies']:
@@ -307,7 +323,7 @@ def children(directory,retrospective=False):
             if replacement:
                 entries=invocation_bundle(entries,build['id'])
             s=p['authenticated_statement'](entries,key)
-            claims(p,prior,s,req,build,tag,digest,packet['source'])
+            claims(p,prior,s,req,build,tag,digest,packet['source'],raw)
             evidence[tag]=dict(manifest=digest,provenance=sha(bundle))
         except Exception as exc:
             if not retrospective:

@@ -31,5 +31,23 @@ class SourceBinding(unittest.TestCase):
             self.assertRaises(ValueError,check,bad,source,source)
 
 
+class ArchiveHashes(unittest.TestCase):
+    def test_generation_and_checksums(self):
+        uri='gs://b/o#42'
+        raw=b'abc'
+        sha=dict(type='SHA256',value='ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=')
+        md5=dict(type='MD5',value='kAFQmDzST7DWlj99KOF/cg==')
+        def verify(groups):
+            v['check_hashes'](groups,uri,v['sha'](raw),raw)
+        for rows in ([sha],[sha,md5],[md5,sha]):
+            verify({uri:dict(fileHash=rows)})
+        for rows in ([],[md5],[sha,sha],[sha,md5,md5],[dict(sha,value='bad'),md5],
+                     [sha,dict(md5,value='bad')],[sha,dict(md5,type='OTHER')],[dict(sha,extra=1)]):
+            self.assertRaises(ValueError,verify,{uri:dict(fileHash=rows)})
+        group=dict(fileHash=[sha])
+        for groups in ({'gs://b/o':group},{uri+'0':group},{uri:group,'extra':group},{}):
+            self.assertRaises(ValueError,verify,groups)
+
+
 if __name__=='__main__':
     unittest.main()

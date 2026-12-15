@@ -64,6 +64,17 @@ def base(directory):
     return dict(job=BASE_JOB,inputs=BASE_PINS,statement=sha(json.dumps(statement,sort_keys=True).encode()))
 
 
+def check_external(ext,source,resolved):
+    need(isinstance(ext,dict) and set(ext)=={'buildConfig','substitutions','gcsPath'}
+         and ext['substitutions']=={})
+    path=ext['gcsPath']
+    need(isinstance(path,dict) and set(path)=={'bucket','object','generation'})
+    generation=path['generation']
+    need(type(generation) is int and 0<generation<2**63)
+    need(source==resolved and source['generation']==str(generation)
+         and all(isinstance(path[k],str) and path[k]==source[k] for k in ('bucket','object')))
+
+
 def claims(p,prior,s,req,build,tag,digest,archive):
     pred=s['predicate']
     definition=pred['buildDefinition']
@@ -86,7 +97,7 @@ def claims(p,prior,s,req,build,tag,digest,archive):
     need(definition['internalParameters']==dict(systemSubstitutions=dict(BUILD_ID=build['id'],
          LOCATION='asia-south1',PROJECT_NUMBER='888378486197',SERVICE_ACCOUNT=sa,SERVICE_ACCOUNT_EMAIL=sa.split('/')[-1])))
     ext=definition['externalParameters']
-    need(set(ext)<= {'buildConfig','substitutions'} and ext.get('substitutions',{})=={})
+    check_external(ext,req['source']['storageSource'],build['sourceProvenance']['resolvedStorageSource'])
     cfg=p['decode'](p['decode_base64'](ext['buildConfig']))
     need(set(cfg)<=set(req)|{'sourceProvenance'} and
          all(cfg[k]==req[k] for k in (set(cfg)&set(req))-{'options','steps'}))
@@ -232,7 +243,7 @@ def platform_manifest(raw,fetch):
     return platform,children
 
 
-def children(directory):
+def children(directory,retrospective=False):
     p,key=load()
     prior=helper('step05-a4c-four-signed-provenance.py','82792223d968be490acca486929fe0faca228019c57dad45040ea9ddf023f6ce')
     packet=p['decode'](pinned(directory/'packet.json',PACKET))
@@ -280,31 +291,64 @@ def children(directory):
     inherited=[(x['digest'],x['size']) for x in base_manifest['layers']]
     need(inherited)
     evidence={}
+    failures=[]
     for item in images:
         tag=item['name']
         folder=directory/tag.split('/')[-1].split(':')[0]
-        manifest=(folder/'manifest.json').read_bytes()
-        digest=sha(manifest)
-        need(item['digest']=='sha256:'+digest and digest!=BASE_PINS['manifest.json'])
-        platform,_=platform_manifest(manifest,lambda kind,key:(folder/(kind+'.json')).read_bytes())
-        layers=[(x['digest'],x['size']) for x in platform['layers']]
-        need(layers[:len(inherited)]==inherited and len(layers)>len(inherited))
-        bundle=(folder/'provenance.json').read_bytes()
-        entries=p['decode'](bundle)
-        if replacement:
-            entries=invocation_bundle(entries,build['id'])
-        s=p['authenticated_statement'](entries,key)
-        claims(p,prior,s,req,build,tag,digest,packet['source'])
-        evidence[tag]=dict(manifest=digest,provenance=sha(bundle))
+        try:
+            manifest=(folder/'manifest.json').read_bytes()
+            digest=sha(manifest)
+            need(item['digest']=='sha256:'+digest and digest!=BASE_PINS['manifest.json'])
+            platform,_=platform_manifest(manifest,lambda kind,key:(folder/(kind+'.json')).read_bytes())
+            layers=[(x['digest'],x['size']) for x in platform['layers']]
+            need(layers[:len(inherited)]==inherited and len(layers)>len(inherited))
+            bundle=(folder/'provenance.json').read_bytes()
+            entries=p['decode'](bundle)
+            if replacement:
+                entries=invocation_bundle(entries,build['id'])
+            s=p['authenticated_statement'](entries,key)
+            claims(p,prior,s,req,build,tag,digest,packet['source'])
+            evidence[tag]=dict(manifest=digest,provenance=sha(bundle))
+        except Exception as exc:
+            if not retrospective:
+                raise
+            failures.append((folder.name,diagnostic(exc)))
+    if failures:
+        print(json.dumps(failures),file=sys.stderr)
+        raise ValueError('UNVERIFIED')
     return dict(job=build['id'],packet=PACKET,subjects=evidence,archive=packet['source'],
                 receipts={k:sha((directory/k).read_bytes()) for k in ('intent.json','accepted.json','build.json')})
+
+
+def diagnostic(exc):
+    import traceback
+    return [type(exc).__name__,*[f'{Path(f.filename).name}:{f.name}:{f.lineno}'
+            for f in traceback.extract_tb(exc.__traceback__)]]
+
+
+JOB='14877bee-e02c-471c-bc20-db78a48c7405'
+CLOSED='8a153357734d3cb15614f11d66c35373848e60d9fee4d695c27f4e195008fecc'
+
+
+def retrospective(directory):
+    closed=json.loads(pinned(directory/'closed.json',CLOSED))
+    pinned(directory/'billing/unlinked',closed['unlink'])
+    need(closed['buildVerified'] is False and closed['executionAllowed'] is False)
+    result=children(directory,retrospective=True)
+    need(result['job']==JOB and len(result['subjects'])==4)
+    result.update(retrospective=True,closure=CLOSED,deploymentAllowed=False,
+                  inputs={str(f.relative_to(directory)):sha(f.read_bytes())
+                          for f in directory.rglob('*') if f.is_file()})
+    return result
 
 
 if __name__=='__main__':
     try:
         action,path=sys.argv[1:]
-        result={'base':base,'children':children}[action](Path(path))
+        result={'base':base,'children':children,'retrospective':retrospective}[action](Path(path))
         result.update(key=KEY,tools=TOOLS,verifier=sha(Path(__file__).read_bytes()),executionAllowed=False)
         print(json.dumps(result,sort_keys=True,separators=(',',':')))
-    except Exception:
+    except Exception as exc:
+        if sys.argv[1:2]==['retrospective']:
+            print(json.dumps(diagnostic(exc)),file=sys.stderr)
         sys.exit('HOLD provider evidence mismatch')

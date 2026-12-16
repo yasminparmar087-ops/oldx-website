@@ -11,7 +11,51 @@ class Decision(unittest.TestCase):
         rows=x['catalogue']()
         self.assertEqual(rows['CVE-2026-148716']['candidate'],'HOLD')
         self.assertEqual(rows['CVE-2026-95619']['off'],'ACCEPT')
-        self.assertEqual(rows['CVE-2026-121481']['candidate'],'MITIGATE')
+        self.assertEqual(rows['CVE-2026-121481']['candidate'],'ACCEPT')
+
+    def test_exact_off_projection(self):
+        base=['PATH=/trusted','OPENSSL_CONF=/etc/ssl/openssl.cnf']
+        env=base+['OLDX_H2AH_ENABLED=false','NODE_ENV=production']
+        cfg=dict(Entrypoint=['/nodejs/bin/node'],Cmd=['role.mjs'],Env=env)
+        container=dict(command=cfg['Entrypoint'],args=cfg['Cmd'],env=[dict(name='OLDX_H2AH_ENABLED',value='false')])
+        compare=lambda c,e:x['configuration'](dict(cfg,Env=e),base,dict(containers=[c]))
+        self.assertEqual(compare(container,env[::-1]),[])
+        for bad in (env+['PATH=/trusted'],env+['LD_PRELOAD=x'],env[1:]+['PATH=/other']):
+            self.assertEqual(compare(container,bad),['IMAGE_ENV'])
+        for override in (dict(command=[]),dict(args=['other']),dict(volumeMounts=[{}]),dict(env=[]),
+                         dict(env=container['env']*2),dict(envFrom=[{}])):
+            self.assertEqual(compare(dict(container,**override),env),['OFF_OVERRIDE'])
+
+    def test_signed_projection(self):
+        import io,tarfile
+        t=dict(project='bajuto-step05-synth',number='888378486197',
+               uids={r:str(200000000000000000000+i) for i,r in enumerate(x['ROLES']+['client','publisher'])},
+               kmsSpki='d'*64,run='trial',activation='step05/activation/'+'1'*32+'.json',
+               fixture='step05/v2/synthetic/'+'2'*32+'.webp')
+        # Independent release projector output for this synthetic target.
+        projected=x['expected_sources'](t)
+        self.assertEqual(projected['contract'],'7f101d108bebdc5215f17b6149c700ac9f1f62c8593756711b502ac9c3e1b365')
+        self.assertEqual(projected['bootstrap'],'6b6d12499b0116036b35be999781d63268a05bef2c1390d99ee5d78cefdcf7c1')
+        self.assertEqual(projected['bindings'],'1b9aed74ba2670bad6987082a4575e75bed8740767fd9db78baf2573fc6642ff')
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            folder=root/'build-7674783913-7710136757'
+            folder.mkdir()
+            path=folder/'source.tgz'
+            with tarfile.open(path,'w:gz') as tar:
+                for role in ('reader','backend'):
+                    name=x['PREFIX']+'bindings.mjs'
+                    raw=(x['HERE'].parent/name).read_bytes().replace(b'oldx-staging',t['project'].encode())
+                    if role=='backend':
+                        raw+=b'/* unexpected */'
+                    member=tarfile.TarInfo(role+'/'+name)
+                    member.size=len(raw)
+                    tar.addfile(member,io.BytesIO(raw))
+            data=x['projected'](dict(target=t,archive=sha(path.read_bytes())),root)
+            self.assertEqual(data['reader']['bindings'],projected['bindings'])
+            self.assertIsNone(data['backend']['bindings'])
+            with self.assertRaisesRegex(ValueError,'ARCHIVE'):
+                x['projected'](dict(target=t,archive='0'*64),root)
 
     def test_join_and_tamper(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -31,7 +75,7 @@ class Decision(unittest.TestCase):
             pin=write(root/'verified.json',dict(subject='ref',expiry='t',dbSHA256=x['DB'],inventory=inv,
                 rawSyft=raw,sbomSha256=corrected,grypeSha256=result))
             args=(root,'backend','ref',m,dict(layers=[1]),dict(completed=dict(backend=pin),expiry='t',groups={}),
-                  dict(containers=[dict(volumeMounts=[{}])]))
+                  dict(containers=[dict(volumeMounts=[{}])]),['PATH=/bin'],{})
             flags=x['child'](*args)['exposure']['flags']
             self.assertIn('REVIEW_SOURCE_BINDINGS',flags)
             self.assertEqual(flags[:3],['IMAGE_ENV','OFF_OVERRIDE','ADDITIONAL_NATIVE_OR_WASM'])

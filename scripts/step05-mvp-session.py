@@ -48,7 +48,7 @@ def proof(label):
 
 def reconcile(gross,lag,rate,trial,forecast):
     values=[Decimal(x) for x in (gross,lag,rate,trial,*forecast)]
-    gate(all(x.is_finite() and x>=0 for x in values) and len(forecast)==4,'COST_FORMAT')
+    gate(all(x.is_finite() and x>=0 for x in values) and len(forecast) in (1,4),'COST_FORMAT')
     total,standby,fx,balance=values[:4]
     extra=sum(values[4:])
     gate(total>=Decimal('277.52') and 1<=fx<1000 and 0<balance<=Decimal('28302.04')
@@ -59,18 +59,41 @@ def reconcile(gross,lag,rate,trial,forecast):
 
 
 def costs():
-    print('Reported gross INR 277.52, net 0, trial INR 28302.04. Credits do not reduce the gross stop.')
-    gate(proof('Original six-service CSV')==CSV,'CSV_DRIFT')
-    settled=proof('Current project-filtered settlement including prior lag')
-    trial=proof('Current same Free Trial balance, terms and conversion')
-    gate(len({CSV,settled,trial})==3,'DISTINCT_EVIDENCE')
-    print('Stop if prior charges, project filter, pending activity or trial status are uncertain.')
-    v=input('Current gross INR, extra standby/lag bound, INR per USD, trial balance (space separated): ').split()
-    f=input('Upper bounds INR for retained resources, operations, network/logs, recovery: ').split()
+    # 7781743917: reuse verified report; owner supplies one conservative bound,
+    # not a false assertion that delayed billing has settled.
+    p=Path('/root/step05-cost-evidence/original-billing.csv')
+    gate(p.is_file() and p.resolve()==p and p.stat().st_uid==0
+         and not p.stat().st_mode&0o077 and sha(p.read_bytes())==CSV,'CSV_DRIFT')
+    print('Verified CSV: reported gross INR 277.52. Last observed trial INR 28302.04, net INR 0.')
+    print('No new evidence files. Confirm same active Free Trial, no upgrade or concurrent activity.')
+    print('Include unreported prior charges/standby in the lag upper bound; forecast covers this session and rollback.')
+    print('Use conservative owner estimates, not claimed settled charges. If no defensible bounds, stop.')
+    v=input('Lag upper INR, session+rollback upper INR, INR/USD conservative rate, trial lower INR (4 values): ').split()
     gate(len(v)==4,'COST_FIELDS')
-    row=reconcile(*v,f)
-    print('Gross upper INR',row['grossUpperINR'],'stop before',row['stopINR'],'reserve',row['reserveINR'])
-    return dict(row,csv=CSV,settlementEvidence=settled,trialEvidence=trial,source='direct owner attestation and private file hashes')
+    lag,forecast,fx,balance=v
+    row=reconcile('277.52',lag,fx,balance,[forecast])
+    row['reportedGrossINR']=row.pop('settledGrossINR')
+    print('Estimated gross upper INR',row['grossUpperINR'],'stop before',row['stopINR'],'reserve',row['reserveINR'])
+    return dict(row,csv=CSV,source='7781743917 verified report and direct owner conservative bounds; settlement unverified',
+                forecastScope='retained resources, provider reads, temporary DNS API, network/logs, rollback',
+                settlementVerified=False,trialStatus='owner attestation required at TRIAL approval')
+
+
+def fresh_preflight(out,op):
+    # Preserve the first preflight and every refresh; never erase stale evidence.
+    paths=[out/'preflight.json',*out.glob('preflight-*.json')]
+    valid=[]
+    for p in paths:
+        if not p.exists():
+            continue
+        gate(p.resolve()==p,'PREFLIGHT_PATH')
+        row=json.loads(p.read_bytes())
+        gate(row['prior']==op,'PREFLIGHT_DRIFT')
+        if p.name!='preflight.json':
+            gate(p.name=='preflight-'+sha(encode(row))+'.json','PREFLIGHT_PIN')
+        if now()<datetime.fromisoformat(row['until']):
+            valid.append(row)
+    return max(valid,key=lambda x:datetime.fromisoformat(x['until'])) if valid else None
 
 
 class Session(b['Command']):
@@ -257,9 +280,8 @@ def execute(session,request,previous,op):
             session.recover(scope)
         return
     gate(now()+timedelta(minutes=30)<START,'INSUFFICIENT_WINDOW')
-    if (out/'preflight.json').exists():
-        pre=json.loads((out/'preflight.json').read_bytes())
-        gate(pre['prior']==op and now()<datetime.fromisoformat(pre['until']),'STALE_PREFLIGHT')
+    pre=fresh_preflight(out,op)
+    if pre is not None:
         before=pre['dns']
         session.connect()
     else:
@@ -270,7 +292,10 @@ def execute(session,request,previous,op):
         save(out/('read-approval-'+sha(encode(auth))+'.json'),auth)
         before=session.preflight()
         pre=dict(prior=op,dns=before,until=(now()+timedelta(minutes=15)).isoformat())
-        save(out/'preflight.json',pre)
+        path=out/'preflight.json'
+        if path.exists():
+            path=out/('preflight-'+sha(encode(pre))+'.json')
+        save(path,pre)
     gate(before in ('ENABLED','DISABLED'),'DNS_STATE')
     print('Verified open account. DNS API',before,'Previous DNS state',previous['dnsService'].get('value',{}).get('state'))
     money=costs()
@@ -286,7 +311,8 @@ def execute(session,request,previous,op):
         dnsService=DNS,dnsInverse='disable only owned enable, no dependents',queries={k:session.queries[k] for k in GAPS[2:]},
         troubleshootOnlyIfEnabled=tuples(session.plan),recovery='no link or unlink replay; stop on drift or pending work',
         noUpgrade=True,iamChanges=False,dispatch=False)
-    print('Confirm settled prior gross and current Free Trial evidence, no concurrent activity or dependencies.')
+    print('Confirm same active Free Trial/no upgrade, conservative cost bounds including lag, and no concurrent activity or dependencies.')
+    print('Budget alerts are not hard caps. Final lagged cost reconciliation remains pending.')
     print('One same-trial link, existing alert verification, nine missing reads, 12 current G4 checks only if available.')
     print('Temporary DNS API enable and guarded disable:',scope['temporaryDNS'],'No dependent disable.')
     print('Guarded unlink even on failure. Monitor gross, stop before USD 12. Reserve 3, ceiling 15. Ctrl-C to stop.')

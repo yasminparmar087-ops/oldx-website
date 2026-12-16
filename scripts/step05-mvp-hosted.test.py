@@ -10,6 +10,7 @@ class HostedTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,patch('signal.alarm'):
             s=object.__new__(h['Hosted'])
             s.out=Path(tmp)
+            s.ready=False  # real base Command instance attribute
             s.now=h['now']
             s.stop=s.now()+timedelta(minutes=10)
             s.recover_by=s.stop+timedelta(minutes=10)
@@ -50,7 +51,17 @@ class HostedTest(unittest.TestCase):
                 box.pop('volumeMounts',None)
                 box['startupProbe']['httpGet']['path']='/health'
                 s.plan['privateOff'][role]=spec
+            reader=copy.deepcopy(s.plan['privateOff']['reader'])
+            name=reader['metadata']['name']
+            reader['metadata'].update(uid=name,resourceVersion='v',generation=1)
+            reader['status']=dict(conditions=[dict(type='Ready',status='True')],observedGeneration=1,
+                latestReadyRevisionName='rev',latestCreatedRevisionName='rev',traffic=[dict(revisionName='rev',percent=100)])
+            services[name]=reader
+            s.resume_reader=name
             s.forward({})
+            self.assertFalse((s.out/'reader-create.intent').exists())
+            self.assertEqual(s.sessions[0].get.call_count,3)
+            self.assertTrue((s.out/'reader-pin.intent').exists())
             self.assertEqual(len(list(s.out.glob('*.off'))),4)
             s.recover(dict(temporaryDNS=False))
             self.assertFalse(state['billingEnabled'])

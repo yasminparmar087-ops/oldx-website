@@ -32,6 +32,37 @@ def retained(journal,op):
     return trial,pin
 
 
+def prior_reader(journal,op,plan,owner,account):
+    previous=journal/'hosted-7782498549'
+    pin='4f8a512818c304451a00f7140ff97b0287f97fedb8993ca14708281e4c1083c2'
+    receipt=bound(previous/('receipt-'+pin+'.json'),pin)
+    gate(receipt['prior']==op and receipt['off']==[] and receipt['billingOff'] is True
+         and receipt['candidate'] is False and receipt['hostedJourney'] is False,'PRIOR_OFF')
+    files=receipt['files']
+    def old(name):
+        return bound(previous/name,files[name])
+    auth=old('approval.json')
+    scope=old('OFF-'+auth['scope']+'.json')
+    gate(auth['scope'].startswith('64838667ae47ab56')
+         and auth['phrase']=='OFF '+auth['scope'][:16]
+         and sha(encode(scope))==auth['scope']
+         and scope['packet']==a['PACK'] and scope['owner']==owner and scope['account']==account
+         and scope['services']==plan['privateOff'] and scope['iam'] is False
+         and scope['candidate'] is False and scope['dispatch'] is False,'PRIOR_SCOPE')
+    gate(b['off'](old('unlinked.json')) and
+         {k for k in files if k.endswith('-create.intent')}=={'reader-create.intent'} and
+         {k for k in files if k.endswith('-create.response')}=={'reader-create.response'} and
+         not any(k.endswith('-pin.intent') for k in files),'PRIOR_EFFECTS')
+    intent=old('reader-create.intent')
+    spec=plan['privateOff']['reader']
+    gate(intent['url']==ROOT and intent['method']=='POST' and intent['body']==spec,'PRIOR_CREATE')
+    created=old('reader-create.response')
+    meta=created['metadata']
+    uid=meta['uid']
+    gate(meta['name']==spec['metadata']['name'] and isinstance(uid,str) and bool(uid),'PRIOR_UID')
+    return pin,uid
+
+
 def bound_raw(path,pin):
     data=path.read_bytes()
     gate(sha(data)==pin,'RAW_DRIFT')
@@ -122,7 +153,7 @@ class Hosted(x['Session']):
         gate(not self.policy(role).get('bindings'),'UNDO_VERIFY')
         save(self.out/(role+'.revoked'),dict(utc=now().isoformat()))
 
-    def ready(self,url,uid,revision=None):
+    def wait_ready(self,url,uid,revision=None):
         for _ in range(50):
             gate(now()+timedelta(seconds=30)<self.stop,'WINDOW')
             data=self.call(url)
@@ -141,18 +172,25 @@ class Hosted(x['Session']):
         name=spec['metadata']['name']
         gate(re.fullmatch('oldx-c2-(mediator|gateway|backend|kms-reader)-h2ah',name),'SERVICE')
         url=ROOT+'/'+name
-        with self.sessions[0].get(url,timeout=(5,15),allow_redirects=False) as r:
-            gate(r.status_code==404 and r.json()['error']['status']=='NOT_FOUND','COLLISION')
-        created=self.write(role+'-create',ROOT,'POST',spec)
-        uid=created['metadata']['uid']
-        live=self.ready(url,uid)
+        if role=='reader' and getattr(self,'resume_reader',None):
+            uid=self.resume_reader
+            print('Reader: reusing retained create UID; no second create.',flush=True)
+        else:
+            with self.sessions[0].get(url,timeout=(5,15),allow_redirects=False) as r:
+                gate(r.status_code==404 and r.json()['error']['status']=='NOT_FOUND','COLLISION')
+            created=self.write(role+'-create',ROOT,'POST',spec)
+            uid=created['metadata']['uid']
+        gate(isinstance(uid,str) and bool(uid),'CREATE_UID')
+        live=self.wait_ready(url,uid)
+        save(self.out/(role+'.prepin'),live)
         rev=validate(spec,live)
         gate(not self.policy(role).get('bindings'),'INVOKER_DRIFT')
         update=copy.deepcopy(spec)
         update['metadata']['resourceVersion']=live['metadata']['resourceVersion']
         update['spec']['traffic']=[dict(revisionName=rev,percent=100)]
         self.write(role+'-pin',url,'PUT',update)
-        pinned=self.ready(url,uid,rev)
+        pinned=self.wait_ready(url,uid,rev)
+        save(self.out/(role+'.pin-readback'),pinned)
         gate(validate(spec,pinned)==rev,'PIN_DRIFT')
         policy=self.policy(role)
         gate(not policy.get('bindings'),'INVOKER_DRIFT')
@@ -174,19 +212,22 @@ def main():
     gate(os.geteuid()==0 and sys.stdin.isatty() and sys.stdout.isatty(),'PRIVATE_TERMINAL')
     journal,job,plan,owner,request,_,op=x['prior'](Path.home())
     trial,pin=retained(journal,op)
-    out=journal/'hosted-7782498549'
+    previous_pin,reader_uid=prior_reader(journal,op,plan,owner,trial['account'])
+    out=journal/'hosted-resume-7782825219'
     out.mkdir(mode=0o700,exist_ok=True)
     gate(out.resolve()==out and out.stat().st_uid==0 and not out.stat().st_mode&0o077,'PRIVATE')
     lock=(out/'lock').open('a')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     s=Hosted(out,job,owner,plan)
+    s.resume_reader=reader_uid
     gate(trial['account']==s.account and trial['owner']==owner and trial['inversePin']==request['billingInverse'],'ACCOUNT')
     approval=out/'approval.json'
     if approval.exists():
         auth=json.loads(approval.read_bytes())
         scope=bound(out/('OFF-'+auth['scope']+'.json'),auth['scope'])
         gate(scope['packet']==a['PACK'] and scope['owner']==owner and scope['account']==s.account
-             and scope['runner']==sha(Path(__file__).read_bytes()),'RECOVERY_SCOPE')
+             and scope['runner']==sha(Path(__file__).read_bytes()) and scope['previousHosted']==previous_pin
+             and scope['readerUID']==reader_uid,'RECOVERY_SCOPE')
         if (out/'unlinked.json').exists() or not (out/'link.intent').exists():
             print('No replay. Preserve prior OFF journal.')
             return
@@ -195,13 +236,15 @@ def main():
         start=now()
         gate(start<x['START'],'HOSTED_WINDOW_CLOSED')
         scope=dict(packet=a['PACK'],calibration=pin,owner=owner,account=s.account,runner=sha(Path(__file__).read_bytes()),
+            previousHosted=previous_pin,readerUID=reader_uid,
             cost=trial['cost'],start=start.isoformat(),stop=(start+timedelta(minutes=40)).isoformat(),
             recoverBy=(start+timedelta(minutes=60)).isoformat(),services=plan['privateOff'],
             recovery='keep only disabled private rollback baselines, guarded unlink owned billing link',
             billingInverse=request['billingInverse'],iam=False,candidate=False,dispatch=False)
         print('Retained cost envelope',trial['cost'])
         print('Only if existing combined bounds still cover all lag, four OFF starts and recovery, same trial, no concurrent activity.')
-        print('One guarded link, verify alert, create four absent internal OFF services and pin traffic. Retain OFF and unlink even on failure.')
+        print('One guarded link, verify alert, verify/pin existing Reader UID, create only three absent internal OFF services.')
+        print('If Reader missing/replaced or another service occupied, stop; retain private OFF and unlink even on failure.')
         print('Stop on drift or projected USD 12. Ctrl-C for recovery. No IAM grant or candidate dispatch.')
         auth=x['approve'](out,'OFF',scope,min(x['START'],start+timedelta(minutes=5)))
         save(approval,auth)

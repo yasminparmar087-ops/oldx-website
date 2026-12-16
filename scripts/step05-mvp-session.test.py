@@ -15,6 +15,25 @@ class SessionTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'COST_LIMIT'):
             x['reconcile']('277.52','10','95','28302.04',['900','3','4','5'])
 
+    def test_simplified_cost_and_stale_preflight(self):
+        row=x['reconcile']('277.52','10','95','28302.04',['14'])
+        self.assertEqual(row['grossUpperINR'],'301.52')
+        with self.assertRaisesRegex(ValueError,'COST_LIMIT'):
+            x['reconcile']('277.52','100','95','28302.04',['900'])
+        with tempfile.TemporaryDirectory() as temp:
+            out=Path(temp)
+            stale=dict(prior='old',dns='DISABLED',until='2026-12-16T18:59:00+00:00')
+            fresh=dict(prior='old',dns='DISABLED',until='2026-12-16T19:15:00+00:00')
+            x['save'](out/'preflight.json',stale)
+            with patch.dict(x['fresh_preflight'].__globals__,now=lambda:datetime(2026,12,16,19,tzinfo=timezone.utc)):
+                self.assertIsNone(x['fresh_preflight'](out,'old'))
+                pin=x['sha'](x['encode'](fresh))
+                x['save'](out/('preflight-'+pin+'.json'),fresh)
+                self.assertEqual(x['fresh_preflight'](out,'old'),fresh)
+                self.assertEqual(json.loads((out/'preflight.json').read_bytes()),stale)
+                with self.assertRaisesRegex(ValueError,'PREFLIGHT_DRIFT'):
+                    x['fresh_preflight'](out,'different')
+
     def test_execution(self):
         for fail in (False,True):
             with self.subTest(fail=fail),tempfile.TemporaryDirectory() as temp:

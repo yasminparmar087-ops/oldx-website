@@ -8,6 +8,49 @@ x,a,b=f['x'],f['a'],f['b']
 gate,sha,encode,save,bound,now=[x[k] for k in ('gate','sha','encode','save','bound','now')]
 ROOT='https://asia-south1-run.googleapis.com/apis/serving.knative.dev/v1/namespaces/'+a['P']+'/services'
 ROLES=('reader','backend','gateway','mediator')
+NETWORK='oldx-c2-staging-private-vpc'
+SUBNET='oldx-c2-staging-asia-south1'
+ANNOTATION='run.googleapis.com/network-interfaces'
+FAILED_REV='oldx-c2-kms-reader-h2ah-00001-2fp'
+RESUME_PIN='6022c1f4826ff740cb0df2dc5984723a0c4e3a773739d9d7004699af606fb862'
+
+def canonical_network(value):
+    interfaces=json.loads(value)
+    gate(isinstance(interfaces,list) and len(interfaces)==1,'NETWORK_COUNT')
+    row=interfaces[0]
+    gate(set(row)=={'network','subnetwork'},'NETWORK_FIELDS')
+    def exact(v,suffix,short):
+        gate(v in (short,'projects/'+a['P']+'/'+suffix,'projects/'+a['N']+'/'+suffix),'NETWORK_SCOPE')
+        return 'projects/'+a['P']+'/'+suffix
+    return [dict(network=exact(row['network'],'global/networks/'+NETWORK,NETWORK),
+                 subnetwork=exact(row['subnetwork'],'regions/asia-south1/subnetworks/'+SUBNET,SUBNET))]
+
+def corrected(plan):
+    plan=copy.deepcopy(plan)
+    for spec in plan['privateOff'].values():
+        ann=spec['spec']['template']['metadata']['annotations']
+        gate(ann['run.googleapis.com/vpc-access-egress']=='all-traffic','EGRESS')
+        ann[ANNOTATION]=json.dumps(canonical_network(ann[ANNOTATION]),separators=(',',':'))
+    return plan
+
+def prior_failed_resume(journal,op,plan,owner,account,uid,previous):
+    folder=journal/'hosted-resume-7782825219'
+    receipt=bound(folder/('receipt-'+RESUME_PIN+'.json'),RESUME_PIN)
+    gate(receipt['prior']==op and receipt['off']==[] and receipt['billingOff'] is True
+         and receipt['candidate'] is False and receipt['hostedJourney'] is False,'RESUME_RECEIPT')
+    files=receipt['files']
+    def old(name):
+        return bound(folder/name,files[name])
+    auth=old('approval.json')
+    scope=old('OFF-'+auth['scope']+'.json')
+    gate(auth['scope'].startswith('25546f1cbc28b5d7') and auth['phrase']=='OFF '+auth['scope'][:16]
+         and scope['packet']==a['PACK'] and scope['owner']==owner and scope['account']==account
+         and scope['previousHosted']==previous and scope['readerUID']==uid
+         and scope['services']==plan['privateOff'] and not scope['iam']
+         and not scope['candidate'] and not scope['dispatch'],'RESUME_SCOPE')
+    gate(b['off'](old('unlinked.json')) and not any(
+         k.endswith(('-create.intent','-pin.intent','-grant.intent')) for k in files),'RESUME_EFFECTS')
+    return RESUME_PIN
 
 
 def retained(journal,op):
@@ -69,7 +112,7 @@ def bound_raw(path,pin):
     return data
 
 
-def validate(spec,live):
+def validate(spec,live,require_ready=True):
     meta=live['metadata']
     cfg=live['spec']['template']
     want=spec['spec']['template']
@@ -79,7 +122,7 @@ def validate(spec,live):
          and ann.get('run.googleapis.com/invoker-iam-disabled','false')=='false','PRIVATE')
     for key,v in want['metadata']['annotations'].items():
         actual=cfg['metadata']['annotations'][key]
-        gate(json.loads(actual)==json.loads(v) if key.endswith('network-interfaces') else actual==v,'NETWORK')
+        gate(canonical_network(actual)==canonical_network(v) if key==ANNOTATION else actual==v,'NETWORK')
     t=cfg['spec']
     gate(not t.get('volumes') and all(t[k]==want['spec'][k] for k in
          ('serviceAccountName','containerConcurrency','timeoutSeconds')),'ATTACHMENT')
@@ -89,6 +132,8 @@ def validate(spec,live):
          and not container.get('volumeMounts') and not container.get('envFrom')
          and container['ports'][0]['containerPort']==8080
          and container['startupProbe']['httpGet']['path']=='/health','OFF_DRIFT')
+    if not require_ready:
+        return
     status=live['status']
     rev=status['latestReadyRevisionName']
     gate(rev and status['latestCreatedRevisionName']==rev and str(status['observedGeneration'])==str(meta['generation'])
@@ -153,7 +198,7 @@ class Hosted(x['Session']):
         gate(not self.policy(role).get('bindings'),'UNDO_VERIFY')
         save(self.out/(role+'.revoked'),dict(utc=now().isoformat()))
 
-    def wait_ready(self,url,uid,revision=None):
+    def wait_ready(self,url,uid,revision=None,exclude_revision=None):
         for _ in range(50):
             gate(now()+timedelta(seconds=30)<self.stop,'WINDOW')
             data=self.call(url)
@@ -161,8 +206,14 @@ class Hosted(x['Session']):
             st=data.get('status',{})
             if str(st.get('observedGeneration'))==str(data['metadata']['generation']):
                 ready=next((v['status'] for v in st.get('conditions',[]) if v['type']=='Ready'),None)
-                gate(ready!='False','REVISION_FAILED')
-                if ready=='True' and (not revision or len(data['spec']['traffic'])==1 and data['spec']['traffic'][0].get('revisionName')==revision and not data['spec']['traffic'][0].get('latestRevision')):
+                if ready=='False':
+                    name=url.rsplit('/',1)[-1]
+                    save(self.out/(name+'.failed-readback'),data)
+                    for cond in st.get('conditions',[]):
+                        if cond.get('type')=='Ready':
+                            print('Revision failure:',cond.get('reason'),str(cond.get('message',''))[:1500],flush=True)
+                    raise ValueError('REVISION_FAILED')
+                if ready=='True' and (not exclude_revision or st.get('latestCreatedRevisionName')!=exclude_revision) and (not revision or len(data['spec']['traffic'])==1 and data['spec']['traffic'][0].get('revisionName')==revision and not data['spec']['traffic'][0].get('latestRevision')):
                     return data
             time.sleep(4)
         raise ValueError('PENDING_REVISION')
@@ -175,18 +226,35 @@ class Hosted(x['Session']):
         if role=='reader' and getattr(self,'resume_reader',None):
             uid=self.resume_reader
             print('Reader: reusing retained create UID; no second create.',flush=True)
+            before=self.call(url)
+            gate(before['metadata']['uid']==uid,'REPLACED')
+            validate(spec,before,require_ready=False)
+            st=before['status']
+            gate(st.get('latestCreatedRevisionName')==FAILED_REV and not st.get('latestReadyRevisionName')
+                 and any(c.get('type')=='Ready' and c.get('status')=='False'
+                         and 'Access to the subnetwork '+SUBNET+' is not allowed' in c.get('message','')
+                         for c in st.get('conditions',[])),'READER_STATE_DRIFT')
+            gate(not self.policy(role).get('bindings'),'INVOKER_DRIFT')
+            save(self.out/'reader.failed-before',before)
+            update=copy.deepcopy(spec)
+            update['metadata']['resourceVersion']=before['metadata']['resourceVersion']
+            # Force a distinct OFF revision, keeping the owned service and its identity.
+            revision_name=spec['metadata']['name']+'-netfix-01'
+            update['spec']['template']['metadata']['name']=revision_name
+            self.write('reader-network-fix',url,'PUT',update)
         else:
             with self.sessions[0].get(url,timeout=(5,15),allow_redirects=False) as r:
                 gate(r.status_code==404 and r.json()['error']['status']=='NOT_FOUND','COLLISION')
             created=self.write(role+'-create',ROOT,'POST',spec)
             uid=created['metadata']['uid']
         gate(isinstance(uid,str) and bool(uid),'CREATE_UID')
-        live=self.wait_ready(url,uid)
+        live=self.wait_ready(url,uid,exclude_revision=FAILED_REV if role=='reader' else None)
         save(self.out/(role+'.prepin'),live)
         rev=validate(spec,live)
         gate(not self.policy(role).get('bindings'),'INVOKER_DRIFT')
         update=copy.deepcopy(spec)
         update['metadata']['resourceVersion']=live['metadata']['resourceVersion']
+        update['spec']['template']['metadata']['name']=rev
         update['spec']['traffic']=[dict(revisionName=rev,percent=100)]
         self.write(role+'-pin',url,'PUT',update)
         pinned=self.wait_ready(url,uid,rev)
@@ -213,7 +281,9 @@ def main():
     journal,job,plan,owner,request,_,op=x['prior'](Path.home())
     trial,pin=retained(journal,op)
     previous_pin,reader_uid=prior_reader(journal,op,plan,owner,trial['account'])
-    out=journal/'hosted-resume-7782825219'
+    failed_pin=prior_failed_resume(journal,op,plan,owner,trial['account'],reader_uid,previous_pin)
+    plan=corrected(plan)
+    out=journal/'hosted-network-7783229890'
     out.mkdir(mode=0o700,exist_ok=True)
     gate(out.resolve()==out and out.stat().st_uid==0 and not out.stat().st_mode&0o077,'PRIVATE')
     lock=(out/'lock').open('a')
@@ -227,7 +297,8 @@ def main():
         scope=bound(out/('OFF-'+auth['scope']+'.json'),auth['scope'])
         gate(scope['packet']==a['PACK'] and scope['owner']==owner and scope['account']==s.account
              and scope['runner']==sha(Path(__file__).read_bytes()) and scope['previousHosted']==previous_pin
-             and scope['readerUID']==reader_uid,'RECOVERY_SCOPE')
+             and scope['readerUID']==reader_uid and scope['failedResume']==failed_pin
+             and scope['services']==plan['privateOff'],'RECOVERY_SCOPE')
         if (out/'unlinked.json').exists() or not (out/'link.intent').exists():
             print('No replay. Preserve prior OFF journal.')
             return
@@ -236,14 +307,14 @@ def main():
         start=now()
         gate(start<x['START'],'HOSTED_WINDOW_CLOSED')
         scope=dict(packet=a['PACK'],calibration=pin,owner=owner,account=s.account,runner=sha(Path(__file__).read_bytes()),
-            previousHosted=previous_pin,readerUID=reader_uid,
+            previousHosted=previous_pin,readerUID=reader_uid,failedResume=failed_pin,
             cost=trial['cost'],start=start.isoformat(),stop=(start+timedelta(minutes=40)).isoformat(),
             recoverBy=(start+timedelta(minutes=60)).isoformat(),services=plan['privateOff'],
             recovery='keep only disabled private rollback baselines, guarded unlink owned billing link',
             billingInverse=request['billingInverse'],iam=False,candidate=False,dispatch=False)
         print('Retained cost envelope',trial['cost'])
         print('Only if existing combined bounds still cover all lag, four OFF starts and recovery, same trial, no concurrent activity.')
-        print('One guarded link, verify alert, verify/pin existing Reader UID, create only three absent internal OFF services.')
+        print('One guarded link, verify alert, correct network names on existing failed Reader UID, then create only three absent internal OFF services if Reader Ready.')
         print('If Reader missing/replaced or another service occupied, stop; retain private OFF and unlink even on failure.')
         print('Stop on drift or projected USD 12. Ctrl-C for recovery. No IAM grant or candidate dispatch.')
         auth=x['approve'](out,'OFF',scope,min(x['START'],start+timedelta(minutes=5)))
@@ -268,7 +339,7 @@ def main():
         if s.sessions:
             for session in s.sessions:
                 session.close()
-        record=dict(scope='private OFF only',prior=op,files={p.name:sha(p.read_bytes()) for p in out.iterdir()
+        record=dict(scope='private OFF only',prior=op,failedResume=failed_pin,files={p.name:sha(p.read_bytes()) for p in out.iterdir()
                     if p.is_file() and not p.name.startswith('receipt-')},off=[r for r in ROLES if (out/(r+'.off')).exists()],
                     billingOff=(out/'unlinked.json').exists(),candidate=False,hostedJourney=False,g8='HOLD',step05='HOLD')
         pin=sha(encode(record))

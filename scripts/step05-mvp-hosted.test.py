@@ -54,11 +54,17 @@ class HostedTest(unittest.TestCase):
             reader=copy.deepcopy(s.plan['privateOff']['reader'])
             name=reader['metadata']['name']
             reader['metadata'].update(uid=name,resourceVersion='v',generation=1)
-            reader['status']=dict(conditions=[dict(type='Ready',status='True')],observedGeneration=1,
-                latestReadyRevisionName='rev',latestCreatedRevisionName='rev',traffic=[dict(revisionName='rev',percent=100)])
+            reader['status']=dict(conditions=[dict(type='Ready',status='False',message='Access to the subnetwork '+h['SUBNET']+' is not allowed.')],observedGeneration=1,
+                latestCreatedRevisionName=h['FAILED_REV'],traffic=[])
             services[name]=reader
             s.resume_reader=name
+            s.plan=h['corrected'](s.plan)
             s.forward({})
+            self.assertTrue((s.out/'reader-network-fix.intent').exists())
+            intent=json.loads((s.out/'reader-network-fix.intent').read_bytes())
+            ann=intent['body']['spec']['template']['metadata']['annotations']
+            self.assertEqual(json.loads(ann[h['ANNOTATION']])[0]['subnetwork'],
+                'projects/'+h['a']['P']+'/regions/asia-south1/subnetworks/'+h['SUBNET'])
             self.assertFalse((s.out/'reader-create.intent').exists())
             self.assertEqual(s.sessions[0].get.call_count,3)
             self.assertTrue((s.out/'reader-pin.intent').exists())

@@ -53,6 +53,34 @@ def prior_failed_resume(journal,op,plan,owner,account,uid,previous):
     return RESUME_PIN
 
 
+RATE_PIN='06e1cdaed3d0ed3311246f35099beed176a94e5f1e44b996659c9b3b804168c1'
+
+def prior_rate_stop(journal,op,plan,owner,account,uid,previous,failed):
+    folder=journal/'hosted-network-7783229890'
+    receipt=bound(folder/('receipt-'+RATE_PIN+'.json'),RATE_PIN)
+    gate(receipt['prior']==op and receipt['failedResume']==failed and receipt['off']==[]
+         and receipt['billingOff'] is True and receipt['candidate'] is False
+         and receipt['hostedJourney'] is False,'RATE_RECEIPT')
+    files=receipt['files']
+    def old(name):
+        return bound(folder/name,files[name])
+    auth=old('approval.json')
+    scope=old('OFF-'+auth['scope']+'.json')
+    gate(auth['scope'].startswith('3126fd26f4103e0a') and auth['phrase']=='OFF '+auth['scope'][:16]
+         and scope['packet']==a['PACK'] and scope['owner']==owner and scope['account']==account
+         and scope['previousHosted']==previous and scope['readerUID']==uid
+         and scope['failedResume']==failed and scope['services']==plan['privateOff']
+         and not scope['iam'] and not scope['candidate'] and not scope['dispatch'],'RATE_SCOPE')
+    gate(set(files)=={'OFF-'+auth['scope']+'.json','approval.json','link.intent','link.response',
+                     'link.verified','lock','unlink.intent','unlink.response','unlinked.json'}
+         and b['off'](old('unlinked.json')),'RATE_EFFECTS')
+    for name,pin in files.items():
+        gate(sha((folder/name).read_bytes())==pin,'RATE_FILE_DRIFT')
+    prior=journal/'hosted-resume-7782825219'
+    earlier=bound(prior/('receipt-'+failed+'.json'),failed)
+    alert=bound(prior/'alert.verified',earlier['files']['alert.verified'])
+    return alert
+
 def retained(journal,op):
     prev=journal/'session-7781233562'
     path,=prev.glob('closure-'+f['PIN']+'*.json')
@@ -265,8 +293,25 @@ class Hosted(x['Session']):
         save(self.out/(role+'.off'),dict(service=pinned,policy=policy,verifiedAt=now().isoformat()))
         print(role,'private OFF revision pinned. No hosted journey claim.',flush=True)
 
+    def precheck_recipients(self):
+        flags=b['verify_budget'](self.prior_alert,self.alert)
+        print('Checking existing budget recipient access before billing link.',flush=True)
+        super().recipients(*flags)
+        self.recipient_cache=(flags,time.monotonic())
+        save(self.out/'recipient-prelink.verified',dict(project=flags[0],default=flags[1],
+                verifiedAt=now().isoformat()))
+        print('Recipient check passed; no repeated recipient request in this session.',flush=True)
+
+    def recipients(self,project,default):
+        # Use only this session's fresh successful check; never ignore a 429.
+        flags,checked=getattr(self,'recipient_cache',(None,0))
+        gate(flags==(project,default) and 0<=time.monotonic()-checked<=180,'RECIPIENT_DRIFT_OR_STALE')
+
     def forward(self,scope):
         gate(b['off'](self.call(b['LINK'])) and now()<self.stop,'LINK_DRIFT')
+        self.precheck_recipients()
+        gate(now()<x['START'] and now()<self.stop,'HOSTED_WINDOW_CLOSED')
+        gate(b['off'](self.call(b['LINK'])),'LINK_DRIFT')
         self.write('link',b['LINK'],'PUT',dict(billingAccountName=self.account))
         save(self.out/'link.verified',self.wait_link(True))
         self.budget_read()
@@ -283,13 +328,15 @@ def main():
     previous_pin,reader_uid=prior_reader(journal,op,plan,owner,trial['account'])
     failed_pin=prior_failed_resume(journal,op,plan,owner,trial['account'],reader_uid,previous_pin)
     plan=corrected(plan)
-    out=journal/'hosted-network-7783229890'
+    prior_alert=prior_rate_stop(journal,op,plan,owner,trial['account'],reader_uid,previous_pin,failed_pin)
+    out=journal/'hosted-network-resume-7783379842'
     out.mkdir(mode=0o700,exist_ok=True)
     gate(out.resolve()==out and out.stat().st_uid==0 and not out.stat().st_mode&0o077,'PRIVATE')
     lock=(out/'lock').open('a')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     s=Hosted(out,job,owner,plan)
     s.resume_reader=reader_uid
+    s.prior_alert=prior_alert
     gate(trial['account']==s.account and trial['owner']==owner and trial['inversePin']==request['billingInverse'],'ACCOUNT')
     approval=out/'approval.json'
     if approval.exists():
@@ -298,6 +345,7 @@ def main():
         gate(scope['packet']==a['PACK'] and scope['owner']==owner and scope['account']==s.account
              and scope['runner']==sha(Path(__file__).read_bytes()) and scope['previousHosted']==previous_pin
              and scope['readerUID']==reader_uid and scope['failedResume']==failed_pin
+             and scope['rateStop']==RATE_PIN
              and scope['services']==plan['privateOff'],'RECOVERY_SCOPE')
         if (out/'unlinked.json').exists() or not (out/'link.intent').exists():
             print('No replay. Preserve prior OFF journal.')
@@ -307,14 +355,15 @@ def main():
         start=now()
         gate(start<x['START'],'HOSTED_WINDOW_CLOSED')
         scope=dict(packet=a['PACK'],calibration=pin,owner=owner,account=s.account,runner=sha(Path(__file__).read_bytes()),
-            previousHosted=previous_pin,readerUID=reader_uid,failedResume=failed_pin,
+            previousHosted=previous_pin,readerUID=reader_uid,failedResume=failed_pin,rateStop=RATE_PIN,
             cost=trial['cost'],start=start.isoformat(),stop=(start+timedelta(minutes=40)).isoformat(),
             recoverBy=(start+timedelta(minutes=60)).isoformat(),services=plan['privateOff'],
             recovery='keep only disabled private rollback baselines, guarded unlink owned billing link',
             billingInverse=request['billingInverse'],iam=False,candidate=False,dispatch=False)
         print('Retained cost envelope',trial['cost'])
         print('Only if existing combined bounds still cover all lag, four OFF starts and recovery, same trial, no concurrent activity.')
-        print('One guarded link, verify alert, correct network names on existing failed Reader UID, then create only three absent internal OFF services if Reader Ready.')
+        print('Verify recipient access while billing OFF. If 429, stop without link; no retry.')
+        print('One guarded link, verify current alert and matching recipient flags, correct existing failed Reader network; then create only three absent OFF services if Ready.')
         print('If Reader missing/replaced or another service occupied, stop; retain private OFF and unlink even on failure.')
         print('Stop on drift or projected USD 12. Ctrl-C for recovery. No IAM grant or candidate dispatch.')
         auth=x['approve'](out,'OFF',scope,min(x['START'],start+timedelta(minutes=5)))
@@ -339,7 +388,7 @@ def main():
         if s.sessions:
             for session in s.sessions:
                 session.close()
-        record=dict(scope='private OFF only',prior=op,failedResume=failed_pin,files={p.name:sha(p.read_bytes()) for p in out.iterdir()
+        record=dict(scope='private OFF only',prior=op,failedResume=failed_pin,rateStop=RATE_PIN,files={p.name:sha(p.read_bytes()) for p in out.iterdir()
                     if p.is_file() and not p.name.startswith('receipt-')},off=[r for r in ROLES if (out/(r+'.off')).exists()],
                     billingOff=(out/'unlinked.json').exists(),candidate=False,hostedJourney=False,g8='HOLD',step05='HOLD')
         pin=sha(encode(record))

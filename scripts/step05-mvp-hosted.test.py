@@ -43,6 +43,7 @@ class HostedTest(unittest.TestCase):
                 return services[url.split('/')[-1]]
             s.call=call
             s.budget_read=MagicMock()
+            s.precheck_recipients=MagicMock()
             for role in h['ROLES']:
                 spec=manifest['services'][role]['cloudRunServiceTemplate']
                 cfg=spec['spec']['template']['spec']
@@ -59,7 +60,9 @@ class HostedTest(unittest.TestCase):
             services[name]=reader
             s.resume_reader=name
             s.plan=h['corrected'](s.plan)
-            s.forward({})
+            with patch.dict(h['Hosted'].forward.__globals__['x'],START=s.stop):
+                s.forward({})
+            s.precheck_recipients.assert_called_once_with()
             self.assertTrue((s.out/'reader-network-fix.intent').exists())
             intent=json.loads((s.out/'reader-network-fix.intent').read_bytes())
             ann=intent['body']['spec']['template']['metadata']['annotations']
@@ -76,6 +79,34 @@ class HostedTest(unittest.TestCase):
             live['metadata']['annotations']['run.googleapis.com/ingress']='all'
             with self.assertRaises(ValueError):
                 h['validate'](s.plan['privateOff']['reader'],live)
+
+    def test_rate_stop_before_link(self):
+        s=object.__new__(h['Hosted'])
+        s.stop=h['now']()+timedelta(minutes=10)
+        s.call=MagicMock(return_value={'projectId':h['a']['P'],'billingEnabled':False})
+        s.precheck_recipients=MagicMock(side_effect=ValueError('CONTROL_HTTP_429'))
+        s.write=MagicMock()
+        with self.assertRaisesRegex(ValueError,'CONTROL_HTTP_429'):
+            s.forward({})
+        s.write.assert_not_called()
+        s.precheck_recipients.assert_called_once_with()
+
+    def test_fresh_recipient_cache(self):
+        s=object.__new__(h['Hosted'])
+        s.prior_alert={}
+        s.alert='test'
+        with tempfile.TemporaryDirectory() as tmp:
+            s.out=Path(tmp)
+            with patch.dict(h['b'],verify_budget=lambda *args:(True,False)),patch.object(h['x']['Session'],'recipients') as read:
+                s.precheck_recipients()
+                read.assert_called_once_with(True,False)
+                s.recipients(True,False)
+                with self.assertRaisesRegex(ValueError,'RECIPIENT_DRIFT_OR_STALE'):
+                    s.recipients(False,True)
+                s.recipient_cache=((True,False),h['time'].monotonic()-181)
+                with self.assertRaisesRegex(ValueError,'RECIPIENT_DRIFT_OR_STALE'):
+                    s.recipients(True,False)
+                read.assert_called_once_with(True,False)
 
     def test_policy(self):
         with self.assertRaises(ValueError):

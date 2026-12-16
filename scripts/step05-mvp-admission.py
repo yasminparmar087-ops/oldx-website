@@ -40,6 +40,13 @@ def receipts(folder,pins,operator):
              and row['expiry']==c['END'].isoformat() and row['executionAllowed'] is False
              and row['activationAllowed'] is False and not row['production'] and not row['product'],'RECEIPT')
         result[mode]=pin
+    # folder is <review root>/runtime-review-*/continuation-7778080473.
+    originals=[p for p in folder.parent.parent.glob('hosted-HOLD-*.json')
+               if p.is_file() and not p.is_symlink() and sha(p.read_bytes())==c['HOLD']]
+    gate(len(originals)==1 and plan['binding']['hold']==c['HOLD'],'ORIGINAL_HOLD')
+    hold=bound(originals[0],c['HOLD'])
+    gate(hold['target']==plan['target'] and hold['privateOff']==plan['privateOff']
+         and re.fullmatch('[0-9a-f]{64}',hold.get('inverseBilling','')),'ORIGINAL_SCOPE')
     return plan,result,hold['inverseBilling']
 
 

@@ -1,4 +1,4 @@
-"""One owner-gated, read-only G2 batch. No registry discovery or runtime authority."""
+"""One owner-gated, G2 batch with bounded billing recovery. No registry discovery or runtime authority."""
 import hashlib, io, json, os, pwd, re, shutil, signal, subprocess, sys, tarfile, tempfile
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
@@ -31,6 +31,7 @@ def load(name,pin):
     return scope
 
 
+command=load('mvp-g2-command','3a4c1a40fd10c8b1b155cde7311a8994688488edcb3fa4f44ec43a86c415cffa')
 recovery=load('mvp-g2-recovery','ceac6de5607b9d9234b2baaed2155b0193aba6730e01794e71590a241a81c789')
 g=load('mvp-g2','e526ac1fe255d4a3e90521b5f315ad10c313c759f65c6e47ddb38708979600cc')
 v=load('v2-verify-four-role-build','b6261a7924b49d1c5368ac95fbe66cbb043a11d0e25c2cfa68e8a316504773d3')
@@ -533,12 +534,16 @@ def approve(plan,out,batch):
     print('Read the plan privately before approving. Empty input stops with no Cloud access.')
     print('Conditional unique GETs',len(plan['allowed']),'maximum bytes',plan['bytes'],
           'DB SHA256',plan['db'],'expires',plan['expiry'])
-    print('Direct owner only. Billing status GET and conditional blob reads. Separate console relink decision only after explicit billing denial.')
+    print('Fresh scope only. Confirm no pending operations, verified same active Free Trial, exclusive control and safe unlink.')
+    print('One link on bajuto-step05-synth, enable only billingbudgets.googleapis.com there if disabled.')
+    print('Reuse or create only missing INR 1140 monthly project gross owner alert at 50/100%.')
+    print('Retain API and alert. Unlink this link on success or failure. Five-minute bootstrap limit.')
+    print('Review costs and evidence before consent:',plan['billing']['costUSD'])
     print('Confirm prior gross costs settled, gross forecast including transfer and pending below USD 12, USD 6/12 alerts, stop at 12, reserve 3, ceiling 15.')
     print('30 min execution, 10 min cleanup. Consent expires',plan['consentBefore'])
     print('Permission artifactregistry.repositories.downloadArtifacts on bajuto-step05-synth-images only.')
-    print('Approve only listed missing reads and offline child inventory, Syft and Grype. No runtime approval.')
-    phrase='RESUME G2 '+pin[:16]
+    print('Approve the billing packet, conditional reads and offline child inventory, Syft and Grype. No runtime approval.')
+    phrase='EXECUTE G2 '+pin[:16]
     check(input('Yasmin: type '+phrase+' or Enter to stop: ')==phrase,'NO_CONSENT')
     start=utc()
     check(start<datetime.fromisoformat(plan['consentBefore']),'CONSENT_EXPIRED')
@@ -567,8 +572,12 @@ def main(home,work):
     operator=packet['operator']
     check(len(images)==5 and report['source']==hold['archive'],'PROJECT')
     resume=root/('resume-g2-'+REPORT[:16]+'.claimed')
-    if resume.exists():
-        return recovery['recover_only'](globals(),root,resume,job,operator)
+    import fcntl
+    claim=root/('command-g2-'+REPORT[:16]+'.claimed')
+    lock=(root/'command-g2.lock').open('a')
+    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    if claim.exists():
+        return command['Command'](globals(),root,job,operator).recover_only(claim)
     contexts=source_files(job,hold)
     base=images['base']
     basekey=base['config']['digest']
@@ -603,17 +612,20 @@ def main(home,work):
     check(all(original.get(k)==op for k,op in allowed.items()),'PLAN_EXPANSION')
     total=sum(x['size'] for x in allowed.values())
     check(total<=22145375 and len(allowed)<=383,'DISCOVERY_BOUND')
+    batch=command['Command'](globals(),out,job,operator)
+    billing=batch.packet(resume,marker,original,first)
     plan=dict(report=REPORT,decision=g['DECISION'],hold=g['HOLD'],operator=operator,subjects=roles,
               allowed=allowed,bytes=total,db=tools.pin,status=tools.db,expiry=tools.until.isoformat(),
-              previousClaim=digest(marker),firstDenied=first,billing='status GET only, separate trial console decision',
+              previousClaim=digest(marker),firstDenied=first,billing=billing,
               stopUSD=12,reserveUSD=3,ceilingUSD=15,consentBefore=(utc()+timedelta(minutes=10)).isoformat(),
               classification=digest(out/'classification.json'),script=digest(Path(__file__).resolve()),
               scans='one Syft and one corrected-input Grype per uncovered child config only',
               permission='artifactregistry.repositories.downloadArtifacts',toolPins=g['PINS'])
-    batch=recovery['Batch'](globals(),out,job,operator)
     approve(plan,out,batch)
-    save(resume,dict(directory=out.name,approval=digest(out/'approval.json')))
+    save(claim,dict(directory=out.name,approval=digest(out/'approval.json')))
     try:
+        if allowed:
+            batch.bootstrap()
         acquire(out,images,blobs,diffs,inherited,operator,allowed,alternate,roles,batch,first)
     finally:
         try:

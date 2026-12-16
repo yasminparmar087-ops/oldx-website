@@ -31,6 +31,7 @@ def load(name,pin):
     return scope
 
 
+recovery=load('mvp-g2-recovery','ceac6de5607b9d9234b2baaed2155b0193aba6730e01794e71590a241a81c789')
 g=load('mvp-g2','e526ac1fe255d4a3e90521b5f315ad10c313c759f65c6e47ddb38708979600cc')
 v=load('v2-verify-four-role-build','b6261a7924b49d1c5368ac95fbe66cbb043a11d0e25c2cfa68e8a316504773d3')
 c=load('v2-collect-final-base',v['PINS']['step05-v2-collect-final-base.py'])
@@ -125,7 +126,7 @@ def remaining(images,blobs,diffs,configs_only=False):
     return ops
 
 
-def collect(report,images,out):
+def collect(report,images,out,classification):
     configs={m['config']['digest']:len(m['layers']) for m in images.values()}
     blobs={d['digest']:None for m in images.values() for d in [m['config'],*m['layers']]}
     diffs={}
@@ -148,15 +149,11 @@ def collect(report,images,out):
                 break
     classes=defaultdict(list)
     alternate={}
-    candidates=set(report['unclassified'])
-    for parent in map(Path,report['roots']):
-        if parent.is_dir() and parent.resolve()==parent:
-            for folder,dirs,files in os.walk(parent):
-                dirs[:]=[d for d in dirs if d not in ('.git','node_modules','credentials','gcloud')]
-                for name in files:
-                    if name.endswith(('.tar','.tar.gz','.tgz','.oci','.tar.xz','.tar.zst')) and re.search(
-                            'image|docker|archive|oci|gateway|reader|backend|mediator',name,re.I):
-                        candidates.add(str(Path(folder)/name))
+    # Use only the previous local classification. Rehydrate archives and exact blobs
+    # by content without repeating filesystem discovery or reading unrelated files.
+    retained=decode(classification.read_bytes())
+    candidates={name for kind in ('archive-reused','other-archive','blob')
+                for name in retained['classes'].get(kind,[])}
     for name in sorted(candidates):
         p=Path(name)
         if not p.is_file() or p.resolve()!=p or p==path:
@@ -236,6 +233,10 @@ def fetch(sessions,k,op):
                 data=r.raw.read(op['size']+1)
                 check(len(data)==op['size'] and 'sha256:'+sha(data)==k,'BLOB_MISMATCH')
                 return data
+            if r.status_code==403:
+                code=recovery['reason'](r.raw.read(65536)) if authenticated else 'STORAGE_REDIRECT_DENIED'
+                print('HTTP 403',code,flush=True)
+                raise PermissionError(code)
             check(hop<3 and r.status_code in (302,307),'REGISTRY_HTTP_'+str(r.status_code))
             dest=r.headers['Location']
             check(not re.search(r'[\x00-\x20\\]',dest),'REDIRECT')
@@ -333,7 +334,7 @@ class Tools:
             if not path.is_file() or path.resolve()!=path:
                 continue
             pin=digest(path)
-            if pin in seen:
+            if pin!=recovery['DB'] or pin in seen:
                 continue
             seen.add(pin)
             folder=dest/'6'
@@ -479,7 +480,7 @@ def reuse_layers(images,blobs,diffs,alternate):
                 diffs[did]=data
 
 
-def acquire(out,images,blobs,diffs,inherited,operator,allowed,alternate,roles=None):
+def acquire(out,images,blobs,diffs,inherited,operator,allowed,alternate,roles=None,batch=None,first=None):
     sessions=None
     cache=out/'blobs'
     cache.mkdir()
@@ -508,12 +509,13 @@ def acquire(out,images,blobs,diffs,inherited,operator,allowed,alternate,roles=No
             check(all(allowed.get(k)==op for k,op in ops.items()),'READ_SET_DRIFT')
             save(out/(phase+'.json'),ops)
             print(phase,len(ops),'GETs',sum(x['size'] for x in ops.values()),'bytes',flush=True)
-            for k,op in ops.items():
-                if not sessions:
+            for k in sorted(ops,key=lambda x:x!=first):
+                op=ops[k]
+                if not batch and not sessions:
                     sessions=sdk(operator)
                 check(k not in actual,'DUPLICATE_GET')
                 save(cache/(k[7:]+'.intent'),op)
-                data=fetch(sessions,k,op)
+                data=batch.fetch(k,op) if batch else fetch(sessions,k,op)
                 save(cache/k[7:],data)
                 blobs[k]=data
                 actual[k]=op
@@ -524,19 +526,19 @@ def acquire(out,images,blobs,diffs,inherited,operator,allowed,alternate,roles=No
         save(out/'completed-reads.json',actual)
 
 
-def approve(plan,out):
+def approve(plan,out,batch):
     pin=save(out/'plan.json',plan)
     print('Private plan',out/'plan.json',pin,flush=True)
     print('Config first. Exclude any layer subsequently matched by authenticated diffID.')
     print('Read the plan privately before approving. Empty input stops with no Cloud access.')
     print('Conditional unique GETs',len(plan['allowed']),'maximum bytes',plan['bytes'],
           'DB SHA256',plan['db'],'expires',plan['expiry'])
-    print('Verify DB import origin and plan. Direct owner only. No billing link or writes.')
-    print('Confirm prior gross costs settled, zero incremental cost, USD 6/12 alerts, stop at 12, reserve 3, ceiling 15.')
+    print('Direct owner only. Billing status GET and conditional blob reads. Separate console relink decision only after explicit billing denial.')
+    print('Confirm prior gross costs settled, gross forecast including transfer and pending below USD 12, USD 6/12 alerts, stop at 12, reserve 3, ceiling 15.')
     print('30 min execution, 10 min cleanup. Consent expires',plan['consentBefore'])
     print('Permission artifactregistry.repositories.downloadArtifacts on bajuto-step05-synth-images only.')
     print('Approve only listed missing reads and offline child inventory, Syft and Grype. No runtime approval.')
-    phrase='READ G2 '+pin[:16]
+    phrase='RESUME G2 '+pin[:16]
     check(input('Yasmin: type '+phrase+' or Enter to stop: ')==phrase,'NO_CONSENT')
     start=utc()
     check(start<datetime.fromisoformat(plan['consentBefore']),'CONSENT_EXPIRED')
@@ -544,6 +546,7 @@ def approve(plan,out):
     check(stop+timedelta(minutes=10)<min(END,datetime.fromisoformat(plan['expiry'])),'WINDOW')
     save(out/'approval.json',dict(plan=pin,utc=start.isoformat(),until=stop.isoformat(),
          recoveryBy=(stop+timedelta(minutes=10)).isoformat(),phrase=phrase))
+    batch.stop,batch.recover=stop,stop+timedelta(minutes=10)
     signal.alarm(1800)
 
 
@@ -563,6 +566,9 @@ def main(home,work):
     packet=g['bound'](job/'packet.json',hold['packet'])
     operator=packet['operator']
     check(len(images)==5 and report['source']==hold['archive'],'PROJECT')
+    resume=root/('resume-g2-'+REPORT[:16]+'.claimed')
+    if resume.exists():
+        return recovery['recover_only'](globals(),root,resume,job,operator)
     contexts=source_files(job,hold)
     base=images['base']
     basekey=base['config']['digest']
@@ -575,30 +581,47 @@ def main(home,work):
         group=report['groups'][images[ref]['config']['digest']]
         check(not group['sboms'] and not group['reports'] and not group.get('inventory'),'RETAINED_CHILD')
     marker=root/('runtime-g2-'+REPORT[:16]+'.claimed')
-    check(not marker.exists(),'ATTEMPT_RETAINED')
+    check(utc()+timedelta(minutes=40)<recovery['END'],'DB_EXPIRED')
     out=Path(tempfile.mkdtemp(dir=root,prefix='runtime-g2-'))
     print('Private evidence',out.name,flush=True)
-    blobs,diffs,inherited,alternate=collect(report,images,out)
+    completed={m['config']['digest']:None for m in images.values()}
+    original,first=recovery['reconcile'](globals(),marker,completed,roles,operator)
+    classification=root/decode(marker.read_bytes())['directory']/'classification.json'
+    blobs,diffs,inherited,alternate=collect(report,images,out,classification)
+    blobs.update({k:v for k,v in completed.items() if v is not None})
     basecfg=decode(blobs[basekey])
     check(basekey=='sha256:ae42088a109cae993713a5fe4f264a1433fbc83f6ddedb9e1ec37b5ffaba15df','BASE_PIN')
     basefiles,_=overlay['image_files'](Path(report['groups'][basekey]['archive']['path']),decode,c['safe_path'])
     c['reconcile'](basefiles,{k:('base',val) for k,val in basefiles.items()},basebom)
     check(shutil.disk_usage(work).free>2*1024*M,'SCRATCH_CAPACITY')
     tools=Tools(work,report)
+    tools.until=min(tools.until,recovery['END'])
+    check(tools.pin==recovery['DB'],'DB_DRIFT')
     allowed={k:op for k,op in remaining(images,blobs,diffs).items() if k not in inherited}
     check(all(report['uncached'].get(k,{}).get('size')==op['size'] and
               op['image'] in report['uncached'][k]['images'] for k,op in allowed.items()),'OUTSIDE_DISCOVERY')
+    check(all(original.get(k)==op for k,op in allowed.items()),'PLAN_EXPANSION')
     total=sum(x['size'] for x in allowed.values())
     check(total<=22145375 and len(allowed)<=383,'DISCOVERY_BOUND')
     plan=dict(report=REPORT,decision=g['DECISION'],hold=g['HOLD'],operator=operator,subjects=roles,
               allowed=allowed,bytes=total,db=tools.pin,status=tools.db,expiry=tools.until.isoformat(),
-              zeroIncrementalCost=True,consentBefore=(utc()+timedelta(minutes=10)).isoformat(),
+              previousClaim=digest(marker),firstDenied=first,billing='status GET only, separate trial console decision',
+              stopUSD=12,reserveUSD=3,ceilingUSD=15,consentBefore=(utc()+timedelta(minutes=10)).isoformat(),
               classification=digest(out/'classification.json'),script=digest(Path(__file__).resolve()),
               scans='one Syft and one corrected-input Grype per uncovered child config only',
               permission='artifactregistry.repositories.downloadArtifacts',toolPins=g['PINS'])
-    approve(plan,out)
-    save(marker,dict(directory=out.name,approval=digest(out/'approval.json')))
-    acquire(out,images,blobs,diffs,inherited,operator,allowed,alternate,roles)
+    batch=recovery['Batch'](globals(),out,job,operator)
+    approve(plan,out,batch)
+    save(resume,dict(directory=out.name,approval=digest(out/'approval.json')))
+    try:
+        acquire(out,images,blobs,diffs,inherited,operator,allowed,alternate,roles,batch,first)
+    finally:
+        try:
+            batch.cleanup()
+        finally:
+            if batch.sessions:
+                for session in batch.sessions:
+                    session.close()
     previous,groups,shared,done,failures={},{},{},{},{}
     findings(previous,prior,'historical',{})
     for ref,role in roles.items():
@@ -618,10 +641,11 @@ def main(home,work):
             findings(groups,done[key],role,previous)
         except (ValueError,KeyError,TypeError,OSError,tarfile.TarError) as exc:
             failures[role]=v['failure_label'](exc)
-    record=dict(plan=digest(out/'plan.json'),groups=groups,failures=failures,
+    record=dict(decision="HOLD" if failures else "PENDING_OWNER_REVIEW",db=tools.pin,expiry=tools.until.isoformat(),plan=digest(out/'plan.json'),groups=groups,failures=failures,
                 completed={role:digest(out/role/'verified.json') for role in roles.values()
                            if (out/role/'verified.json').exists()},
                 runtimeApproved=False,deploymentAllowed=False,activationAllowed=False)
+    check(utc()<tools.until,"DB_EXPIRED")
     result=save(out/'risk-review.json',record)
     print('G2 technical evidence',len(record['completed']),'/4','grouped findings',len(groups),
           'failures',failures,'risk-review SHA256',result,'RUNTIME HOLD')

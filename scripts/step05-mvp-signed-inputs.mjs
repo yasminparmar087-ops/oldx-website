@@ -22,9 +22,10 @@ function targetCheck(t){
   /^step05\/v2\/synthetic\/[a-f0-9]{32}\.webp$/.test(t.fixture),'TARGET');
 }
 export function declarationInput({target,sourceRevision,facts,policy,releaseDigest,signerPins,
- fixtureGeneration,managedPhotoId,startsAtMs,expiresAtMs}){
+ fixtureGeneration,managedPhotoId,declarationStartsAtMs,startsAtMs,expiresAtMs}){
  targetCheck(target);
- check(window(startsAtMs,expiresAtMs)&&/^[a-f0-9]{40}$/.test(sourceRevision)&&
+ check(window(startsAtMs,expiresAtMs)&&Number.isSafeInteger(declarationStartsAtMs)&&
+  declarationStartsAtMs<=startsAtMs&&startsAtMs-declarationStartsAtMs<=300000&&/^[a-f0-9]{40}$/.test(sourceRevision)&&
   hex(releaseDigest)&&policy?.activationAllowed===false&&policy?.maxSignAttempts===6&&
   policy.runId===target.run&&policy.startsAtMs===startsAtMs&&policy.expiresAtMs===expiresAtMs&&
   policy.keyPublicSpkiSha256===target.kmsSpki,'POLICY_SCOPE');
@@ -49,7 +50,7 @@ export function declarationInput({target,sourceRevision,facts,policy,releaseDige
   roles.every(r=>['config','trust'].every(k=>facts[r].attachments[k]===facts.backend.attachments[k])),'ROLE_DISTINCT');
  return {v:1,purpose:purpose+'declaration.v1',projectId:P,databaseId:'(default)',sourceRevision,
   policyDigest:sha(JSON.stringify(policy)),releaseDigest,lifecycleApprovalKeySha256:signerPins.lifecycle,
-  startsAtMs,expiresAtMs,network:{ingress:'internal',vpcEgress:'all-traffic',privateGoogleAccess:true,
+  startsAtMs:declarationStartsAtMs,expiresAtMs,network:{ingress:'internal',vpcEgress:'all-traffic',privateGoogleAccess:true,
    vpc:'projects/'+P+'/global/networks/oldx-c2-staging-private-vpc',
    subnet:'projects/'+P+'/regions/asia-south1/subnetworks/oldx-c2-staging-asia-south1'},
   roles:structuredClone(facts),activation:{bucket:P+'-step05-v2-'+N,object:target.activation,spkiSha256:signerPins.observation},
@@ -60,9 +61,9 @@ export function declarationInput({target,sourceRevision,facts,policy,releaseDige
 }
 // The caller must authenticate current provider readbacks independently;
 // a digest or object supplied to this builder is NOT proof of observation.
-export function observationInput(configuration,readbacks,observedAtMs){
- check(exact(readbacks,roles)&&Number.isSafeInteger(observedAtMs)&&
-  observedAtMs===configuration.startsAtMs&&window(configuration.startsAtMs,configuration.expiresAtMs),'OBSERVATION_WINDOW');
+export function observationInput(configuration,readbacks,observedAtMs,startsAtMs){
+ check(exact(readbacks,roles)&&Number.isSafeInteger(observedAtMs)&&window(startsAtMs,configuration.expiresAtMs)&&
+  configuration.startsAtMs<=observedAtMs&&observedAtMs<=startsAtMs&&startsAtMs-observedAtMs<=300000,'OBSERVATION_WINDOW');
  const records={};
  for(const role of roles){
   const f=configuration.roles[role],r=readbacks[role];
@@ -75,10 +76,10 @@ export function observationInput(configuration,readbacks,observedAtMs){
  }
  check(new Set(Object.values(records).map(r=>r.readbackSha256)).size===4,'OBSERVATION_RECEIPTS');
  return {v:1,purpose:purpose+'observation.v1',declarationSha256:hash(configuration),observedAtMs,
-  startsAtMs:configuration.startsAtMs,expiresAtMs:configuration.expiresAtMs,roles:records};
+  startsAtMs,expiresAtMs:configuration.expiresAtMs,roles:records};
 }
 export function lifecycleInput(configuration,observation,published){
- check(observation.declarationSha256===hash(configuration)&&observation.startsAtMs===configuration.startsAtMs&&
+ check(observation.declarationSha256===hash(configuration)&&observation.startsAtMs>=configuration.startsAtMs&&window(observation.startsAtMs,observation.expiresAtMs)&&
   observation.expiresAtMs===configuration.expiresAtMs&&exact(published,['bucket','object','generation','sha256'])&&
   published.bucket===configuration.activation.bucket&&published.object===configuration.activation.object&&
   gen(published.generation)&&hex(published.sha256),'ACTIVATION_READBACK');
@@ -86,5 +87,5 @@ export function lifecycleInput(configuration,observation,published){
   activation:structuredClone(published),policyDigest:configuration.policyDigest,releaseDigest:configuration.releaseDigest,
   runId:configuration.runId,sellerUid:'synthetic-c2-'+configuration.runId+'-seller',buyerUid:'synthetic-c2-'+configuration.runId+'-buyer',
   mediaSha256:configuration.media.sha256,maxProducts:1,maxPhotos:1,maxSignAttempts:6,maxStatusReads:24,maxRequests:20,
-  startsAtMs:configuration.startsAtMs,expiresAtMs:configuration.expiresAtMs};
+  startsAtMs:observation.startsAtMs,expiresAtMs:observation.expiresAtMs};
 }

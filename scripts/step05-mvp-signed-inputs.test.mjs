@@ -30,15 +30,16 @@ test('unsigned inputs match projected runtime signed claim validators, no cloud'
    attachments:Object.fromEntries((role==='backend'?['config','trust','cursor']:['config','trust']).map(k=>[k,'projects/'+project+'/secrets/oldx-step05-v2-'+k+'/versions/1']))}];
  }));
  const input={target,sourceRevision:'9'.repeat(40),facts,policy,releaseDigest:mod.sha('mock release'),
-  signerPins:{controller:pin(0),observation:pin(1),lifecycle:pin(2)},fixtureGeneration:'33',managedPhotoId:'d'.repeat(20),startsAtMs:now,expiresAtMs:end};
+  signerPins:{controller:pin(0),observation:pin(1),lifecycle:pin(2)},fixtureGeneration:'33',managedPhotoId:'d'.repeat(20),declarationStartsAtMs:now-120000,startsAtMs:now,expiresAtMs:end};
  const configuration=declarationInput(input);
  assert.throws(()=>declarationInput({...input,signerPins:{...input.signerPins,lifecycle:pin(0)}}),/SIGNER_SEPARATION/);
  const d=mod.createRehearsalDeclaration({enabled:true,configuration,envelope:env(configuration,0),controllerPublicKeyPem:pem(0),controllerSpkiSha256:pin(0),now:()=>now});
  assert.ok(d);
  const readbacks=Object.fromEntries(Object.entries(facts).map(([role,f])=>[role,{serviceUid:f.serviceUid,revision:f.revision,
   readbackSha256:mod.sha('mock-'+role),ingress:'internal',invokerIamDisabled:false,oldPercent:100,candidatePercent:0,oldRevision:f.revision.replace(/-p-[a-f0-9]+$/,'-off')}]));
- const observation=observationInput(configuration,readbacks,now);
- assert.throws(()=>observationInput(configuration,{...readbacks,reader:{...readbacks.reader,candidatePercent:1}},now),/OBSERVATION_DRIFT/);
+ const observation=observationInput(configuration,readbacks,now-30000,now);
+ assert.throws(()=>observationInput(configuration,readbacks,now-300001,now),/OBSERVATION_WINDOW/);
+ assert.throws(()=>observationInput(configuration,{...readbacks,reader:{...readbacks.reader,candidatePercent:1}},now-30000,now),/OBSERVATION_DRIFT/);
  const activation={claim:observation,envelope:env(observation,1),publicKeyPem:pem(1)},bytes=Buffer.from(JSON.stringify(activation));
  const lifecycle=lifecycleInput(configuration,observation,{bucket:configuration.activation.bucket,object:configuration.activation.object,generation:'44',sha256:mod.sha(bytes)});
  const proof=Buffer.from(JSON.stringify(env(lifecycle,2))).toString('base64url');

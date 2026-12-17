@@ -96,7 +96,8 @@ def endpoint(resource):
 def role_requirements():
     # A preexisting role with exactly these permissions may be reused.
     # Custom-role availability and support require current provider verification.
-    return {kind:dict(suggestedRole=PROJECT+'/roles/Step05Pilot'+kind,
+    return {kind:dict(suggestedRole=('roles/run.servicesInvoker' if kind=='Invoke'
+                                    else PROJECT+'/roles/Step05Pilot'+kind),
                        permissions=sorted(perms)) for kind,perms in ROLES.items()}
 
 def validate_roles(definitions):

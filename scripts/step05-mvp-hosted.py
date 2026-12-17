@@ -221,6 +221,100 @@ def completed_off(journal,op,plan,owner,account):
     return dict(receipt=COMPLETED_OFF_PIN,services=records,billingOffAtCompletion=True,
                 currentProviderStateVerified=False,executionAllowed=False)
 
+# Reusable Cloud Run v1 request/readback helpers, not an executable approval.
+# A tag is a routable endpoint even at zero traffic. Only a separately
+# authorized private rehearsal adapter may submit these requests.
+PILOT_TAG='oldx-step05-pilot'
+MOUNTS={'config':('runtime-config','/run/oldx/config','runtime.json'),
+        'trust':('controller-trust','/run/oldx/trust','controller-spki.sha256'),
+        'cursor':('backend-cursor','/run/oldx/cursor','cursor-key')}
+
+def candidate_request(plan,role,baseline,live,versions):
+    gate(role in ROLES and plan['target']['project']==a['P']
+         and plan['target']['number']==a['N'],'CANDIDATE_TARGET')
+    run=plan['target']['run']
+    gate(re.fullmatch(r'r[a-f0-9]{24}',run) is not None,'CANDIDATE_RUN')
+    spec=corrected(plan)['privateOff'][role]
+    rev=validate(spec,live)
+    meta=live['metadata']
+    gate(meta['uid']==baseline['uid'] and rev==baseline['revision']
+         and live['spec']['traffic']==[dict(revisionName=rev,percent=100)],'CANDIDATE_OFF_DRIFT')
+    required=['config','trust']+(['cursor'] if role=='backend' else [])
+    gate(set(versions)==set(required) and all(isinstance(v,str) and
+         re.fullmatch(r'[1-9][0-9]{0,18}',v) for v in versions.values()),'SECRET_VERSION')
+    result=copy.deepcopy(spec)
+    result['metadata']['resourceVersion']=meta['resourceVersion']
+    template=result['spec']['template']
+    name=meta['name']+'-p-'+run[1:]
+    gate(len(name)<=63 and name!=rev,'CANDIDATE_REVISION')
+    template['metadata']['name']=name
+    c,=template['spec']['containers']
+    gate(c['env']==[dict(name='OLDX_H2AH_ENABLED',value='false')]
+         and re.fullmatch(r'asia-south1-docker\.pkg\.dev/'+a['P']+'/'+a['P']+
+             r'-images/[a-z0-9-]+@sha256:[a-f0-9]{64}',c['image']) is not None
+         and template['spec']['serviceAccountName'].endswith('@'+a['P']+'.iam.gserviceaccount.com'),
+         'CANDIDATE_IMAGE_OR_IDENTITY')
+    c['env']=[dict(name=k,value=v) for k,v in (
+        ('OLDX_H2AH_ENABLED','true'),('OLDX_H2AH_PRIVATE_REHEARSAL','true'),
+        ('OLDX_FIREBASE_PROJECT_ID',a['P']),('OLDX_FIREBASE_ENV','staging'))]
+    c['volumeMounts']=[]
+    template['spec']['volumes']=[]
+    for key in required:
+        label,mount,file=MOUNTS[key]
+        c['volumeMounts'].append(dict(name=label,mountPath=mount))
+        template['spec']['volumes'].append(dict(name=label,secret=dict(
+            secretName='oldx-step05-v2-'+key,items=[dict(key=versions[key],path=file)])))
+    result['spec']['traffic']=[dict(revisionName=rev,percent=100),
+        dict(revisionName=name,percent=0,tag=PILOT_TAG)]
+    return result
+
+def traffic_facts(rows):
+    gate(isinstance(rows,list) and len(rows) in (1,2),'PILOT_TRAFFIC')
+    result=[]
+    for row in rows:
+        gate(not row.get('latestRevision') and isinstance(row.get('revisionName'),str),'PILOT_TRAFFIC')
+        result.append((row['revisionName'],row.get('percent',0),row.get('tag','')))
+    return sorted(result)
+
+def candidate_readback(request,live,uid):
+    meta=live['metadata']
+    gate(meta['uid']==uid and meta['name']==request['metadata']['name']
+         and meta.get('resourceVersion') and meta['annotations'].get('run.googleapis.com/ingress')=='internal'
+         and meta['annotations'].get('run.googleapis.com/invoker-iam-disabled','false')=='false','PILOT_PRIVATE')
+    want=request['spec']['template']
+    got=live['spec']['template']
+    rev=want['metadata']['name']
+    gate(got['metadata'].get('name')==rev,'PILOT_REVISION')
+    for k,v in want['metadata']['annotations'].items():
+        actual=got['metadata']['annotations'][k]
+        gate(canonical_network(actual)==canonical_network(v) if k==ANNOTATION else actual==v,'PILOT_NETWORK')
+    ws,gs=want['spec'],got['spec']
+    gate(all(gs.get(k)==ws[k] for k in ('serviceAccountName','containerConcurrency','timeoutSeconds'))
+         and gs.get('volumes')==ws['volumes'],'PILOT_ATTACHMENTS')
+    wc,=ws['containers']
+    gc,=gs['containers']
+    gate(all(gc.get(k)==wc[k] for k in ('image','command','args','env','volumeMounts','resources'))
+         and not gc.get('envFrom') and gc['ports'][0]['containerPort']==8080
+         and gc['startupProbe']['httpGet']['path']=='/health','PILOT_RUNTIME')
+    status=live['status']
+    gate(str(status.get('observedGeneration'))==str(meta['generation'])
+         and status.get('latestReadyRevisionName')==status.get('latestCreatedRevisionName')==rev
+         and any(c.get('type')=='Ready' and c.get('status')=='True' for c in status['conditions']),'PILOT_READY')
+    expected=traffic_facts(request['spec']['traffic'])
+    gate(traffic_facts(live['spec']['traffic'])==expected
+         and traffic_facts(status['traffic'])==expected,'PILOT_TRAFFIC')
+    return dict(serviceUid=uid,revision=rev,resourceVersion=meta['resourceVersion'],
+                serviceReady=True,productReadyVerified=False,dispatchAuthorized=False)
+
+def restore_traffic_request(request,live,uid):
+    # Preserve the current template and remove only the known pilot tag.
+    # Revision retirement and IAM/config cleanup remain separate G8 effects.
+    candidate_readback(request,live,uid)
+    result=copy.deepcopy(request)
+    result['metadata']['resourceVersion']=live['metadata']['resourceVersion']
+    result['spec']['traffic']=[copy.deepcopy(request['spec']['traffic'][0])]
+    return result
+
 def invokers(plan):
     byname={v['metadata']['name']:k for k,v in plan['privateOff'].items()}
     principals={plan['target']['uids'][role]:spec['spec']['template']['spec']['serviceAccountName']

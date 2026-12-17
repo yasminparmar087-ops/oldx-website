@@ -120,6 +120,53 @@ class HostedTest(unittest.TestCase):
                     s.recipients(True,False)
                 read.assert_called_once_with(True,False)
 
+    def test_candidate_requests_and_rollback(self):
+        role='backend'
+        manifest=json.loads((h['HERE'].parent/'deployment/four-role/manifest.json').read_bytes())
+        spec=copy.deepcopy(manifest['services'][role]['cloudRunServiceTemplate'])
+        cfg=spec['spec']['template']['spec']
+        cfg.pop('volumes',None)
+        c=cfg['containers'][0]
+        c.pop('volumeMounts',None)
+        c['startupProbe']['httpGet']['path']='/health'
+        project=h['a']['P']
+        cfg['serviceAccountName']='oldx-c2-product-backend@'+project+'.iam.gserviceaccount.com'
+        c['image']='asia-south1-docker.pkg.dev/'+project+'/'+project+'-images/oldx-c2-backend-h2ah@sha256:'+'a'*64
+        plan=dict(target=dict(project=project,number=h['a']['N'],run='r'+'b'*24),privateOff={role:spec})
+        live=copy.deepcopy(spec)
+        live['metadata'].update(uid='owned',resourceVersion='one',generation=1)
+        live['spec']['traffic']=[dict(revisionName='oldx-c2-backend-h2ah-off',percent=100)]
+        off=live['spec']['traffic'][0]['revisionName']
+        live['status']=dict(conditions=[dict(type='Ready',status='True')],observedGeneration=1,
+                            latestReadyRevisionName=off,latestCreatedRevisionName=off,traffic=copy.deepcopy(live['spec']['traffic']))
+        baseline=dict(uid='owned',revision=off)
+        versions=dict(config='1',trust='2',cursor='3')
+        request=h['candidate_request'](plan,role,baseline,live,versions)
+        self.assertEqual(request['spec']['traffic'][0],live['spec']['traffic'][0])
+        pilot=request['spec']['traffic'][1]
+        self.assertEqual((pilot['percent'],pilot['tag']),(0,h['PILOT_TAG']))
+        self.assertEqual(request['spec']['template']['spec']['volumes'][2]['secret']['items'][0]['key'],'3')
+        self.assertEqual(live['spec']['template']['spec']['containers'][0]['env'][0]['value'],'false')
+        with self.assertRaisesRegex(ValueError,'SECRET_VERSION'):
+            h['candidate_request'](plan,role,baseline,live,dict(versions,cursor='latest'))
+        with self.assertRaisesRegex(ValueError,'CANDIDATE_OFF_DRIFT'):
+            h['candidate_request'](plan,role,dict(baseline,uid='other'),live,versions)
+        actual=copy.deepcopy(request)
+        actual['metadata'].update(uid='owned',resourceVersion='two',generation=2)
+        actual['status']=dict(conditions=[dict(type='Ready',status='True')],observedGeneration=2,
+            latestReadyRevisionName=pilot['revisionName'],latestCreatedRevisionName=pilot['revisionName'],
+            traffic=copy.deepcopy(request['spec']['traffic']))
+        facts=h['candidate_readback'](request,actual,'owned')
+        self.assertFalse(facts['productReadyVerified'])
+        self.assertFalse(facts['dispatchAuthorized'])
+        restored=h['restore_traffic_request'](request,actual,'owned')
+        self.assertEqual(restored['metadata']['resourceVersion'],'two')
+        self.assertEqual(restored['spec']['traffic'],[dict(revisionName=off,percent=100)])
+        altered=copy.deepcopy(actual)
+        altered['status']['traffic'][1]['percent']=1
+        with self.assertRaisesRegex(ValueError,'PILOT_TRAFFIC'):
+            h['candidate_readback'](request,altered,'owned')
+
     def test_policy(self):
         with self.assertRaises(ValueError):
             h['restricted'](dict(etag='x',bindings=[{}]),['member'],'expiry')

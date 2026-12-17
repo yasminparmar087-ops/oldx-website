@@ -495,3 +495,112 @@ def retire_probe_job(session,previous,index,until):
     else:
         gate(current.get('uid')==live['uid'] and current.get('deleteTime'),'JOB_DELETE_UNVERIFIED')
     h['save'](session.out/('probe-%02d-retired'%index),dict(uid=live['uid'],deleted=True))
+
+
+def probe_cases(target,actor,mode):
+    """Exact expected results from the existing fixed probe modes."""
+    if mode=='off-health':
+        routes={'client':['mediator'],'mediator':['gateway','backend'],
+                'gateway':['backend','reader'],'backend':['reader'],'reader':['backend']}
+        return {(r,'OFF') for r in routes[actor]}
+    base={k:'projects/_/buckets/'+P+'-step05-'+suffix+'-'+N
+          for k,suffix in [('activation','v2'),('fixture','fixtures')]}
+    obj={k:base[k]+'/objects/'+target[k] for k in base}
+    if mode=='fixture-create':
+        return {('storage.objects.create',obj['fixture'],'OK')}
+    if mode=='activation-create':
+        return {('storage.objects.create',obj['activation'],'OK')}
+    if mode=='denied-create':
+        return {('storage.objects.create',obj['fixture']+'.denial-probe','PERMISSION_DENIED')}
+    gate(mode=='storage-read','PROBE_RESULT_MODE')
+    rows=set()
+    if actor in SERVICES:
+        rows.add(('storage.objects.get',obj['activation'],'OK'))
+    if actor=='backend':
+        rows.add(('storage.objects.get',obj['fixture'],'OK'))
+        for k in base:
+            rows.add(('storage.objects.get',obj[k]+'.sibling','PERMISSION_DENIED'))
+            rows.add(('storage.objects.list',base[k],'PERMISSION_DENIED'))
+    if actor=='gateway':
+        rows.add(('storage.objects.get',obj['fixture'],'PERMISSION_DENIED'))
+    if actor=='publisher':
+        rows.add(('storage.objects.get',obj['activation'],'PERMISSION_DENIED'))
+    return rows
+
+def probe_log_request(settled):
+    request=settled['request']
+    execution=execution_readback(request,settled['execution'])
+    job=job_name(request['name']).rsplit('/',1)[1]
+    name=execution['name'].rsplit('/',1)[1]
+    gate(re.fullmatch('[a-z0-9-]+',name) and name.startswith(job+'-'),'PROBE_LOG_NAME')
+    log='projects/'+P+'/logs/run.googleapis.com%2Fstdout'
+    filt=' AND '.join([
+        'resource.type="cloud_run_job"','resource.labels.project_id="'+P+'"',
+        'resource.labels.location="asia-south1"','resource.labels.job_name="'+job+'"',
+        'labels.execution_name="'+name+'"','labels.task_index="0"',
+        'labels.task_attempt="0"','logName="'+log+'"'])
+    return dict(resourceNames=[PROJECT],filter=filt,pageSize=20,orderBy='timestamp desc')
+
+def verify_probe_log(settled,response):
+    request=settled['request']
+    execution=execution_readback(request,settled['execution'])
+    gate(not response.get('nextPageToken') and len(response.get('entries',[]))==1,'PROBE_LOG_COVERAGE')
+    entry=response['entries'][0]
+    job=job_name(request['name']).rsplit('/',1)[1]
+    name=execution['name'].rsplit('/',1)[1]
+    labels=entry['labels']
+    gate(entry['resource']['type']=='cloud_run_job' and all(
+        entry['resource']['labels'].get(k)==v for k,v in
+        {'project_id':P,'location':'asia-south1','job_name':job}.items()) and
+        labels.get('execution_name')==name and labels.get('task_index')=='0' and
+        labels.get('task_attempt')=='0' and entry['logName']=='projects/'+P+'/logs/run.googleapis.com%2Fstdout'
+        and entry.get('insertId'),'PROBE_LOG_IDENTITY')
+    task=request['body']['template']['template']
+    payload=json.loads(task['containers'][0]['args'][-1])
+    actor,mode,target=payload['actor'],payload['mode'],payload['target']
+    gate(actor==request['actor'] and mode==request['mode'] and target['project']==P and target['number']==N,
+         'PROBE_RESULT_SCOPE')
+    gate(bool('jsonPayload' in entry)!=bool('textPayload' in entry),'PROBE_LOG_PAYLOAD')
+    result=entry['jsonPayload'] if 'jsonPayload' in entry else json.loads(entry['textPayload'])
+    gate(set(result)=={'actor','subject','mode','rows','writeProbesRun','journeyRun','independentObservationRequired'}
+         and result['actor']==actor and result['subject']==target['uids'][actor] and result['mode']==mode
+         and result['journeyRun'] is False and result['independentObservationRequired'] is True
+         and result['writeProbesRun']==(mode in ('fixture-create','activation-create','denied-create')),
+         'PROBE_RESULT_IDENTITY')
+    wanted=probe_cases(target,actor,mode)
+    gate(isinstance(result['rows'],list) and len(result['rows'])==len(wanted) and wanted,'PROBE_RESULT_COVERAGE')
+    for row in result['rows']:
+        gate(re.fullmatch('[a-f0-9]{64}',row['sha256']),'PROBE_RESULT_HASH')
+        if mode=='off-health':
+            key=(row['role'],row['state'])
+            gate(set(row)=={'role','http','sha256','state','productReady'} and
+                 row['http']==200 and row['productReady'] is False,'PROBE_HEALTH')
+        else:
+            key=(row['permission'],row['resource'],row['outcome'])
+            gate(row['http']==(200 if row['outcome']=='OK' else 403),'PROBE_HTTP')
+            keys={'permission','resource','outcome','http','sha256'}
+            if mode in ('fixture-create','activation-create','denied-create'):
+                keys.add('contentSha256')
+                gate(re.fullmatch('[a-f0-9]{64}',row['contentSha256']),'PROBE_CREATE_HASH')
+                if mode!='denied-create':
+                    keys.add('generation')
+                    gate(re.fullmatch('[1-9][0-9]{0,19}',row['generation']) and
+                         row['contentSha256']==payload['publication']['sha256'],'PROBE_PUBLICATION_RESULT')
+            gate(set(row)==keys,'PROBE_RESULT_FIELDS')
+        gate(key in wanted,'PROBE_UNEXPECTED_RESULT')
+        wanted.remove(key)
+    gate(not wanted,'PROBE_RESULT_COVERAGE')
+    return dict(execution=execution['name'],executionUid=execution['uid'],actor=actor,mode=mode,
+                logSha256=h['sha'](h['encode'](entry)),result=result,
+                probeResultsVerified=True,independentStateVerified=False,hostedJourneyVerified=False)
+
+def collect_probe_log(session,settled,index,until):
+    """One scoped Logging read; no replay of a Job on delayed logs."""
+    gate(type(index)==int and 0<=index<99 and now()+timedelta(seconds=20)<until,'PROBE_LOG_WINDOW')
+    label='probe-%02d-log'%index
+    gate(not (session.out/(label+'.json')).exists(),'PROBE_LOG_ALREADY_RECORDED')
+    response=session.call('https://logging.googleapis.com/v2/entries:list','POST',probe_log_request(settled))
+    receipt=verify_probe_log(settled,response)
+    h['save'](session.out/(label+'.json'),response)
+    h['save'](session.out/(label+'.verified'),receipt)
+    return receipt

@@ -207,7 +207,7 @@ class ProbeLifecycleTest(CandidateIamTest):
                             executionCount=old.get('executionCount',0))
                         result=copy.deepcopy(self.live)
                     elif method=='POST':
-                        ename=name+'/executions/e-'+str(len(self.writes))
+                        ename=name+'/executions/'+name.rsplit('/',1)[1]+'-e'+str(len(self.writes))
                         result=dict(name=ename,uid='execution-'+str(len(self.writes)),job=name,
                             taskCount=1,parallelism=1,completionTime='settled',succeededCount=1,
                             template=copy.deepcopy(self.live['template']['template']))
@@ -229,6 +229,33 @@ class ProbeLifecycleTest(CandidateIamTest):
             two=m['run_probe_job'](session,second,pin(second),1,end,one)
             self.assertEqual(two['job']['uid'],one['job']['uid'])
             self.assertEqual(session.writes,['POST','POST','PATCH','POST'])
+            ename=one['execution']['name'].rsplit('/',1)[1]
+            payload=json.loads(first['body']['template']['template']['containers'][0]['args'][-1])
+            output=dict(actor='client',subject=payload['target']['uids']['client'],mode='off-health',
+                        rows=[dict(role='mediator',http=200,sha256='a'*64,state='OFF',productReady=False)],
+                        writeProbesRun=False,journeyRun=False,independentObservationRequired=True)
+            entry=dict(resource=dict(type='cloud_run_job',labels=dict(project_id=P,location='asia-south1',
+                          job_name=name.rsplit('/',1)[1])),labels=dict(execution_name=ename,task_index='0',task_attempt='0'),
+                       logName='projects/'+P+'/logs/run.googleapis.com%2Fstdout',insertId='mock-log',jsonPayload=output)
+            logs=dict(entries=[entry])
+            receipt=m['verify_probe_log'](one,logs)
+            self.assertTrue(receipt['probeResultsVerified'])
+            self.assertFalse(receipt['independentStateVerified'])
+            self.assertFalse(receipt['hostedJourneyVerified'])
+            bad=copy.deepcopy(logs)
+            bad['entries'][0]['labels']['execution_name']='wrong-execution'
+            with self.assertRaisesRegex(ValueError,'PROBE_LOG_IDENTITY'):
+                m['verify_probe_log'](one,bad)
+            bad=copy.deepcopy(logs)
+            bad['entries'][0]['jsonPayload']['rows'][0]['role']='backend'
+            with self.assertRaisesRegex(ValueError,'PROBE_UNEXPECTED_RESULT'):
+                m['verify_probe_log'](one,bad)
+            with self.assertRaisesRegex(ValueError,'PROBE_LOG_COVERAGE'):
+                m['verify_probe_log'](one,dict(entries=[]))
+            with self.assertRaisesRegex(ValueError,'PROBE_LOG_COVERAGE'):
+                m['verify_probe_log'](one,dict(entries=[entry,entry]))
+            self.assertIn('labels.execution_name="'+ename+'"',m['probe_log_request'](one)['filter'])
+
             with self.assertRaisesRegex(ValueError,'JOB_COLLISION'):
                 m['run_probe_job'](session,first,pin(first),2,end)
             with self.assertRaisesRegex(ValueError,'JOB_TASK|JOB_RETIRE_DRIFT'):

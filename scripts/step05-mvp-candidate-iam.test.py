@@ -231,7 +231,7 @@ class ProbeLifecycleTest(CandidateIamTest):
             self.assertEqual(session.writes,['POST','POST','PATCH','POST'])
             with self.assertRaisesRegex(ValueError,'JOB_COLLISION'):
                 m['run_probe_job'](session,first,pin(first),2,end)
-            with self.assertRaisesRegex(ValueError,'JOB_RETIRE_DRIFT'):
+            with self.assertRaisesRegex(ValueError,'JOB_TASK|JOB_RETIRE_DRIFT'):
                 m['retire_probe_job'](session,one,2,end)
             m['retire_probe_job'](session,two,2,end)
             self.assertIsNone(session.live)

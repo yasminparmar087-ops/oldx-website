@@ -171,6 +171,56 @@ def validate(spec,live,require_ready=True):
     return rev
 
 
+# Historical success, not current provider authority. Keep the existing OFF
+# services as the rollback target for the separately authorized candidate runner.
+COMPLETED_OFF_PIN='cc827cd26c24aa9a26715c9dac54d1b7d3130d4df838695cb366e34ed26a428e'
+
+def off_baselines(plan,snapshots):
+    plan=corrected(plan)
+    gate(set(snapshots)==set(ROLES),'OFF_COVERAGE')
+    result={}
+    for role in ROLES:
+        row=snapshots[role]
+        live,policy=row['service'],row['policy']
+        rev=validate(plan['privateOff'][role],live)
+        routes=live['spec']['traffic']
+        gate(len(routes)==1 and routes[0].get('revisionName')==rev
+             and routes[0].get('percent')==100 and not routes[0].get('tag')
+             and not routes[0].get('latestRevision'),'OFF_PIN')
+        gate(policy.get('etag') and not policy.get('bindings'),'OFF_POLICY')
+        result[role]=dict(service=live,policy=policy,revision=rev,
+                          uid=live['metadata']['uid'],verifiedAt=row['verifiedAt'])
+    gate(len({v['uid'] for v in result.values()})==4,'OFF_UIDS')
+    return result
+
+def completed_off(journal,op,plan,owner,account):
+    # This loader deliberately performs no cloud I/O and cannot renew expiry.
+    folder=journal/'hosted-network-resume-7783379842'
+    receipt=bound(folder/('receipt-'+COMPLETED_OFF_PIN+'.json'),COMPLETED_OFF_PIN)
+    gate(receipt['prior']==op and receipt['failedResume']==RESUME_PIN
+         and receipt['rateStop']==RATE_PIN and receipt['off']==list(ROLES)
+         and receipt['billingOff'] is True and receipt['candidate'] is False
+         and receipt['hostedJourney'] is False and receipt['g8']=='HOLD'
+         and receipt['step05']=='HOLD','COMPLETED_OFF_SCOPE')
+    files=receipt['files']
+    def old(name):
+        return bound(folder/name,files[name])
+    auth=old('approval.json')
+    scope=old('OFF-'+auth['scope']+'.json')
+    gate(auth['scope'].startswith('5491a98deba93b2b')
+         and auth['phrase']=='OFF '+auth['scope'][:16]
+         and sha(encode(scope))==auth['scope']
+         and scope['packet']==a['PACK'] and scope['owner']==owner
+         and scope['account']==account and scope['rateStop']==RATE_PIN
+         and scope['services']==corrected(plan)['privateOff']
+         and scope['iam'] is False and scope['candidate'] is False
+         and scope['dispatch'] is False,'COMPLETED_OFF_APPROVAL')
+    gate(b['off'](old('unlinked.json')),'COMPLETED_OFF_BILLING')
+    records=off_baselines(plan,{role:old(role+'.off') for role in ROLES})
+    gate(records['reader']['uid']==scope['readerUID'],'COMPLETED_READER_UID')
+    return dict(receipt=COMPLETED_OFF_PIN,services=records,billingOffAtCompletion=True,
+                currentProviderStateVerified=False,executionAllowed=False)
+
 def invokers(plan):
     byname={v['metadata']['name']:k for k,v in plan['privateOff'].items()}
     principals={plan['target']['uids'][role]:spec['spec']['template']['spec']['serviceAccountName']

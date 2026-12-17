@@ -72,6 +72,18 @@ class HostedTest(unittest.TestCase):
             self.assertEqual(s.sessions[0].get.call_count,3)
             self.assertTrue((s.out/'reader-pin.intent').exists())
             self.assertEqual(len(list(s.out.glob('*.off'))),4)
+            snapshots={r:json.loads((s.out/(r+'.off')).read_bytes()) for r in h['ROLES']}
+            baselines=h['off_baselines'](s.plan,snapshots)
+            self.assertEqual(len(baselines),4)
+            self.assertEqual(baselines['reader']['uid'],name)
+            altered=copy.deepcopy(snapshots)
+            altered['reader']['service']['spec']['traffic'][0]['percent']=99
+            with self.assertRaisesRegex(ValueError,'OFF_PIN'):
+                h['off_baselines'](s.plan,altered)
+            altered=copy.deepcopy(snapshots)
+            altered['reader']['policy']['bindings']=[{'role':'roles/run.invoker','members':['allUsers']}]
+            with self.assertRaisesRegex(ValueError,'OFF_POLICY'):
+                h['off_baselines'](s.plan,altered)
             s.recover(dict(temporaryDNS=False))
             self.assertFalse(state['billingEnabled'])
             self.assertTrue((s.out/'unlinked.json').exists())

@@ -258,3 +258,70 @@ def restore_policies(session,changes,approved_sha,recover_by):
             unresolved.append(dict(resource=resource,reason=str(exc) if re.fullmatch(
                 '[A-Z_0-9]{2,64}',str(exc)) else type(exc).__name__))
     return unresolved
+
+
+def role_create_requests(support, existing):
+    """Prepare only missing definitions, based on current authenticated inventory.
+
+    support: permission -> explicit normalized provider custom-role support.
+    existing: suggested role name -> authenticated Role, or None for confirmed absence.
+    No calls here and no inference of absence from a denied read.
+    """
+    wanted=role_requirements()
+    gate(set(existing)=={x['suggestedRole'] for x in wanted.values()},'ROLE_INVENTORY')
+    result={}
+    for kind,row in wanted.items():
+        name=row['suggestedRole']
+        actual=existing[name]
+        if actual is not None:
+            gate(actual['name']==name and actual.get('deleted',False) is False
+                 and actual.get('stage') in ('GA','BETA')
+                 and sorted(actual['includedPermissions'])==row['permissions'],'IAM_ROLE_DRIFT')
+            continue
+        gate(kind!='Invoke' and all(support.get(p)=='SUPPORTED' for p in row['permissions']),
+             'CUSTOM_ROLE_SUPPORT')
+        rid=name.rsplit('/',1)[1]
+        result[kind]=dict(url='https://iam.googleapis.com/v1/'+PROJECT+'/roles',method='POST',
+            body=dict(roleId=rid,role=dict(title=rid,description='Bajuto isolated Step05 pilot',
+                includedPermissions=row['permissions'],stage='GA')))
+    return result
+
+def probe_job(plan,actor,mode,deadline,objects=None):
+    """Prepare a single actor-specific Job spec using an existing verified image.
+
+    Same Job ID may only be reused after its previous execution settles and
+    ownership/readback is verified. This helper does not create/run/patch Jobs.
+    """
+    required(plan)
+    gate(actor in ACTORS and mode in ('off-health','storage-read') and
+         (mode!='off-health' or actor!='publisher') and (mode!='storage-read' or actor!='client'),
+         'PROBE_ACTOR')
+    gate(deadline.tzinfo is not None and now()<deadline<=now()+timedelta(minutes=20),'PROBE_WINDOW')
+    if mode=='storage-read':
+        gate(isinstance(objects,dict) and set(objects)=={'activation','fixture'} and all(
+            set(v)=={'generation','sha256'} and re.fullmatch('[1-9][0-9]{0,19}',v['generation'])
+            and re.fullmatch('[a-f0-9]{64}',v['sha256']) for v in objects.values()),'PROBE_OBJECTS')
+    else:
+        gate(objects is None,'PROBE_OBJECTS')
+    spec=h['corrected'](plan)['privateOff']['reader']['spec']['template']
+    container,=spec['spec']['containers']
+    image=container['image']
+    gate(re.fullmatch(r'asia-south1-docker\.pkg\.dev/'+P+'/'+P+
+        r'-images/oldx-c2-kms-reader@sha256:[a-f0-9]{64}',image) is not None,'PROBE_IMAGE')
+    network=h['canonical_network'](spec['metadata']['annotations'][h['ANNOTATION']])[0]
+    gate(spec['metadata']['annotations']['run.googleapis.com/vpc-access-egress']=='all-traffic','PROBE_EGRESS')
+    source=Path(__file__).with_name('step05-mvp-private-probe.mjs').read_text()
+    script=source+"\ntry { console.log(JSON.stringify(await probe(JSON.parse(process.argv[1])))); } catch (e) { console.error('PROBE_HOLD '+(/^[A-Z_0-9]+$/.test(e.message)?e.message:'FAILED')); process.exitCode=1; }\n"
+    payload=dict(actor=actor,target=plan['target'],mode=mode,deadline=int(deadline.timestamp()*1000),objects=objects)
+    jobid='step05-probe-'+plan['target']['run']
+    parent=PROJECT+'/locations/asia-south1'
+    body=dict(labels={'step05-pilot':plan['target']['run']},
+        template=dict(taskCount=1,parallelism=1,template=dict(
+            serviceAccount=member(actor).split(':',1)[1],maxRetries=0,timeout='120s',
+            vpcAccess=dict(egress='ALL_TRAFFIC',networkInterfaces=[dict(network=network['network'],
+                subnetwork=network['subnetwork'])]),
+            containers=[dict(image=image,command=['/nodejs/bin/node'],
+                args=['--input-type=module','-e',script,'--',json.dumps(payload,separators=(',',':'))],
+                resources=dict(limits=dict(cpu='1',memory='512Mi')))])))
+    return dict(name=parent+'/jobs/'+jobid,createUrl='https://run.googleapis.com/v2/'+parent+'/jobs?jobId='+jobid,
+        body=body,actor=actor,mode=mode,probeSha256=h['sha'](source.encode()),executionAllowed=False)

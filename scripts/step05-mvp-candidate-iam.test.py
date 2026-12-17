@@ -130,5 +130,34 @@ class CandidateIamRunnerTest(CandidateIamTest):
             self.assertEqual(m['restore_policies'](session,changes,pin,end),
                 [dict(resource=resource,reason='IAM_WRITE_UNRESOLVED')])
 
+class ProbePreparationTest(CandidateIamTest):
+    def test_role_and_job_requests(self):
+        plan,_,defs,start,end=self.fixture()
+        rows=m['role_requirements']()
+        existing={v['suggestedRole']:None for v in rows.values()}
+        existing[rows['Invoke']['suggestedRole']]=defs['Invoke']
+        support={p:'SUPPORTED' for v in rows.values() for p in v['permissions']}
+        requests=m['role_create_requests'](support,existing)
+        self.assertEqual(len(requests),7)
+        self.assertNotIn('Invoke',requests)
+        support['storage.objects.get']='NOT_SUPPORTED'
+        with self.assertRaisesRegex(ValueError,'CUSTOM_ROLE_SUPPORT'):
+            m['role_create_requests'](support,existing)
+        manifest=__import__('json').loads((Path(__file__).resolve().parents[1]/'deployment/four-role/manifest.json').read_bytes())
+        spec=copy.deepcopy(manifest['services']['reader']['cloudRunServiceTemplate'])
+        spec['spec']['template']['spec']['containers'][0]['image']='asia-south1-docker.pkg.dev/'+P+'/'+P+'-images/oldx-c2-kms-reader@sha256:'+'a'*64
+        plan['privateOff']={'reader':spec}
+        job=m['probe_job'](plan,'client','off-health',m['now']()+timedelta(minutes=5))
+        task=job['body']['template']['template']
+        self.assertEqual(task['serviceAccount'],m['member']('client').split(':')[1])
+        self.assertEqual(task['maxRetries'],0)
+        self.assertEqual(task['vpcAccess']['egress'],'ALL_TRAFFIC')
+        self.assertFalse(job['executionAllowed'])
+        self.assertEqual(len(task['containers']),1)
+        with self.assertRaisesRegex(ValueError,'PROBE_ACTOR'):
+            m['probe_job'](plan,'client','storage-read',m['now']()+timedelta(minutes=5))
+        with self.assertRaisesRegex(ValueError,'PROBE_WINDOW'):
+            m['probe_job'](plan,'client','off-health',m['now']()-timedelta(seconds=1))
+
 if __name__=='__main__':
     unittest.main()

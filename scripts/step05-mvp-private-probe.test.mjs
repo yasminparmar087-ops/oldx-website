@@ -57,3 +57,35 @@ test('backend read probes are GET-only, reject 404 as proof',async()=>{
  assert.equal(out.writeProbesRun,false);
  await assert.rejects(probe(input,transport('backend','storage-read',404).fetch,()=>now),/STORAGE_NOT_DENIED/);
 });
+
+test('exact synthetic create modes use generation-zero and reject ambiguous denial',async()=>{
+ const actorTarget={...target,uids:{...target.uids,publisher:uid}};
+ const bytes=Buffer.from(JSON.stringify({claim:{purpose:'oldx.h2ah.private-rehearsal.observation.v1'},envelope:{signature:'mock'},publicKeyPem:'mock'}));
+ const publication={base64:bytes.toString('base64'),sha256:digest(bytes)};
+ let posts=0;
+ const fake=(actor,status)=>async(url,opt)=>{
+  const u=new URL(url),principal=(actor==='publisher'?'oldx-step05-v2-publisher':'oldx-step05-v2-client')+'@'+project+'.iam.gserviceaccount.com';
+  const metadata=b=>new Response(b,{headers:{'Metadata-Flavor':'Google'}});
+  if(u.hostname==='metadata.google.internal'){
+   assert.equal(opt.method,'GET');
+   if(u.pathname.endsWith('/email'))return metadata(principal);
+   if(u.pathname.endsWith('/identity'))return metadata('a.'+Buffer.from(JSON.stringify({sub:uid,email:principal,aud:u.searchParams.get('audience'),iss:'https://accounts.google.com',exp:Math.floor(now/1000)+60})).toString('base64url')+'.b');
+   if(u.pathname.endsWith('/token'))return metadata(JSON.stringify({access_token:'mock-access-token-value'}));
+  }
+  posts++;assert.equal(opt.method,'POST');assert.equal(u.hostname,'storage.googleapis.com');assert.equal(u.searchParams.get('ifGenerationMatch'),'0');
+  assert.equal(u.searchParams.get('uploadType'),'media');
+  const name=actor==='publisher'?target.activation:target.fixture+'.denial-probe';
+  const bucket=project+'-step05-'+(actor==='publisher'?'v2':'fixtures')+'-'+number;
+  assert.equal(u.searchParams.get('name'),name);assert.equal(u.pathname,'/upload/storage/v1/b/'+bucket+'/o');
+  if(status===200)return Response.json({bucket,name,generation:'42',size:String(opt.body.length),contentType:opt.headers['Content-Type']});
+  return Response.json({error:{code:status,status:status===403?'PERMISSION_DENIED':'NOT_FOUND'}},{status});
+ };
+ const input={actor:'publisher',target:actorTarget,mode:'activation-create',deadline:now+60000,publication};
+ const result=await probe(input,fake('publisher',200),()=>now);
+ assert.equal(result.rows[0].generation,'42');assert.equal(result.writeProbesRun,true);
+ const denial={actor:'client',target:actorTarget,mode:'denied-create',deadline:now+60000};
+ assert.equal((await probe(denial,fake('client',403),()=>now)).rows[0].outcome,'PERMISSION_DENIED');
+ await assert.rejects(probe(denial,fake('client',404),()=>now),/STORAGE_CREATE_NOT_DENIED/);
+ await assert.rejects(probe({...input,actor:'client'},fake('client',200),()=>now),/ACTOR_MODE/);
+ assert.equal(posts,3);
+});

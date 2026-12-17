@@ -286,16 +286,17 @@ def role_create_requests(support, existing):
                 includedPermissions=row['permissions'],stage='GA')))
     return result
 
-def probe_job(plan,actor,mode,deadline,objects=None):
+def probe_job(plan,actor,mode,deadline,objects=None,publication=None):
     """Prepare a single actor-specific Job spec using an existing verified image.
 
     Same Job ID may only be reused after its previous execution settles and
     ownership/readback is verified. This helper does not create/run/patch Jobs.
     """
     required(plan)
-    gate(actor in ACTORS and mode in ('off-health','storage-read') and
-         (mode!='off-health' or actor!='publisher') and (mode!='storage-read' or actor!='client'),
-         'PROBE_ACTOR')
+    gate(actor in ACTORS and ((mode=='off-health' and actor!='publisher') or
+         (mode=='storage-read' and actor!='client') or
+         (mode in ('fixture-create','activation-create') and actor=='publisher') or
+         (mode=='denied-create' and actor=='client')), 'PROBE_ACTOR')
     gate(deadline.tzinfo is not None and now()<deadline<=now()+timedelta(minutes=20),'PROBE_WINDOW')
     if mode=='storage-read':
         gate(isinstance(objects,dict) and set(objects)=={'activation','fixture'} and all(
@@ -303,6 +304,18 @@ def probe_job(plan,actor,mode,deadline,objects=None):
             and re.fullmatch('[a-f0-9]{64}',v['sha256']) for v in objects.values()),'PROBE_OBJECTS')
     else:
         gate(objects is None,'PROBE_OBJECTS')
+    if mode in ('fixture-create','activation-create'):
+        import base64
+        gate(isinstance(publication,dict) and set(publication)=={'base64','sha256'} and
+             isinstance(publication['base64'],str) and len(publication['base64'])<=43692 and
+             re.fullmatch('[a-f0-9]{64}',publication['sha256']),'PROBE_PUBLICATION')
+        raw=base64.b64decode(publication['base64'],validate=True)
+        gate(0<len(raw)<=32768 and base64.b64encode(raw).decode()==publication['base64'] and
+             h['sha'](raw)==publication['sha256'],'PROBE_PUBLICATION_BYTES')
+        if mode=='fixture-create':
+            gate(publication['sha256']=='22c3689729df208a89f4f7a2a845a8529578b3aba4f4ebda1bc3c9b95088e67c','FIXTURE_PIN')
+    else:
+        gate(publication is None,'PROBE_PUBLICATION')
     spec=h['corrected'](plan)['privateOff']['reader']['spec']['template']
     container,=spec['spec']['containers']
     image=container['image']
@@ -312,7 +325,7 @@ def probe_job(plan,actor,mode,deadline,objects=None):
     gate(spec['metadata']['annotations']['run.googleapis.com/vpc-access-egress']=='all-traffic','PROBE_EGRESS')
     source=Path(__file__).with_name('step05-mvp-private-probe.mjs').read_text()
     script=source+"\ntry { console.log(JSON.stringify(await probe(JSON.parse(process.argv[1])))); } catch (e) { console.error('PROBE_HOLD '+(/^[A-Z_0-9]+$/.test(e.message)?e.message:'FAILED')); process.exitCode=1; }\n"
-    payload=dict(actor=actor,target=plan['target'],mode=mode,deadline=int(deadline.timestamp()*1000),objects=objects)
+    payload=dict(actor=actor,target=plan['target'],mode=mode,deadline=int(deadline.timestamp()*1000),objects=objects,publication=publication)
     jobid='step05-probe-'+plan['target']['run']
     parent=PROJECT+'/locations/asia-south1'
     body=dict(labels={'step05-pilot':plan['target']['run']},

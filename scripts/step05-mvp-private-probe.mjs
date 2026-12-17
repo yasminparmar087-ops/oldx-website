@@ -1,4 +1,4 @@
-// Fixed, read-only private Job probe. No write probes, signing or activation.
+// Fixed private Job probe. Exact synthetic create probes only; no signing or dispatch.
 // Run only as the reviewed workload identity; the enclosing runner must
 // independently bind Job execution, provider observations and current consent.
 import {createHash} from 'node:crypto';
@@ -22,18 +22,22 @@ async function bounded(r,limit=1048576){
  return Buffer.concat(chunks);
 }
 export async function probe(input,transport=fetch,clock=Date.now){
- const {actor,target,objects,mode,deadline}=input;
+ const {actor,target,objects,mode,deadline,publication}=input;
+ const writes=['fixture-create','activation-create','denied-create'];
  check(Object.hasOwn(names,actor)&&target.project===P&&target.number===N&&
   /^[1-9][0-9]{20}$/.test(target.uids[actor])&&
   /^r[a-f0-9]{24}$/.test(target.run)&&
   /^step05\/activation\/[a-f0-9]{32}\.json$/.test(target.activation)&&
   /^step05\/v2\/synthetic\/[a-f0-9]{32}\.webp$/.test(target.fixture)&&
-  ['off-health','storage-read'].includes(mode)&&Number.isSafeInteger(deadline)&&
+  ['off-health','storage-read',...writes].includes(mode)&&Number.isSafeInteger(deadline)&&
   clock()<deadline&&deadline-clock()<=1200000,'SCOPE');
+ check((mode==='off-health'&&actor!=='publisher'||mode==='storage-read'&&actor!=='client'||
+  ['fixture-create','activation-create'].includes(mode)&&actor==='publisher'||mode==='denied-create'&&actor==='client')&&
+  (writes.includes(mode)?objects==null:publication==null),'ACTOR_MODE');
  const principal=names[actor]+'@'+P+'.iam.gserviceaccount.com';
- const request=async(url,headers={})=>{
+ const request=async(url,headers={},body)=>{
   check(clock()+1000<deadline,'EXPIRED');
-  const r=await transport(url,{method:'GET',headers,redirect:'error',cache:'no-store',
+  const r=await transport(url,{method:body===undefined?'GET':'POST',headers,...(body===undefined?{}:{body}),redirect:'error',cache:'no-store',
    signal:AbortSignal.timeout(Math.min(10000,deadline-clock()))});
   check(!r.redirected&&(!r.url||r.url===url),'REDIRECT');
   return r;
@@ -64,6 +68,35 @@ export async function probe(input,transport=fetch,clock=Date.now){
    check(body.ok===true&&body.role===role&&body.state==='OFF'&&body.productReady===false,'HEALTH_STATE');
    rows.push({role,http:r.status,sha256:sha(raw),state:'OFF',productReady:false});
   }
+ }else if(writes.includes(mode)){
+  const denied=mode==='denied-create',kind=mode==='activation-create'?'activation':'fixture';
+  const name=target[kind]+(denied?'.denial-probe':'');
+  const bucket=P+'-step05-'+(kind==='activation'?'v2':'fixtures')+'-'+N;
+  let raw,expected;
+  if(denied){check(publication==null,'DENIAL_PAYLOAD');raw=Buffer.from('isolated synthetic denial probe');expected=sha(raw);}
+  else{
+   check(publication&&Object.keys(publication).sort().join(',')==='base64,sha256'&&
+    typeof publication.base64==='string'&&publication.base64.length<=43692&&/^[a-f0-9]{64}$/.test(publication.sha256),'PUBLICATION');
+   raw=Buffer.from(publication.base64,'base64');expected=publication.sha256;
+   check(raw.length>0&&raw.length<=32768&&raw.toString('base64')===publication.base64&&sha(raw)===expected,'PUBLICATION_BYTES');
+   if(kind==='fixture')check(expected==='22c3689729df208a89f4f7a2a845a8529578b3aba4f4ebda1bc3c9b95088e67c','FIXTURE_PIN');
+   else{const value=JSON.parse(raw);check(value?.claim?.purpose==='oldx.h2ah.private-rehearsal.observation.v1'&&
+    typeof value?.envelope?.signature==='string'&&typeof value?.publicKeyPem==='string','ACTIVATION_SHAPE');}
+  }
+  await identity('urn:oldx:step05:probe:'+target.run);
+  const access=JSON.parse(await meta('token')).access_token;
+  check(typeof access==='string'&&access.length>10&&access.length<8192,'ACCESS_TOKEN');
+  const type=denied?'application/octet-stream':kind==='activation'?'application/json':'image/webp';
+  const url='https://storage.googleapis.com/upload/storage/v1/b/'+bucket+'/o?uploadType=media&name='+encodeURIComponent(name)+'&ifGenerationMatch=0';
+  // No retry. External controller journals intent before starting the Job.
+  const r=await request(url,{Authorization:'Bearer '+access,'Content-Type':type},raw);
+  const response=await bounded(r,32768),value=JSON.parse(response);
+  if(denied){const e=value.error;check(r.status===403&&e?.code===403&&(e.status==='PERMISSION_DENIED'||
+   e.errors?.some(x=>x.reason==='forbidden'||x.reason==='insufficientPermissions')),'STORAGE_CREATE_NOT_DENIED');}
+  else check(r.status===200&&value.bucket===bucket&&value.name===name&&/^[1-9][0-9]{0,19}$/.test(value.generation)&&
+   value.size===String(raw.length)&&value.contentType===type,'CREATE_READBACK');
+  rows.push({permission:'storage.objects.create',resource:'projects/_/buckets/'+bucket+'/objects/'+name,http:r.status,
+   sha256:sha(response),contentSha256:expected,outcome:denied?'PERMISSION_DENIED':'OK',...(denied?{}:{generation:value.generation})});
  }else{
   check(objects&&['activation','fixture'].every(k=>/^[1-9][0-9]{0,19}$/.test(objects[k]?.generation)&&
    /^[a-f0-9]{64}$/.test(objects[k]?.sha256)),'OBJECT_PINS');
@@ -101,6 +134,6 @@ export async function probe(input,transport=fetch,clock=Date.now){
     http:r.status,sha256:sha(raw),outcome:c.positive?'OK':'PERMISSION_DENIED'});
   }
  }
- return {actor,subject:target.uids[actor],mode,rows,writeProbesRun:false,journeyRun:false,
+ return {actor,subject:target.uids[actor],mode,rows,writeProbesRun:writes.includes(mode),journeyRun:false,
   independentObservationRequired:true};
 }

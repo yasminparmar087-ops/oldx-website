@@ -173,3 +173,87 @@ def inverse(change,postimage,current):
     before['version']=3
     before.setdefault('bindings',[])
     return before if change['api']['writeMethod']=='PUT' else {'policy':before}
+
+
+# Integration helpers for a future consent-bound candidate runner.
+# No standalone CLI; the caller must bind the compiled changes, current
+# effective-access review, role definitions and recovery scope to fresh consent.
+def policy_read(session,change):
+    api=change['api']
+    return session.call(api['read'],api['readMethod'],api['readBody'])
+
+def same_policy(a,b):
+    return a.get('etag')==b.get('etag') and bool(a.get('etag')) and normalized(a)==normalized(b)
+
+def restored_policy(before,after):
+    # IAM may omit version or report v1 when no conditional bindings remain.
+    x,y=normalized(before),normalized(after)
+    if not any('condition' in b for b in x['bindings']+y['bindings']):
+        if x.get('version',1) in (1,3) and y.get('version',1) in (1,3):
+            x.pop('version',None)
+            y.pop('version',None)
+    return x==y
+
+def approved_changes(plan,policies,definitions,start,expiry,expected_sha):
+    changes=compile_changes(plan,policies,definitions,start,expiry)
+    gate(re.fullmatch('[a-f0-9]{64}',expected_sha) is not None
+         and h['sha'](h['encode'](changes))==expected_sha,'IAM_APPROVAL_DRIFT')
+    return changes
+
+def apply_policies(session,changes,approved_sha,stop):
+    gate(h['sha'](h['encode'](changes))==approved_sha,'IAM_APPROVAL_DRIFT')
+    gate(now()+timedelta(seconds=45)<stop,'IAM_WRITE_WINDOW')
+    for i,(resource,change) in enumerate(sorted(changes.items())):
+        label='candidate-iam-%02d'%i
+        gate(change['api']==endpoint(resource),'IAM_API_DRIFT')
+        gate(not (session.out/(label+'.intent')).exists(),'IAM_NO_REPLAY')
+        gate(now()+timedelta(seconds=45)<stop,'IAM_WRITE_WINDOW')
+        current=policy_read(session,change)
+        gate(same_policy(current,change['before']),'IAM_PREIMAGE_DRIFT')
+        api=change['api']
+        returned=session.write(label,api['write'],api['writeMethod'],change['writeBody'])
+        verify_postimage(change,returned)
+        readback=policy_read(session,change)
+        gate(same_policy(returned,readback),'IAM_READBACK_DRIFT')
+        h['save'](session.out/(label+'.verified'),readback)
+
+def restore_policies(session,changes,approved_sha,recover_by):
+    # Return unresolved resources, never call unverified outcomes PASS.
+    # Continue recovery for independent resources even if one is ambiguous.
+    gate(h['sha'](h['encode'](changes))==approved_sha,'IAM_APPROVAL_DRIFT')
+    unresolved=[]
+    for i,(resource,change) in reversed(list(enumerate(sorted(changes.items())))):
+        label='candidate-iam-%02d'%i
+        path=session.out
+        if not (path/(label+'.intent')).exists():
+            continue
+        try:
+            gate(change['api']==endpoint(resource),'IAM_API_DRIFT')
+            gate(now()+timedelta(seconds=45)<recover_by,'IAM_RECOVERY_WINDOW')
+            api=change['api']
+            intent=json.loads((path/(label+'.intent')).read_bytes())
+            gate(intent['url']==api['write'] and intent['method']==api['writeMethod']
+                 and intent['body']==change['writeBody'],'IAM_INTENT_DRIFT')
+            current=policy_read(session,change)
+            if (path/(label+'-undo.intent')).exists():
+                # No replay of an uncertain inverse. Only verify restoration.
+                gate(restored_policy(change['before'],current),'IAM_UNDO_UNRESOLVED')
+                if not (path/(label+'.restored')).exists():
+                    h['save'](path/(label+'.restored'),current)
+                continue
+            if not (path/(label+'.response')).exists():
+                gate(same_policy(change['before'],current),'IAM_WRITE_UNRESOLVED')
+                if not (path/(label+'.noeffect')).exists():
+                    h['save'](path/(label+'.noeffect'),current)
+                continue
+            post=json.loads((path/(label+'.response')).read_bytes())
+            body=inverse(change,post,current)
+            returned=session.write(label+'-undo',api['write'],api['writeMethod'],body)
+            gate(restored_policy(change['before'],returned),'IAM_INVERSE_RESPONSE')
+            final=policy_read(session,change)
+            gate(same_policy(returned,final) and restored_policy(change['before'],final),'IAM_INVERSE_READBACK')
+            h['save'](path/(label+'.restored'),final)
+        except Exception as exc:
+            unresolved.append(dict(resource=resource,reason=str(exc) if re.fullmatch(
+                '[A-Z_0-9]{2,64}',str(exc)) else type(exc).__name__))
+    return unresolved

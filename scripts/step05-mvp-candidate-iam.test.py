@@ -70,5 +70,65 @@ class CandidateIamTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'IAM_EXISTING_ACTOR_REVIEW'):
             m['compile_changes'](plan,policies,defs,start,end)
 
+class CandidateIamRunnerTest(CandidateIamTest):
+    def test_apply_and_recover(self):
+        import tempfile
+        plan,policies,defs,start,end=self.fixture()
+        changes=m['compile_changes'](plan,policies,defs,start,end)
+        pin=m['h']['sha'](m['h']['encode'](changes))
+        self.assertEqual(changes,m['approved_changes'](plan,policies,defs,start,end,pin))
+        with tempfile.TemporaryDirectory() as tmp:
+            class Fake:
+                out=Path(tmp)
+                state={row['api']['read']:copy.deepcopy(row['before']) for row in changes.values()}
+                writes=0
+                def call(self,url,method,body):
+                    return copy.deepcopy(self.state[url])
+                def write(self,label,url,method,body):
+                    m['h']['save'](self.out/(label+'.intent'),dict(url=url,method=method,body=body))
+                    row=next(v for v in changes.values() if v['api']['write']==url)
+                    result=copy.deepcopy(body if method=='PUT' else body['policy'])
+                    self.writes+=1
+                    result['etag']='etag-'+str(self.writes)
+                    self.state[row['api']['read']]=result
+                    m['h']['save'](self.out/(label+'.response'),result)
+                    return copy.deepcopy(result)
+            session=Fake()
+            with self.assertRaisesRegex(ValueError,'IAM_APPROVAL_DRIFT'):
+                m['apply_policies'](session,changes,'0'*64,end)
+            self.assertEqual(session.writes,0)
+            m['apply_policies'](session,changes,pin,end)
+            self.assertEqual(session.writes,11)
+            with self.assertRaisesRegex(ValueError,'IAM_NO_REPLAY'):
+                m['apply_policies'](session,changes,pin,end)
+            self.assertEqual(m['restore_policies'](session,changes,pin,end),[])
+            self.assertEqual(session.writes,22)
+            self.assertEqual(m['restore_policies'](session,changes,pin,end),[])
+            self.assertEqual(session.writes,22)
+            for row in changes.values():
+                self.assertTrue(m['restored_policy'](row['before'],session.state[row['api']['read']]))
+
+    def test_ambiguous_write_no_replay(self):
+        import tempfile
+        plan,policies,defs,start,end=self.fixture()
+        changes=m['compile_changes'](plan,policies,defs,start,end)
+        pin=m['h']['sha'](m['h']['encode'](changes))
+        resource,row=sorted(changes.items())[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            class Fake:
+                out=Path(tmp)
+                def call(self,url,method,body):
+                    result=copy.deepcopy(row['after'])
+                    result['etag']='unknown'
+                    return result
+                def write(self,*args):
+                    raise AssertionError('must not replay or undo uncertain effect')
+            session=Fake()
+            api=row['api']
+            m['h']['save'](session.out/'candidate-iam-00.intent',dict(
+                url=api['write'],method=api['writeMethod'],body=row['writeBody']))
+            self.assertEqual(m['restore_policies'](session,changes,pin,end),
+                [dict(resource=resource,reason='IAM_WRITE_UNRESOLVED')])
+
 if __name__=='__main__':
     unittest.main()

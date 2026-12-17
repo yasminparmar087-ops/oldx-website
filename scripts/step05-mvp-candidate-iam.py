@@ -338,3 +338,160 @@ def probe_job(plan,actor,mode,deadline,objects=None,publication=None):
                 resources=dict(limits=dict(cpu='1',memory='512Mi')))])))
     return dict(name=parent+'/jobs/'+jobid,createUrl='https://run.googleapis.com/v2/'+parent+'/jobs?jobId='+jobid,
         body=body,actor=actor,mode=mode,probeSha256=h['sha'](source.encode()),executionAllowed=False)
+
+
+# Integrate the existing fixed probe specification with the existing journaled
+# Session transport. The enclosing candidate runner must establish fresh
+# operational approval, verified roles and projected/effective access first.
+# No CLI entrypoint or automatic execution.
+RUN_V2='https://run.googleapis.com/v2/'
+JOB_ROOT=PROJECT+'/locations/asia-south1/jobs/'
+
+def job_name(name):
+    gate(isinstance(name,str),'JOB_NAME')
+    name=name.replace('projects/'+N+'/',PROJECT+'/',1)
+    gate(re.fullmatch(re.escape(JOB_ROOT)+r'step05-probe-r[a-f0-9]{24}',name),'JOB_NAME')
+    return name
+
+def task_matches(want,got):
+    gate(got.get('serviceAccount')==want['serviceAccount']
+         and got.get('maxRetries')==0 and got.get('timeout')==want['timeout']
+         and not got.get('volumes'),'JOB_TASK')
+    wc,=want['containers']
+    gc,=got['containers']
+    gate(all(gc.get(k)==wc[k] for k in ('image','command','args'))
+         and not gc.get('env') and not gc.get('volumeMounts')
+         and gc.get('resources',{}).get('limits')==wc['resources']['limits'],'JOB_CONTAINER')
+    wv,gv=want['vpcAccess'],got['vpcAccess']
+    gate(gv.get('egress')=='ALL_TRAFFIC' and not gv.get('connector'),'JOB_VPC')
+    def network(v):
+        row,=v['networkInterfaces']
+        gate(not row.get('tags'),'JOB_NETWORK_TAGS')
+        return h['canonical_network'](json.dumps({} if not row else
+            [{k:row[k] for k in ('network','subnetwork')}]))
+    gate(network(wv)==network(gv),'JOB_NETWORK')
+
+def job_readback(request,live,uid=None):
+    gate(job_name(live['name'])==job_name(request['name']) and live.get('uid') and
+         (uid is None or live['uid']==uid) and live.get('etag') and
+         not live.get('deleteTime') and not live.get('reconciling') and
+         live.get('generation')==live.get('observedGeneration') and
+         live.get('terminalCondition',{}).get('state')=='CONDITION_SUCCEEDED','JOB_DRIFT')
+    gate(all(live.get('labels',{}).get(k)==v for k,v in request['body']['labels'].items()),'JOB_LABEL')
+    template=live['template']
+    gate(template.get('taskCount')==template.get('parallelism')==1,'JOB_COUNT')
+    task_matches(request['body']['template']['template'],template['template'])
+    return live
+
+def execution_readback(request,execution):
+    root=job_name(request['name'])
+    name=execution['name'].replace('projects/'+N+'/',PROJECT+'/',1)
+    gate(re.fullmatch(re.escape(root)+r'/executions/[a-z0-9-]+',name) and
+         job_name(execution['job'])==root and execution.get('uid') and
+         execution.get('taskCount')==execution.get('parallelism')==1 and
+         execution.get('completionTime') and not execution.get('reconciling') and
+         execution.get('runningCount',0)==0 and execution.get('retriedCount',0)==0
+         and execution.get('succeededCount',0)==1 and execution.get('failedCount',0)==0
+         and execution.get('cancelledCount',0)==0,'JOB_EXECUTION_HOLD')
+    task_matches(request['body']['template']['template'],execution['template'])
+    return execution
+
+def job_operation(session,operation,until):
+    import time
+    name=operation['name']
+    gate(re.fullmatch(r'projects/(?:'+P+'|'+N+r')/locations/asia-south1/operations/[A-Za-z0-9._-]+',name),
+         'JOB_OPERATION_SCOPE')
+    for i in range(60):
+        if operation.get('done'):
+            gate('error' not in operation and 'response' in operation,'JOB_OPERATION_FAILED')
+            return operation['response']
+        gate(now()+timedelta(seconds=25)<until,'JOB_OPERATION_PENDING')
+        time.sleep(3)
+        operation=session.call(RUN_V2+name)
+        gate(operation['name']==name,'JOB_OPERATION_DRIFT')
+    raise ValueError('JOB_OPERATION_PENDING')
+
+def job_write(session,label,url,method,body,until):
+    gate(re.fullmatch(r'probe-[0-9]{2}-(create|patch|run|delete)',label)
+         and not (session.out/(label+'.intent')).exists(),'JOB_NO_REPLAY')
+    gate(now()+timedelta(seconds=30)<until,'JOB_WINDOW')
+    return job_operation(session,session.write(label,url,method,body),until)
+
+def run_probe_job(session,request,request_sha,index,until,previous=None):
+    """Run one exact approved probe, never repeat a journaled mutation.
+
+    previous is a prior successful owned Job + execution receipt for the same
+    Job ID. The enclosing runner must authenticate its origin and hash.
+    Returned execution success is NOT a functional/Storage evidence PASS.
+    """
+    gate(h['sha'](h['encode'](request))==request_sha and type(index)==int and 0<=index<99
+         and request.get('executionAllowed') is False,'JOB_APPROVAL_DRIFT')
+    name=job_name(request['name'])
+    url=RUN_V2+name
+    prefix='probe-%02d-'%index
+    if previous is None:
+        gate(request['createUrl']==RUN_V2+name.rsplit('/',1)[0]+'?jobId='+name.rsplit('/',1)[1],
+             'JOB_CREATE_SCOPE')
+        try:
+            session.call(url)
+        except ValueError as exc:
+            gate(str(exc)=='CONTROL_HTTP_404','JOB_ABSENCE')
+        else:
+            raise ValueError('JOB_COLLISION')
+        result=job_write(session,prefix+'create',request['createUrl'],'POST',request['body'],until)
+        live=job_readback(request,session.call(url),result['uid'])
+        gate(not live.get('latestCreatedExecution') and int(live.get('executionCount',0))==0,'JOB_UNEXPECTED_EXECUTION')
+    else:
+        old=previous['request']
+        prior=previous['job']
+        execution=execution_readback(old,previous['execution'])
+        before=job_readback(old,session.call(url),prior['uid'])
+        gate(before['etag']==prior['etag'] and
+             before.get('latestCreatedExecution',{}).get('name')==execution['name'] and
+             before['latestCreatedExecution'].get('completionTime') and
+             not before.get('reconciling'),'JOB_PRIOR_PENDING')
+        # Read the exact previous execution again before changing identity.
+        execution_readback(old,session.call(RUN_V2+execution['name']))
+        body=dict(copy.deepcopy(request['body']),name=name,etag=before['etag'])
+        result=job_write(session,prefix+'patch',url+'?allowMissing=false','PATCH',body,until)
+        live=job_readback(request,session.call(url),prior['uid'])
+        gate(result['uid']==live['uid'] and live['etag']!=before['etag'],'JOB_PATCH_DRIFT')
+    h['save'](session.out/(prefix+'ready'),live)
+    # No execution overrides: only the exact read-back Job spec is run.
+    result=job_write(session,prefix+'run',url+':run','POST',dict(etag=live['etag']),until)
+    ename=result['name']
+    gate(re.fullmatch(re.escape(name)+r'/executions/[a-z0-9-]+',
+         ename.replace('projects/'+N+'/',PROJECT+'/',1)),'JOB_EXECUTION_SCOPE')
+    observed=execution_readback(request,session.call(RUN_V2+ename))
+    gate(observed['uid']==result['uid'],'JOB_EXECUTION_REPLACED')
+    after=job_readback(request,session.call(url),live['uid'])
+    gate(after.get('latestCreatedExecution',{}).get('name')==ename and
+         after['latestCreatedExecution'].get('completionTime'),'JOB_EXECUTION_DRIFT')
+    receipt=dict(request=request,job=after,execution=observed,
+                 executionSucceeded=True,probeResultsVerified=False)
+    h['save'](session.out/(prefix+'settled'),receipt)
+    return receipt
+
+def retire_probe_job(session,previous,index,until):
+    """Delete only the same owned Job after its known successful execution settled."""
+    from urllib.parse import quote
+    gate(type(index)==int and 0<=index<99,'JOB_INDEX')
+    request=previous['request']
+    execution=execution_readback(request,previous['execution'])
+    name=job_name(request['name'])
+    url=RUN_V2+name
+    live=job_readback(request,session.call(url),previous['job']['uid'])
+    gate(live['etag']==previous['job']['etag'] and
+         live.get('latestCreatedExecution',{}).get('name')==execution['name'] and
+         live['latestCreatedExecution'].get('completionTime'),'JOB_RETIRE_DRIFT')
+    execution_readback(request,session.call(RUN_V2+execution['name']))
+    result=job_write(session,'probe-%02d-delete'%index,url+'?etag='+quote(live['etag'],safe=''),
+                     'DELETE',None,until)
+    gate(result['uid']==live['uid'] and result.get('deleteTime'),'JOB_DELETE_DRIFT')
+    try:
+        current=session.call(url)
+    except ValueError as exc:
+        gate(str(exc)=='CONTROL_HTTP_404','JOB_DELETE_UNVERIFIED')
+    else:
+        gate(current.get('uid')==live['uid'] and current.get('deleteTime'),'JOB_DELETE_UNVERIFIED')
+    h['save'](session.out/('probe-%02d-retired'%index),dict(uid=live['uid'],deleted=True))

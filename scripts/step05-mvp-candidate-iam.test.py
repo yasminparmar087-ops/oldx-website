@@ -170,5 +170,72 @@ class ProbePreparationTest(CandidateIamTest):
         with self.assertRaisesRegex(ValueError,'PROBE_WINDOW'):
             m['probe_job'](plan,'client','off-health',m['now']()-timedelta(seconds=1))
 
+class ProbeLifecycleTest(CandidateIamTest):
+    def test_owned_job_run_reuse_retire(self):
+        import tempfile,json
+        plan,_,_,start,end=self.fixture()
+        manifest=json.loads((Path(__file__).resolve().parents[1]/'deployment/four-role/manifest.json').read_bytes())
+        spec=copy.deepcopy(manifest['services']['reader']['cloudRunServiceTemplate'])
+        spec['spec']['template']['spec']['containers'][0]['image']='asia-south1-docker.pkg.dev/'+P+'/'+P+'-images/oldx-c2-kms-reader@sha256:'+'a'*64
+        plan['privateOff']={'reader':spec}
+        deadline=m['now']()+timedelta(minutes=5)
+        first=m['probe_job'](plan,'client','off-health',deadline)
+        second=m['probe_job'](plan,'backend','off-health',deadline)
+        pin=lambda req:m['h']['sha'](m['h']['encode'](req))
+        name=first['name']
+        url=m['RUN_V2']+name
+        with tempfile.TemporaryDirectory() as tmp:
+            class Fake:
+                out=Path(tmp)
+                live=None
+                executions={}
+                writes=[]
+                def call(self,u,method='GET',body=None):
+                    if u==url:
+                        if self.live is None:raise ValueError('CONTROL_HTTP_404')
+                        return copy.deepcopy(self.live)
+                    return copy.deepcopy(self.executions[u])
+                def write(self,label,u,method,body):
+                    m['h']['save'](self.out/(label+'.intent'),dict(url=u,method=method,body=body))
+                    self.writes.append(method)
+                    if method in ('POST','PATCH') and not u.endswith(':run'):
+                        old=self.live or {}
+                        self.live=dict(copy.deepcopy(body),name=name,uid='owned-job',
+                            etag='job-'+str(len(self.writes)),generation='1',observedGeneration='1',
+                            terminalCondition=dict(state='CONDITION_SUCCEEDED'),
+                            latestCreatedExecution=old.get('latestCreatedExecution'),
+                            executionCount=old.get('executionCount',0))
+                        result=copy.deepcopy(self.live)
+                    elif method=='POST':
+                        ename=name+'/executions/e-'+str(len(self.writes))
+                        result=dict(name=ename,uid='execution-'+str(len(self.writes)),job=name,
+                            taskCount=1,parallelism=1,completionTime='settled',succeededCount=1,
+                            template=copy.deepcopy(self.live['template']['template']))
+                        self.executions[m['RUN_V2']+ename]=copy.deepcopy(result)
+                        self.live['latestCreatedExecution']=dict(name=ename,completionTime='settled')
+                        self.live['executionCount']+=1
+                    else:
+                        result=dict(uid=self.live['uid'],deleteTime='deleted')
+                        self.live=None
+                    op=dict(name=PROJECT+'/locations/asia-south1/operations/mock',done=True,response=result)
+                    m['h']['save'](self.out/(label+'.response'),op)
+                    return op
+            session=Fake()
+            with self.assertRaisesRegex(ValueError,'JOB_APPROVAL_DRIFT'):
+                m['run_probe_job'](session,first,'0'*64,0,end)
+            self.assertEqual(session.writes,[])
+            one=m['run_probe_job'](session,first,pin(first),0,end)
+            self.assertFalse(one['probeResultsVerified'])
+            two=m['run_probe_job'](session,second,pin(second),1,end,one)
+            self.assertEqual(two['job']['uid'],one['job']['uid'])
+            self.assertEqual(session.writes,['POST','POST','PATCH','POST'])
+            with self.assertRaisesRegex(ValueError,'JOB_COLLISION'):
+                m['run_probe_job'](session,first,pin(first),2,end)
+            with self.assertRaisesRegex(ValueError,'JOB_RETIRE_DRIFT'):
+                m['retire_probe_job'](session,one,2,end)
+            m['retire_probe_job'](session,two,2,end)
+            self.assertIsNone(session.live)
+            self.assertEqual(session.writes[-1],'DELETE')
+
 if __name__=='__main__':
     unittest.main()

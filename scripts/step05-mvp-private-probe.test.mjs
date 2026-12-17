@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {test} from 'node:test';
+import {readFileSync} from 'node:fs';
 import {probe} from './step05-mvp-private-probe.mjs';
 const project='bajuto-step05-synth',number='888378486197';
 const uid='100000000000000000001',now=Date.now();
@@ -63,7 +64,7 @@ test('exact synthetic create modes use generation-zero and reject ambiguous deni
  const bytes=Buffer.from(JSON.stringify({claim:{purpose:'oldx.h2ah.private-rehearsal.observation.v1'},envelope:{signature:'mock'},publicKeyPem:'mock'}));
  const publication={base64:bytes.toString('base64'),sha256:digest(bytes)};
  let posts=0;
- const fake=(actor,status)=>async(url,opt)=>{
+ const fake=(actor,status,kind='activation')=>async(url,opt)=>{
   const u=new URL(url),principal=(actor==='publisher'?'oldx-step05-v2-publisher':'oldx-step05-v2-client')+'@'+project+'.iam.gserviceaccount.com';
   const metadata=b=>new Response(b,{headers:{'Metadata-Flavor':'Google'}});
   if(u.hostname==='metadata.google.internal'){
@@ -74,8 +75,8 @@ test('exact synthetic create modes use generation-zero and reject ambiguous deni
   }
   posts++;assert.equal(opt.method,'POST');assert.equal(u.hostname,'storage.googleapis.com');assert.equal(u.searchParams.get('ifGenerationMatch'),'0');
   assert.equal(u.searchParams.get('uploadType'),'media');
-  const name=actor==='publisher'?target.activation:target.fixture+'.denial-probe';
-  const bucket=project+'-step05-'+(actor==='publisher'?'v2':'fixtures')+'-'+number;
+  const name=actor==='publisher'?target[kind]:target.fixture+'.denial-probe';
+  const bucket=project+'-step05-'+(actor==='publisher'&&kind==='activation'?'v2':'fixtures')+'-'+number;
   assert.equal(u.searchParams.get('name'),name);assert.equal(u.pathname,'/upload/storage/v1/b/'+bucket+'/o');
   if(status===200)return Response.json({bucket,name,generation:'42',size:String(opt.body.length),contentType:opt.headers['Content-Type']});
   return Response.json({error:{code:status,status:status===403?'PERMISSION_DENIED':'NOT_FOUND'}},{status});
@@ -87,5 +88,10 @@ test('exact synthetic create modes use generation-zero and reject ambiguous deni
  assert.equal((await probe(denial,fake('client',403),()=>now)).rows[0].outcome,'PERMISSION_DENIED');
  await assert.rejects(probe(denial,fake('client',404),()=>now),/STORAGE_CREATE_NOT_DENIED/);
  await assert.rejects(probe({...input,actor:'client'},fake('client',200),()=>now),/ACTOR_MODE/);
- assert.equal(posts,3);
+ const fixture=readFileSync(new URL('../tests/integration/fixtures/step05-synthetic-32x24.webp',import.meta.url));
+ const f={...input,mode:'fixture-create',publication:{base64:fixture.toString('base64'),sha256:digest(fixture)}};
+ assert.equal((await probe(f,fake('publisher',200,'fixture'),()=>now)).rows[0].generation,'42');
+ await assert.rejects(probe(f,fake('publisher',412,'fixture'),()=>now),/CREATE_READBACK/);
+ await assert.rejects(probe({...f,publication},fake('publisher',200,'fixture'),()=>now),/FIXTURE_PIN/);
+ assert.equal(posts,5);
 });

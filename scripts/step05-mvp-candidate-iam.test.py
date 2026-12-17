@@ -154,6 +154,17 @@ class ProbePreparationTest(CandidateIamTest):
         self.assertEqual(task['vpcAccess']['egress'],'ALL_TRAFFIC')
         self.assertFalse(job['executionAllowed'])
         self.assertEqual(len(task['containers']),1)
+        denied=m['probe_job'](plan,'client','denied-create',m['now']()+timedelta(minutes=5))
+        self.assertEqual(denied['mode'],'denied-create')
+        self.assertFalse(denied['executionAllowed'])
+        import base64
+        raw=(Path(__file__).resolve().parents[1]/'tests/integration/fixtures/step05-synthetic-32x24.webp').read_bytes()
+        publication=dict(base64=base64.b64encode(raw).decode(),sha256=m['h']['sha'](raw))
+        fixture=m['probe_job'](plan,'publisher','fixture-create',m['now']()+timedelta(minutes=5),publication=publication)
+        self.assertEqual(fixture['actor'],'publisher')
+        with self.assertRaisesRegex(ValueError,'PROBE_ACTOR'):
+            m['probe_job'](plan,'client','fixture-create',m['now']()+timedelta(minutes=5),publication=publication)
+
         with self.assertRaisesRegex(ValueError,'PROBE_ACTOR'):
             m['probe_job'](plan,'client','storage-read',m['now']()+timedelta(minutes=5))
         with self.assertRaisesRegex(ValueError,'PROBE_WINDOW'):

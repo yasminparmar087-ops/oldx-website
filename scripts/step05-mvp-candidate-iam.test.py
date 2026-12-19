@@ -260,7 +260,9 @@ class ProbeLifecycleTest(CandidateIamTest):
                 m['run_probe_job'](session,first,pin(first),2,end)
             with self.assertRaisesRegex(ValueError,'JOB_TASK|JOB_RETIRE_DRIFT'):
                 m['retire_probe_job'](session,one,2,end)
-            m['retire_probe_job'](session,two,2,end)
+            # Missing result logs after successful execution leave a receipt,
+            # even though the batch has not appended the second Job yet.
+            m['settle_probes'](session,[one],second,end)
             self.assertIsNone(session.live)
             self.assertEqual(session.writes[-1],'DELETE')
 
@@ -305,7 +307,7 @@ class ProbeLifecycleTest(CandidateIamTest):
                 m['recover_probe_job'](session,req,0,end)
             self.assertFalse(writes)
             ex['uid']='ex'
-            m['recover_probe_job'](session,req,0,end)
+            m['settle_probes'](session,[],req,end)
             self.assertEqual(writes,['POST','DELETE'])
             self.assertFalse(json.loads((session.out/'probe-00-recovery').read_bytes())['acceptance'])
 
@@ -330,6 +332,9 @@ class IntegratedCandidateTest(CandidateIamTest):
         scope=dict(packet=digest(plan),project=P,run=t['run'],start=start,dispatch=end-timedelta(minutes=20),
                    end=end,recoverBy=end+timedelta(hours=1),cost=cost,baselines=dict.fromkeys(m['SERVICES']),
                    definitions=defs,policies=policies,iamHash=digest(changes),requests={})
+        account_id='billingAccounts/AAAAAA-BBBBBB-CCCCCC'
+        scope.update(account=account_id,link=dict(billingAccountName=account_id),unlink=dict(billingAccountName=''),
+                     temporaryDNS=False,roleSupport={},roleChangesHash=digest({}))
         scope['images']={role:spec['spec']['template']['spec']['containers'][0]['image'].split('@')[0]+'@sha256:'+digest(role)
                          for role,spec in plan['privateOff'].items()}
         domains='ancestry iam roleContents aliases credentials selectors serviceAgents data custody administration resourceContexts noDrift'
@@ -339,19 +344,29 @@ class IntegratedCandidateTest(CandidateIamTest):
                           evidence={k:digest(k) for k in domains.split()})
             return dict(snapshot=snapshot,hash=digest(snapshot))
         steps=[]
-        owner=SimpleNamespace(admit=lambda plan:scope,effective=effective,prepare=lambda *_:steps.append('prepare'),
-            settle=lambda *_:steps.append('settle'),retire_owned_resources=lambda *_:steps.append('retire'),
-            restore_and_unlink=lambda *_:steps.append('unlink'))
+        owner=SimpleNamespace(admit=lambda plan:scope,effective=effective,
+            settle=lambda *_:steps.append('settle'),retire_candidates_and_data=lambda *_:steps.append('retire'))
         with tempfile.TemporaryDirectory() as tmp:
             class Fake:
                 out=Path(tmp)
                 account='billingAccounts/AAAAAA-BBBBBB-CCCCCC'
                 state={v['api']['read']:copy.deepcopy(v['before']) for v in changes.values()}
+                state.update({m['ROLE_API']+d['name']:d for d in defs.values()})
+                state[m['h']['b']['BILL']+account_id]=dict(name=account_id,open=True,currencyCode='INR')
+                state[m['h']['b']['LINK']]=dict(projectId=P,billingEnabled=False)
+                def precheck_recipients(self):steps.append('recipients')
+                def wait_link(self,enabled):return self.state[m['h']['b']['LINK']]
+                def budget_read(self):steps.append('alert')
+                def recover(self,scope):steps.append('unlink')
                 writes=[]
                 def call(self,url,method='GET',body=None):
                     return copy.deepcopy(self.state[url])
                 def write(self,label,url,method,body):
                     m['h']['save'](self.out/(label+'.intent'),dict(url=url,method=method,body=body))
+                    if label=='link':
+                        steps.append('link')
+                        self.state[url]=dict(projectId=P,billingEnabled=True,billingAccountName=account_id)
+                        return self.state[url]
                     self.writes.append(label)
                     row=next(v for v in changes.values() if v['api']['write']==url)
                     after=copy.deepcopy(body if method=='PUT' else body['policy'])
@@ -374,7 +389,7 @@ class IntegratedCandidateTest(CandidateIamTest):
             with self.assertRaisesRegex(ValueError,'ACCESS_OR_STORAGE_MISMATCH'):
                 m['candidate_batch'](session,None,owner)
             self.assertEqual(len(session.writes),22)
-            self.assertEqual(steps,['prepare','settle','retire','unlink'])
+            self.assertEqual(steps,['recipients','link','alert','settle','retire','unlink'])
             for row in changes.values():
                 self.assertTrue(m['restored_policy'](row['before'],session.state[row['api']['read']]))
             with self.assertRaises(FileExistsError):
@@ -489,6 +504,214 @@ class IntegratedCandidateTest(CandidateIamTest):
             m['storage_state'](SimpleNamespace(call=denied),obj)
         with self.assertRaisesRegex(ValueError,'OBSERVATION_INCOMPLETE'):
             m['storage_state'](SimpleNamespace(call=lambda url:dict(nextPageToken='next')),resource)
+
+class SigningBatchTest(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from types import SimpleNamespace
+        self.folder=tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.plan=CandidateIamTest().fixture()[0]
+        self.target=self.plan['target']
+        self.stop=m['now']()+timedelta(minutes=12)
+        self.live={}
+        self.values={}
+        self.calls=[]
+        self.pre={}
+        self.mounts={}
+        for k in m['MOUNTS']:
+            name=m['secret_parent'](k)
+            self.pre[name]=dict(name=name,etag='initial',replication=dict(userManaged=dict(
+                replicas=[dict(location='asia-south1')])))
+            self.mounts[k]=m['digest'](self.pre[name])
+        self.session=SimpleNamespace(out=Path(self.folder.name),call=self.call,write=self.write,
+                                     stop=self.stop,plan=self.plan)
+
+    def call(self,url,method='GET',body=None):
+        import base64
+        self.assertTrue(url.startswith(m['SECRET_API']))
+        path=url[len(m['SECRET_API']):]
+        if path in self.pre:
+            return self.pre[path]
+        if path.endswith('/versions?pageSize=1'):
+            return dict(versions=[v for k,v in self.live.items() if k.startswith(path.split('?')[0]+'/')])
+        if path.endswith(':addVersion'):
+            self.assertEqual(method,'POST')
+            name=path.split(':')[0]+'/versions/1'
+            self.assertNotIn(name,self.live)
+            self.calls.append(name)
+            payload=body['payload']
+            raw=base64.b64decode(payload['data'],validate=True)
+            self.assertEqual(payload['dataCrc32c'],m['payload_checksum'](raw))
+            self.values[name]=raw
+            self.live[name]=dict(name=name,etag='own',state='ENABLED',clientSpecifiedPayloadChecksum=True)
+            return copy.deepcopy(self.live[name])
+        return self.live[path]
+
+    def write(self,label,url,method,body):
+        self.assertTrue(url.endswith(':disable'))
+        self.assertEqual(body,dict(etag='own'))
+        m['h']['save'](self.session.out/(label+'.intent'),dict(url=url,method=method,body=body))
+        obj=self.live[url[len(m['SECRET_API']):-len(':disable')]]
+        obj.update(state='DISABLED',etag='retired')
+        self.calls.append(url)
+        return obj
+
+    def test_sign_attach_publish_and_retire(self):
+        import json,base64
+        from cryptography.hazmat.primitives import hashes,serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa,padding
+        self.assertEqual(m['payload_checksum'](b'123456789'),'3808858755')
+        keys={k:rsa.generate_private_key(public_exponent=65537,key_size=2048)
+              for k in ('controller','observation','lifecycle','kms')}
+        def public(k,enc):
+            return keys[k].public_key().public_bytes(enc,serialization.PublicFormat.SubjectPublicKeyInfo)
+        pem={k:public(k,serialization.Encoding.PEM).decode() for k in keys}
+        pins={k:m['h']['sha'](public(k,serialization.Encoding.DER)) for k in keys}
+        t=self.target
+        t['kmsSpki']=pins.pop('kms')
+        dispatch=m['now']()+timedelta(minutes=2)
+        phases='seller-save seller-publish buyer-list buyer-detail seller-edit seller-withdraw'.split()
+        run=t['run']
+        proposal=dict(v=1,purpose='oldx.c2.synthetic.lifecycle-run-grant.v1',projectId=P,databaseId='(default)',
+            runId=run,gatewayEmail=m['member']('gateway').split(':')[1],gatewayUid=t['uids']['gateway'],
+            keyVersion=PROJECT+'/locations/asia-south1/keyRings/oldx-c2-h2-signing/cryptoKeys/oldx-c2-attestation-rs256/cryptoKeyVersions/1',
+            keyPublicSpkiSha256=t['kmsSpki'],mode='one-server-held-kms-grant',signAttempts=1,
+            startsAtMs=int(dispatch.timestamp()*1000),expiresAtMs=int(self.stop.timestamp()*1000),
+            actors={k:'synthetic-c2-'+run+'-'+k for k in ('seller','buyer')},approvalSha256=m['digest']('approval'),
+            runNonceSha256=m['digest']('nonce'),phaseNonceSha256={p:m['digest'](p) for p in phases},
+            phases=phases,limits=dict(maxRequests=20,maxActors=2,maxProducts=1,maxPhotos=1),
+            grantServerOnly=True,legacyOneSignTombstoneImmutable=True,durableStageLedgerRequired=True)
+        images={r:'asia-south1-docker.pkg.dev/'+P+'/'+P+'-images/'+
+                (m['ACTORS'][r] if r=='reader' else name)+'@sha256:'+m['digest'](r)
+                for r,name in m['SERVICES'].items()}
+        baselines={r:dict(uid='00000000-0000-0000-0000-%012d'%i) for i,r in enumerate(images,1)}
+        scope=dict(dispatch=dispatch,end=self.stop,images=images,baselines=baselines,mounts=self.mounts,
+            signing=dict(publicKeys=pem,signerPins=pins,proposal=proposal,sourceRevision='a'*40,
+                managedPhotoId='b'*20,evidence={k:m['digest'](k) for k in 'identity iam media cleanup security rollback'.split()}))
+        fixture=dict(bucket=P+'-step05-fixtures-'+m['N'],object=t['fixture'],generation='33',
+            sha256='22c3689729df208a89f4f7a2a845a8529578b3aba4f4ebda1bc3c9b95088e67c')
+        order=[]
+        def sign(role,raw):
+            order.append(role)
+            return keys[role].sign(raw,padding.PKCS1v15(),hashes.SHA256())
+        def attach(versions):
+            order.append('attach')
+            self.assertEqual(versions,dict(config='1',trust='1',cursor='1'))
+            return {r:dict(serviceUid=baselines[r]['uid'],revision=name+'-p-'+run[1:],
+                readbackSha256=m['digest'](name),ingress='internal',invokerIamDisabled=False,
+                oldPercent=100,candidatePercent=0,oldRevision=name+'-off') for r,name in m['SERVICES'].items()}
+        def publish(pub):
+            order.append('publish')
+            self.assertEqual(m['h']['sha'](base64.b64decode(pub['base64'])),pub['sha256'])
+            return dict(bucket=P+'-step05-v2-'+m['N'],object=t['activation'],generation='34',sha256=pub['sha256'])
+        signed=m['signed_batch'](self.session,scope,fixture,sign,attach,publish)
+        self.assertEqual(order,['controller','attach','observation','publish','lifecycle','lifecycle'])
+        self.assertEqual(signed['lifecycle']['activation']['generation'],'34')
+        cursor=self.values[m['secret_parent']('cursor')+'/versions/1']
+        self.assertEqual(len(cursor),32)
+        cfg=json.loads(self.values[m['secret_parent']('config')+'/versions/1'])
+        self.assertEqual(cfg['configuration'],signed['configuration'])
+        journal=b''.join(f.read_bytes() for f in self.session.out.iterdir())
+        self.assertNotIn(base64.b64encode(cursor),journal)
+        self.assertNotIn(b'PUBLIC KEY',journal)
+        self.assertNotIn(b'PRIVATE KEY',journal)
+        with self.assertRaisesRegex(ValueError,'SECRET_OCCUPIED'):
+            m['publish_mounts'](self.session,self.mounts,b'{}',pins['controller'])
+        self.assertEqual(m['disable_mounts'](self.session,self.mounts,self.stop),[])
+        self.assertEqual(m['disable_mounts'](self.session,self.mounts,self.stop),[])
+        self.assertEqual(len(self.calls),6)
+
+    def test_uncertain_secret_has_no_retry_or_retirement(self):
+        def fail(*args):
+            result=self.call(*args)
+            if len(args)>1:
+                raise TimeoutError()
+            return result
+        self.session.call=fail
+        with self.assertRaises(TimeoutError):
+            m['publish_mounts'](self.session,self.mounts,b'{}','a'*64)
+        self.assertEqual(m['disable_mounts'](self.session,self.mounts,self.stop),['cursor'])
+        with self.assertRaisesRegex(ValueError,'SECRET_OCCUPIED'):
+            m['publish_mounts'](self.session,self.mounts,b'{}','a'*64)
+        self.assertEqual(len(self.calls),1)
+
+
+    def test_role_creation_and_inverse_preserve_existing(self):
+        _,_,defs,start,end=CandidateIamTest().fixture()
+        api=m['ROLE_API']
+        missing='SecretRead'
+        name=defs[missing]['name']
+        state={v['name']:v for k,v in defs.items() if k!=missing}
+        support={'secretmanager.versions.access':'SUPPORTED'}
+        approved=m['role_create_requests'](support,{**state,name:None})
+        scope=dict(dispatch=end,definitions=defs,roleSupport=support,roleChangesHash=m['digest'](approved))
+        writes=[]
+        def call(url):
+            if url[len(api):] not in state:
+                raise ValueError('CONTROL_HTTP_404')
+            return copy.deepcopy(state[url[len(api):]])
+        def write(label,url,method,body):
+            writes.append(method)
+            m['h']['save'](self.session.out/(label+'.intent'),dict(url=url,method=method,body=body))
+            if method=='POST':
+                self.assertEqual(body,approved[missing]['body'])
+                state[name]=dict(body['role'],name=name,etag='owned')
+            else:
+                self.assertEqual(url,api+name+'?etag=owned')
+                state[name]['deleted']=True
+            m['h']['save'](self.session.out/(label+'.response'),state[name])
+            return copy.deepcopy(state[name])
+        self.session.call=call
+        self.session.write=write
+        with self.assertRaisesRegex(ValueError,'ROLE_APPROVAL_DRIFT'):
+            m['reconcile_roles'](self.session,dict(scope,roleChangesHash=m['digest']({})))
+        self.assertFalse(writes)
+        m['reconcile_roles'](self.session,scope)
+        state[name]['etag']='changed'
+        self.assertEqual(m['retire_roles'](self.session,end),[missing])
+        self.assertEqual(writes,['POST'])
+        state[name]['etag']='owned'
+        self.assertEqual(m['retire_roles'](self.session,end),[])
+        self.assertEqual(m['retire_roles'](self.session,end),[])
+        self.assertEqual(writes,['POST','DELETE'])
+
+    def test_storage_delete_is_generation_bound_and_never_replayed(self):
+        from types import SimpleNamespace
+        fixture=m['fixture_payload']()
+        (_,resource,_),=m['probe_cases'](self.target,'publisher','fixture-create')
+        bucket=resource.split('/')[3]
+        state=dict(name=self.target['fixture'],bucket=bucket,generation='82',etag='v1')
+        log=dict(actor='publisher',mode='fixture-create',probeResultsVerified=True,executionUid='e1',
+                 result=dict(subject=self.target['uids']['publisher'],rows=[dict(resource=resource,
+                     outcome='OK',permission='storage.objects.create',generation='82',contentSha256=fixture['sha256'])]))
+        for name,value in [('before',{resource:dict(resource=resource,absent=True)}),
+                           ('after',{resource:state}),('log.verified',log)]:
+            m['h']['save'](self.session.out/('probe-00-'+name),value)
+        def observe(url):
+            if not state:
+                raise ValueError('CONTROL_HTTP_404')
+            return state.copy()
+        observer=SimpleNamespace(call=observe)
+        requests=[]
+        def remove(method,url,**kwargs):
+            requests.append(url)
+            self.assertEqual(method,'DELETE')
+            self.assertTrue(url.endswith('?generation=82&ifGenerationMatch=82'))
+            state.clear()
+            raise TimeoutError()
+        self.session.sessions=[SimpleNamespace(request=remove)]
+        objects=dict(fixture=dict(generation='82',sha256=fixture['sha256']))
+        def retire():
+            return m['retire_objects'](self.session,observer,objects,self.stop)
+        state['generation']='83'
+        self.assertEqual(retire(),['fixture'])
+        self.assertFalse(requests)
+        state['generation']='82'
+        self.assertEqual(retire(),['fixture'])
+        self.assertEqual(retire(),[])
+        self.assertEqual(len(requests),1)
+        self.assertTrue((self.session.out/'retire-fixture.verified').is_file())
 
 if __name__=='__main__':
     unittest.main()

@@ -455,7 +455,9 @@ def run_probe_job(session,request,request_sha,index,until,previous=None):
         body=dict(copy.deepcopy(request['body']),name=name,etag=before['etag'])
         result=job_write(session,prefix+'patch',url+'?allowMissing=false','PATCH',body,until)
         live=job_readback(request,session.call(url),prior['uid'])
-        gate(result['uid']==live['uid'] and live['etag']!=before['etag'],'JOB_PATCH_DRIFT')
+        gate(result['uid']==live['uid'] and live['etag']!=before['etag'] and
+             live.get('executionCount')==before.get('executionCount') and
+             live.get('latestCreatedExecution')==before.get('latestCreatedExecution'),'JOB_PATCH_DRIFT')
     h['save'](session.out/(prefix+'ready'),live)
     # No execution overrides: only the exact read-back Job spec is run.
     gate(now()+timedelta(seconds=30)<until and not (session.out/(prefix+'run.intent')).exists(),'JOB_RUN_WINDOW')
@@ -488,7 +490,8 @@ def retire_probe_job(session,previous,index,until):
     gate(live['etag']==previous['job']['etag'] and
          live.get('latestCreatedExecution',{}).get('name')==execution['name'] and
          live['latestCreatedExecution'].get('completionTime'),'JOB_RETIRE_DRIFT')
-    execution_readback(request,session.call(RUN_V2+execution['name']))
+    current=execution_readback(request,session.call(RUN_V2+execution['name']))
+    gate(current['uid']==execution['uid'],'JOB_EXECUTION_REPLACED')
     delete_settled_job(session,live,index,until)
 
 def delete_settled_job(session,live,index,until):
@@ -858,6 +861,334 @@ def reviewed_access(plan,phase,receipt):
     return result['results'][phase]
 
 
+SECRET_API='https://secretmanager.googleapis.com/v1/'
+MOUNTS=('config','trust','cursor')
+
+
+def secret_parent(key):
+    gate(key in MOUNTS,'MOUNT')
+    return PROJECT+'/secrets/oldx-step05-v2-'+key
+
+
+def secret_name_matches(name,key,version=''):
+    return name in [secret_parent(key).replace(PROJECT,'projects/'+project)+version for project in (P,N)]
+
+
+def empty_mounts(session,preimages):
+    """Only initial publication to the three already provisioned empty secrets."""
+    gate(set(preimages)==set(MOUNTS),'SECRET_COVERAGE')
+    for key in MOUNTS:
+        gate(now()+timedelta(seconds=30)<session.stop,'SECRET_WINDOW')
+        url=SECRET_API+secret_parent(key)
+        secret=session.call(url)
+        replicas=secret.get('replication',{}).get('userManaged',{}).get('replicas',[])
+        gate(secret_name_matches(secret['name'],key) and secret.get('etag') and digest(secret)==preimages[key]
+             and len(replicas)==1 and replicas[0].get('location')=='asia-south1'
+             and not secret.get('versionAliases'),'SECRET_DRIFT')
+        versions=session.call(url+'/versions?pageSize=1')
+        gate(not versions.get('versions') and not versions.get('nextPageToken') and
+             versions.get('totalSize',0)==0,'SECRET_OCCUPIED')
+
+
+def payload_checksum(data):
+    crc=0xffffffff
+    for byte in data:
+        crc^=byte
+        for _ in range(8):
+            crc=(crc>>1)^(0x82f63b78 if crc&1 else 0)
+    return str(crc^0xffffffff)
+
+
+def publish_mounts(session,preimages,config,trust):
+    import secrets,base64
+    gate(isinstance(config,bytes) and 0<len(config)<=65536 and re.fullmatch('[a-f0-9]{64}',trust),'MOUNT_SIZE')
+    empty_mounts(session,preimages)
+    gate(not any((session.out/('mount-'+k+'.intent')).exists() for k in MOUNTS),'MOUNT_NO_REPLAY')
+    for key,data in [('cursor',secrets.token_bytes(32)),('trust',trust.encode()),('config',config)]:
+        url=SECRET_API+secret_parent(key)
+        label='mount-'+key
+        gate(now()+timedelta(seconds=30)<session.stop,'MOUNT_WINDOW')
+        # Session.write persists its request body. Persist only the digest and
+        # ownership preimage here, never the secret, base64 or cursor bytes.
+        h['save'](session.out/(label+'.intent'),dict(parent=secret_parent(key),sha256=h['sha'](data),
+                    preimage=preimages[key],run=session.plan['target']['run']))
+        result=session.call(url+':addVersion','POST',dict(payload=dict(
+            data=base64.b64encode(data).decode(),dataCrc32c=payload_checksum(data))))
+        gate(secret_name_matches(result['name'],key,'/versions/1') and result.get('etag') and
+             result.get('state')=='ENABLED' and result.get('clientSpecifiedPayloadChecksum') is True,
+             'MOUNT_WRITE_UNCERTAIN')
+        meta={k:result[k] for k in ('name','etag','state')}
+        h['save'](session.out/(label+'.response'),meta)
+        live=session.call(url+'/versions/1')
+        gate(all(live.get(k)==v for k,v in meta.items()),'MOUNT_READBACK')
+    return dict.fromkeys(MOUNTS,'1')
+
+
+def disable_mounts(session,preimages,until):
+    """Retire only this run's new versions, retaining evidence on ambiguity."""
+    unresolved=[]
+    for key in MOUNTS:
+        label='mount-'+key
+        path=session.out/(label+'.intent')
+        if not path.exists():
+            continue
+        try:
+            intent=json.loads(path.read_bytes())
+            gate(intent['run']==session.plan['target']['run'] and intent['parent']==secret_parent(key)
+                 and intent['preimage']==preimages[key],'MOUNT_INTENT')
+            post=json.loads((session.out/(label+'.response')).read_bytes())
+            gate(secret_name_matches(post['name'],key,'/versions/1') and post['etag']
+                 and post['state']=='ENABLED','MOUNT_OWNERSHIP')
+            url=SECRET_API+post['name']
+            gate(now()+timedelta(seconds=30)<until,'MOUNT_RECOVERY_WINDOW')
+            live=session.call(url)
+            if not (session.out/(label+'-disable.intent')).exists():
+                gate(all(live.get(k)==v for k,v in post.items()),'MOUNT_ETAG')
+                session.write(label+'-disable',url+':disable','POST',dict(etag=post['etag']))
+                live=session.call(url)
+            gate(live.get('name')==post['name'] and live.get('state')=='DISABLED','MOUNT_UNRESOLVED')
+        except Exception:
+            unresolved.append(key)
+    return unresolved
+
+
+def signed_batch(session,scope,fixture,sign,attach,publish):
+    """Exchange only public claims, signatures and verified observations over private pipes."""
+    import base64,os,subprocess,select
+    target=session.plan['target']
+    gate(fixture['object']==target['fixture'] and fixture['bucket']==P+'-step05-fixtures-'+N and
+         fixture['sha256']=='22c3689729df208a89f4f7a2a845a8529578b3aba4f4ebda1bc3c9b95088e67c','FIXTURE_DRIFT')
+    signed=scope['signing']
+    facts={}
+    for role,name in SERVICES.items():
+        origin='https://'+name+'-'+N+'.asia-south1.run.app'
+        facts[role]=dict(origin=origin,routeOrigin='https://'+h['PILOT_TAG']+'---'+origin[8:],
+            principal=member(role).split(':')[1],uid=target['uids'][role],
+            serviceUid=scope['baselines'][role]['uid'],revision=name+'-p-'+target['run'][1:],
+            image=scope['images'][role],attachments={k:secret_parent(k)+'/versions/1'
+                for k in MOUNTS if k!='cursor' or role=='backend'})
+    inputs={k:signed[k] for k in ('publicKeys','signerPins','proposal','evidence','sourceRevision','managedPhotoId')}
+    inputs.update(target=target,facts=facts,fixtureGeneration=fixture['generation'],
+                  declarationStartsAtMs=int(scope['dispatch'].timestamp()*1000)-300000,
+                  startsAtMs=int(scope['dispatch'].timestamp()*1000),expiresAtMs=int(scope['end'].timestamp()*1000))
+    cmd=['node','--input-type=module','-e',
+         "import {signingExchange} from './step05-mvp-signed-inputs.mjs'; await signingExchange()"]
+    with subprocess.Popen(cmd,cwd=h['HERE'],env={'PATH':os.environ['PATH']},stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
+        try:
+            reply=inputs
+            for step in ('controller','attach','observation','publish','lifecycle','lifecycle','complete'):
+                gate(now()<session.stop,'SIGNING_EXPIRED')
+                child.stdin.write(json.dumps(reply,separators=(',',':')).encode()+b'\n')
+                child.stdin.flush()
+                gate(select.select([child.stdout],[],[],20)[0],'SIGNING_TIMEOUT')
+                buf=child.stdout.readline(262145)
+                gate(buf.endswith(b'\n') and len(buf)<=262144,'SIGNING_EXCHANGE')
+                msg=json.loads(buf)
+                gate(msg['step']==step,'SIGNING_ORDER')
+                value=msg['value']
+                if step=='complete':
+                    child.stdin.close()
+                    gate(child.wait(timeout=5)==0,'SIGNING_EXIT')
+                    return value
+                if step=='attach':
+                    gate(value['trust']==signed['signerPins']['controller'],'TRUST_PIN')
+                    raw=base64.b64decode(value['config'],validate=True)
+                    gate(json.loads(raw)['configuration']['roles']==facts,'ATTACHMENT_DRIFT')
+                    reply=attach(publish_mounts(session,scope['mounts'],raw,value['trust']))
+                elif step=='publish':
+                    reply=publish(value)
+                else:
+                    raw=base64.b64decode(value,validate=True)
+                    reply=base64.b64encode(sign(step,raw)).decode()
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+ROLE_API='https://iam.googleapis.com/v1/'
+
+
+def reconcile_roles(session,scope):
+    names=validate_roles(scope['definitions'])
+    existing={}
+    for kind,row in role_requirements().items():
+        name=row['suggestedRole']
+        gate(names[kind]==name and now()+timedelta(seconds=30)<scope['dispatch'],'ROLE_SCOPE')
+        try:
+            existing[name]=session.call(ROLE_API+name)
+        except ValueError as exc:
+            gate(str(exc)=='CONTROL_HTTP_404' and kind!='Invoke','ROLE_UNKNOWN')
+            existing[name]=None
+    requests=role_create_requests(scope['roleSupport'],existing)
+    gate(digest(requests)==scope['roleChangesHash'],'ROLE_APPROVAL_DRIFT')
+    for kind,req in requests.items():
+        label='role-'+kind
+        gate(not (session.out/(label+'.intent')).exists() and now()+timedelta(seconds=30)<scope['dispatch'],
+             'ROLE_WINDOW_OR_REPLAY')
+        result=session.write(label,req['url'],req['method'],req['body'])
+        name=names[kind]
+        gate(result.get('name')==name and result.get('etag'),'ROLE_OUTCOME_UNKNOWN')
+        live=session.call(ROLE_API+name)
+        gate(live.get('etag')==result['etag'],'ROLE_ETAG')
+        existing[name]=live
+        h['save'](session.out/(label+'.verified'),live)
+    validate_roles({kind:existing[name] for kind,name in names.items()})
+
+
+def retire_roles(session,until):
+    from urllib.parse import quote
+    unresolved=[]
+    for kind,row in role_requirements().items():
+        label='role-'+kind
+        path=session.out/(label+'.intent')
+        if not path.exists():
+            continue
+        try:
+            name=row['suggestedRole']
+            intent=json.loads(path.read_bytes())
+            gate(kind!='Invoke' and intent['method']=='POST' and intent['url']==ROLE_API+PROJECT+'/roles'
+                 and intent['body']['roleId']==name.split('/')[-1],'ROLE_INTENT')
+            response=json.loads((session.out/(label+'.response')).read_bytes())
+            gate(response.get('name')==name and response.get('etag') and
+                 now()+timedelta(seconds=30)<until,'ROLE_OWNERSHIP')
+            url=ROLE_API+name
+            live=session.call(url)
+            if not (session.out/(label+'-delete.intent')).exists():
+                gate(live['name']==name and live['etag']==response['etag'] and not live.get('deleted') and
+                     sorted(live['includedPermissions'])==row['permissions'],'ROLE_DRIFT')
+                session.write(label+'-delete',url+'?etag='+quote(live['etag'],safe=''),'DELETE',None)
+                live=session.call(url)
+            gate(live.get('deleted') is True and live.get('name')==name,'ROLE_DELETE_UNKNOWN')
+        except Exception:
+            unresolved.append(kind)
+    return unresolved
+
+
+def prepare_billing(session,scope):
+    # Reuse the original alert and recipients. Only the exact, newly approved
+    # link may be made. No API activation or OFF deployment is implied.
+    b=h['b']
+    gate(session.account==scope['account'] and scope['link']==dict(billingAccountName=session.account)
+         and scope['unlink']==dict(billingAccountName='') and
+         not any((session.out/(label+'.intent')).exists() for label in ('link','unlink')),'BILLING_SCOPE')
+    session.recover_by=scope['recoverBy']
+    acct=session.call(b['BILL']+session.account)
+    gate(acct.get('name')==session.account and acct.get('open') is True and
+         acct.get('currencyCode','INR')=='INR' and b['off'](session.call(b['LINK'])),'TRIAL_DRIFT')
+    session.precheck_recipients()
+    gate(b['off'](session.call(b['LINK'])) and now()+timedelta(seconds=60)<scope['dispatch'],'LINK_DRIFT')
+    session.write('link',b['LINK'],'PUT',scope['link'])
+    h['save'](session.out/'link.verified',session.wait_link(True))
+    session.budget_read()
+    if scope['temporaryDNS']:
+        gate(session.state()=='DISABLED' and not (session.out/'dns-enable.intent').exists(),'DNS_PREIMAGE')
+        session.change_dns(True)
+
+
+def settle_probes(session,jobs,pending,until):
+    """Use an owned settled receipt even if log collection failed. Do not rerun Jobs."""
+    index=len(jobs)
+    prefix='probe-%02d-'%index
+    def saved(key):
+        return session.out/(prefix+key)
+    if saved('retired').exists():
+        gate(jobs and json.loads(saved('retired').read_bytes())==
+             dict(uid=jobs[-1]['job']['uid'],deleted=True),'JOB_RETIRE_RECEIPT')
+        return
+    gate(not saved('delete.intent').exists(),'JOB_DELETE_UNKNOWN')
+    if pending is not None and saved('run.intent').exists():
+        if saved('settled').exists():
+            receipt=json.loads(saved('settled').read_bytes())
+            gate(receipt['request']==pending,'JOB_RECEIPT_DRIFT')
+            retire_probe_job(session,receipt,index,until)
+        else:
+            recover_probe_job(session,pending,index,until)
+        return
+    if pending is not None and any(saved(k+'.intent').exists() for k in ('create','patch')):
+        gate(saved('ready').exists(),'JOB_WRITE_UNKNOWN')
+        ready=job_readback(pending,json.loads(saved('ready').read_bytes()))
+        live=job_readback(pending,session.call(RUN_V2+job_name(ready['name'])),ready['uid'])
+        gate(live['etag']==ready['etag'] and live.get('executionCount',0)==len(jobs)
+             and live.get('latestCreatedExecution')==ready.get('latestCreatedExecution'),'JOB_RECOVERY_DRIFT')
+        if jobs:
+            prior=jobs[-1]['execution']
+            gate(live['latestCreatedExecution']['name']==prior['name'] and
+                 live['latestCreatedExecution'].get('completionTime'),'JOB_RECOVERY_PENDING')
+        else:
+            gate(not live.get('latestCreatedExecution'),'JOB_RECOVERY_PENDING')
+        delete_settled_job(session,live,index,until)
+        return
+    if jobs:
+        retire_probe_job(session,jobs[-1],index,until)
+
+
+def fixture_payload():
+    import base64
+    path=h['HERE'].parent/'tests/integration/fixtures/step05-synthetic-32x24.webp'
+    data=path.read_bytes()
+    pin=h['sha'](data)
+    gate(pin=='22c3689729df208a89f4f7a2a845a8529578b3aba4f4ebda1bc3c9b95088e67c','FIXTURE_DRIFT')
+    return dict(base64=base64.b64encode(data).decode(),sha256=pin)
+
+
+def retire_objects(session,observer,objects,until):
+    """Only the two reconciled Publisher generations from this attempt."""
+    from urllib.parse import quote
+    target=session.plan['target']
+    unresolved=[]
+    for kind,index in (('activation',1),('fixture',0)):
+        prefix='probe-%02d-'%index
+        if kind not in objects:
+            if (session.out/(prefix+'run.intent')).exists():
+                unresolved.append(kind)
+            continue
+        try:
+            def load(suffix):
+                return json.loads((session.out/(prefix+suffix)).read_bytes())
+            (_,resource,_),=probe_cases(target,'publisher',kind+'-create')
+            initial=load('before')[resource]
+            created=load('after')[resource]
+            log=load('log.verified')
+            row,=log['result']['rows']
+            generation=objects[kind]['generation']
+            gate(initial==dict(resource=resource,absent=True) and log['actor']=='publisher' and
+                 log['mode']==kind+'-create' and log['probeResultsVerified'] is True and
+                 log['result']['subject']==target['uids']['publisher'] and
+                 row['resource']==resource and row['outcome']=='OK' and row['permission']=='storage.objects.create'
+                 and row['contentSha256']==objects[kind]['sha256'] and
+                 re.fullmatch('[1-9][0-9]{0,19}',generation) and created['generation']==row['generation']==generation,
+                 'OBJECT_OWNERSHIP')
+            bucket=resource.split('/')[3]
+            url='https://storage.googleapis.com/storage/v1/b/'+bucket+'/o/'+quote(target[kind],safe='')
+            label='retire-'+kind
+            intent=session.out/(label+'.intent')
+            request=dict(url=url+'?generation='+generation+'&ifGenerationMatch='+generation,
+                         method='DELETE',etag=created['etag'],execution=log['executionUid'])
+            if not intent.exists():
+                gate(now()+timedelta(seconds=40)<until and storage_state(observer,resource)==created,'OBJECT_DRIFT')
+                h['save'](intent,request)
+                # Storage deletion returns an empty 204. Never retry a missing response.
+                with session.sessions[0].request('DELETE',request['url'],allow_redirects=False,timeout=(5,15)) as r:
+                    gate(r.status_code==204,'OBJECT_DELETE_UNKNOWN')
+                h['save'](session.out/(label+'.response'),dict(status=204))
+            else:
+                gate(json.loads(intent.read_bytes())==request,'OBJECT_DELETE_DRIFT')
+            try:
+                observer.call(url+'?generation='+generation)
+            except ValueError as exc:
+                gate(str(exc)=='CONTROL_HTTP_404','GENERATION_UNKNOWN')
+            else:
+                raise ValueError('GENERATION_RETAINED')
+            gate(storage_state(observer,resource)==initial,'OBJECT_REPLACED')
+            result=session.out/(label+'.verified')
+            if not result.exists():
+                h['save'](result,dict(bucket=bucket,object=target[kind],generation=generation,absent=True))
+        except Exception:
+            unresolved.append(kind)
+    return unresolved
+
+
 def candidate_batch(session,observer,owner):
     """One in-process sequence for an authenticated owner integration.
 
@@ -874,6 +1205,7 @@ def candidate_batch(session,observer,owner):
          and scope['end']-scope['dispatch']<=timedelta(minutes=20)
          and scope['recoverBy']-scope['start']<=timedelta(hours=5),'CANDIDATE_AUTHORITY')
     a['c']['cost'](scope['cost'])
+    gate(type(scope['temporaryDNS']) is bool and session.account==scope['account'],'OPERATION_SCOPE')
     session.stop=scope['end']
     baselines=scope['baselines']
     gate(set(baselines)==set(SERVICES),'OFF_COVERAGE')
@@ -881,6 +1213,7 @@ def candidate_batch(session,observer,owner):
     for role,image in scope['images'].items():
         off=plan['privateOff'][role]['spec']['template']['spec']['containers'][0]['image']
         gate(re.fullmatch(re.escape(off.split('@')[0])+r'@sha256:[a-f0-9]{64}',image),'CANDIDATE_IMAGE')
+    fixture_bytes=fixture_payload()
     reviewed_access(plan,'projected',owner.effective('projected'))
     changes=approved_changes(plan,scope['policies'],scope['definitions'],scope['start'],
                              scope['end'],scope['iamHash'])
@@ -888,13 +1221,17 @@ def candidate_batch(session,observer,owner):
     jobs=[]
     records=[]
     objects={}
+    pending=None
     def probe(actor,mode,publication=None):
+        nonlocal pending
         deadline=min(session.stop,now()+timedelta(minutes=20))
         req=probe_job(plan,actor,mode,deadline,objects if mode=='storage-read' else None,publication)
         index=len(jobs)
         pin=owner.approved_probe(index,req)
+        pending=req
         settled,rows,raw=storage_probe(session,observer,req,pin,index,deadline,jobs[-1] if jobs else None)
         jobs.append(settled)
+        pending=None
         records.extend(rows)
         if publication is not None:
             kind=mode.split('-')[0]
@@ -910,13 +1247,14 @@ def candidate_batch(session,observer,owner):
         gate(set(objects)=={'fixture'} and set(observed)==set(SERVICES),'PUBLICATION_SEQUENCE')
         return probe('publisher','activation-create',publication)
     try:
-        owner.prepare(session,scope)
+        prepare_billing(session,scope)
         h['save'](session.out/'pregrant-dns',candidate_dns(session))
+        reconcile_roles(session,scope)
         apply_policies(session,changes,scope['iamHash'],scope['dispatch'])
         readback=owner.effective('readback')
         result=reviewed_access(plan,'readback',readback)
-        fixture=probe('publisher','fixture-create',owner.fixture())
-        signed=owner.signed_rehearsal(fixture,attach,publish)
+        fixture=probe('publisher','fixture-create',fixture_bytes)
+        signed=signed_batch(session,scope,fixture,owner.sign,attach,publish)
         gate(all(signed['configuration']['roles'][role]['image']==image for role,image in scope['images'].items())
              and set(objects)=={'fixture','activation'} and signed['lifecycle']['runId']==target['run'] and
              signed['lifecycle']['startsAtMs']==int(scope['dispatch'].timestamp()*1000) and
@@ -941,12 +1279,17 @@ def candidate_batch(session,observer,owner):
         owner.verify_durable_results(journey)
     finally:
         # Settle failed/pending jobs and unknown writes before dependent cleanup.
+        settle_probes(session,jobs,pending,scope['recoverBy'])
         owner.settle(session,jobs)
         unresolved=restore_tags(session,baselines,scope['requests'],scope['recoverBy'])
         gate(not unresolved,'UNRESOLVED_TRAFFIC')
-        owner.retire_owned_resources(session,objects)
-        gate(not restore_policies(session,changes,scope['iamHash'],scope['recoverBy']),'UNRESOLVED_IAM')
-        owner.restore_and_unlink(session)
+        owner.retire_candidates_and_data(session)
+        generations=retire_objects(session,observer,objects,scope['recoverBy'])
+        mounts=disable_mounts(session,scope.get('mounts',{}),scope['recoverBy'])
+        policies=restore_policies(session,changes,scope['iamHash'],scope['recoverBy'])
+        roles=retire_roles(session,scope['recoverBy']) if not policies else ['IAM_UNRESOLVED']
+        gate(not generations and not mounts and not policies and not roles,'UNRESOLVED_RECOVERY')
+        session.recover(scope)
     a['c']['verify_close'](plan,owner.settlement())
     return dict(status='REVIEW_REQUIRED',executionAllowed=False)
 

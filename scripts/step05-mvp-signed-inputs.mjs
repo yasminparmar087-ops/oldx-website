@@ -152,3 +152,38 @@ export async function signedRehearsal(input,ports,clock=Date.now){
   expiresAtMs:lifecycle.expiresAtMs});
  return {configuration,proof,stop,lifecycle,activation};
 }
+
+// Private subprocess protocol used only by candidate_batch. Credentials never
+// cross this pipe. The caller returns signatures from isolated signing contexts.
+export async function signingExchange(){
+ const {createInterface}=await import('node:readline');
+ const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
+ const it=lines[Symbol.asyncIterator]();
+ const read=async()=>{
+  const line=await it.next();
+  check(!line.done&&line.value.length<=262144,'EXCHANGE_INPUT');
+  return JSON.parse(line.value);
+ };
+ const ask=(step,value)=>{
+  process.stdout.write(JSON.stringify({step,value})+'\n');
+  return read();
+ };
+ try{
+  const input=await read();
+  targetCheck(input.target);
+  const {prepareMvp}=await import('./step05-mvp.mjs');
+  const projection=await prepareMvp(input.target);
+  // Use only the reviewed, locally projected policy module. No source or
+  // module URL is supplied by the owner packet.
+  const source=projection.sources['scripts/c2-h2-lifecycle-signing-status-contract.mjs'];
+  const {createC2H2MultiSignLifecyclePolicy}=await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+  const policyFor=proposal=>createC2H2MultiSignLifecyclePolicy({enabled:true,proposal,
+   mode:'bounded-per-request-multisign-v1',maxSignAttempts:6});
+  input.policy=policyFor(input.proposal);
+  const result=await signedRehearsal(input,{policyFor,
+   sign:async(role,bytes)=>Buffer.from(await ask(role,bytes.toString('base64')),'base64'),
+   attachAndObserve:(raw,trust)=>ask('attach',{config:raw.toString('base64'),trust}),
+   publishAndObserve:value=>ask('publish',value)});
+  process.stdout.write(JSON.stringify({step:'complete',value:result})+'\n');
+ }finally{lines.close();}
+}

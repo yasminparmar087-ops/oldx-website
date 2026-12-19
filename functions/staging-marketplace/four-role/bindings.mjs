@@ -113,7 +113,7 @@ export async function createFourRoleRuntime({enabled=false,role,authority,config
  attestationAudience:ga,getInvokerCredential:id.getInvokerCredential,getGatewayAttestation:id.getWebsiteAttestation,
  requestSigning:signing,fetchBackend:(url,init)=>protocol.send('backend',new URL(url).pathname,init.body,
  {...current(),operation:new URL(url).pathname.split('/').at(-1),headers:init.headers,signal:init.signal})},now});
- return Object.freeze({ready:true,origin:facts.gateway.origin,isBound:()=>authority.fresh(),close:async()=>{},async fetch(request){
+ return Object.freeze({ready:true,origin:facts.gateway.origin,routeOrigin:facts.gateway.routeOrigin,isBound:()=>authority.fresh(),close:async()=>{},async fetch(request){
  try{const ctx=await protocol.receive(request,{fromRoles:['mediator'],path:new URL(request.url).pathname});
  return scope.run(ctx,()=>gateway.fetch(new Request(request.url,{method:'POST',headers:request.headers,body:ctx.body,signal:request.signal})));
  }catch{return new Response(null,{status:403});}
@@ -130,7 +130,7 @@ export async function createFourRoleRuntime({enabled=false,role,authority,config
  },
  fetchPrivateGateway:(url,init)=>protocol.send('gateway',new URL(url).pathname,init.body,
  {...current(),operation:new URL(url).pathname.split('/').at(-1),headers:init.headers,signal:init.signal}),now});
- return Object.freeze({ready:true,origin:facts.mediator.origin,isBound:()=>authority.fresh(),close:native.close,async fetch(request){
+ return Object.freeze({ready:true,origin:facts.mediator.origin,routeOrigin:facts.mediator.routeOrigin,isBound:()=>authority.fresh(),close:native.close,async fetch(request){
  // Private bounded synthetic acceptance surface, NOT a public browser IAM
  // endpoint. User Firebase auth is consumed here; guest backend auth stays empty.
  try{

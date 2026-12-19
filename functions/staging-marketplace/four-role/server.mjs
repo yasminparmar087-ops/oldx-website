@@ -27,6 +27,11 @@ export function createFourRoleServer({role,runtime={ready:false},loadRuntime,reh
  if(!bound()){
  if(rehearsal&&acceptedProof!==undefined){res.writeHead(503);res.end();return;}
  activationAttempt??=Promise.resolve().then(()=>loadRuntime({rehearsalProof,clientAssertion})).then(value=>{
+  // Do not cache a partially bound runtime. A cold-start failure must
+  // never leave a warm listener accepting the untagged service host.
+  if(value?.ready===true&&(!candidateOrigins(role).some(route=>
+   route.routeOrigin===value.routeOrigin&&route.origin===value.origin)||
+   req.headers.host!==new URL(value.routeOrigin).host))throw Error('CANDIDATE_ORIGIN');
   runtime=value;
   if(rehearsal&&bound())acceptedProof=rehearsalProof;
  }).finally(()=>{if(rehearsal&&acceptedProof===undefined)activationAttempt=undefined;});

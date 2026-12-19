@@ -229,7 +229,7 @@ MOUNTS={'config':('runtime-config','/run/oldx/config','runtime.json'),
         'trust':('controller-trust','/run/oldx/trust','controller-spki.sha256'),
         'cursor':('backend-cursor','/run/oldx/cursor','cursor-key')}
 
-def candidate_request(plan,role,baseline,live,versions):
+def candidate_request(plan,role,baseline,live,versions,*,image=None):
     gate(role in ROLES and plan['target']['project']==a['P']
          and plan['target']['number']==a['N'],'CANDIDATE_TARGET')
     run=plan['target']['run']
@@ -248,12 +248,22 @@ def candidate_request(plan,role,baseline,live,versions):
     name=meta['name']+'-p-'+run[1:]
     gate(len(name)<=63 and name!=rev,'CANDIDATE_REVISION')
     template['metadata']['name']=name
+    # Backend waits on Reader, which must call Backend to charge the durable
+    # status-read budget. Keep the single instance and allow that callback.
+    if role=='backend':
+        gate(template['spec']['containerConcurrency']==1,'BACKEND_BASELINE')
+        template['spec']['containerConcurrency']=2
     c,=template['spec']['containers']
     gate(c['env']==[dict(name='OLDX_H2AH_ENABLED',value='false')]
          and re.fullmatch(r'asia-south1-docker\.pkg\.dev/'+a['P']+'/'+a['P']+
              r'-images/[a-z0-9-]+@sha256:[a-f0-9]{64}',c['image']) is not None
          and template['spec']['serviceAccountName'].endswith('@'+a['P']+'.iam.gserviceaccount.com'),
          'CANDIDATE_IMAGE_OR_IDENTITY')
+    # A separately admitted candidate digest never changes the OFF preimage.
+    if image is not None:
+        repository=c['image'].split('@')[0]
+        gate(re.fullmatch(re.escape(repository)+r'@sha256:[a-f0-9]{64}',image),'CANDIDATE_IMAGE')
+        c['image']=image
     c['env']=[dict(name=k,value=v) for k,v in (
         ('OLDX_H2AH_ENABLED','true'),('OLDX_H2AH_PRIVATE_REHEARSAL','true'),
         ('OLDX_FIREBASE_PROJECT_ID',a['P']),('OLDX_FIREBASE_ENV','staging'))]

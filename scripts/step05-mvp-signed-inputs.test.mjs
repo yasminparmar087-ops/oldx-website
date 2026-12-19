@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {generateKeyPairSync,sign} from 'node:crypto';
 import {prepareMvp} from './step05-mvp.mjs';
-import {declarationInput,observationInput,lifecycleInput} from './step05-mvp-signed-inputs.mjs';
+import {signedRehearsal,declarationInput,observationInput,lifecycleInput} from './step05-mvp-signed-inputs.mjs';
 test('unsigned inputs match projected runtime signed claim validators, no cloud',async()=>{
  const project='bajuto-step05-synth',number='888378486197',run='r'+'a'.repeat(24);
  const uids=Object.fromEntries(['reader','backend','gateway','mediator','client','publisher'].map((r,i)=>[r,'10000000000000000000'+(i+1)]));
- const target={project,number,run,uids,kmsSpki:'a'.repeat(64),activation:'step05/activation/'+'b'.repeat(32)+'.json',fixture:'step05/v2/synthetic/'+'c'.repeat(32)+'.webp'};
+ const kms=generateKeyPairSync('rsa',{modulusLength:2048}).publicKey;
+ const target={project,number,run,uids,kmsSpki:(await import('node:crypto')).createHash('sha256').update(kms.export({type:'spki',format:'der'})).digest('hex'),activation:'step05/activation/'+'b'.repeat(32)+'.json',fixture:'step05/v2/synthetic/'+'c'.repeat(32)+'.webp'};
  const projected=await prepareMvp(target);
  const mod=await import('data:text/javascript;base64,'+Buffer.from(projected.sources['functions/staging-marketplace/four-role/contract.mjs']).toString('base64'));
  const pm=await import('data:text/javascript;base64,'+Buffer.from(projected.sources['scripts/c2-h2-lifecycle-signing-status-contract.mjs']).toString('base64'));
@@ -47,4 +48,28 @@ test('unsigned inputs match projected runtime signed claim validators, no cloud'
  assert.ok(admission);
  assert.ok(mod.activateRehearsalDeclaration(d,{activation,bytes,admission,now:()=>now}));
  assert.equal(mod.activateRehearsalDeclaration(d,{activation,bytes,admission,now:()=>end}),null);
+
+ const full={...input,proposal,publicKeys:{controller:pem(0),observation:pem(1),lifecycle:pem(2),
+   kms:kms.export({type:'spki',format:'pem'})},evidence:Object.fromEntries(
+    ['identity','iam','media','cleanup','security','rollback'].map(k=>[k,mod.sha(k)]))};
+ const order=[];
+ let runtime,observed;
+ const ports={policyFor:p=>pm.createC2H2MultiSignLifecyclePolicy({enabled:true,proposal:p,
+  mode:'bounded-per-request-multisign-v1',maxSignAttempts:6}),
+  sign:(role,bytes)=>{order.push(role);return sign('RSA-SHA256',bytes,keys[['controller','observation','lifecycle'].indexOf(role)].privateKey);},
+  attachAndObserve:(raw,trust)=>{assert.equal(trust,pin(0));runtime=JSON.parse(raw);return readbacks;},
+  publishAndObserve:pub=>{
+   observed=Buffer.from(pub.base64,'base64');
+   return {bucket:configuration.activation.bucket,object:target.activation,generation:'44',sha256:mod.sha(observed)};
+  }};
+ await assert.rejects(signedRehearsal({...full,publicKeys:{...full.publicKeys,controller:pem(1)}},ports,()=>now),/CUSTODY_PIN/);
+ assert.deepEqual(order,[]);
+ const signed=await signedRehearsal(full,ports,()=>now-1000);
+ assert.deepEqual(order,['controller','observation','lifecycle','lifecycle']);
+ const declaration=mod.createRehearsalDeclaration({...runtime,enabled:true,controllerSpkiSha256:pin(0),now:()=>now});
+ const admitted=mod.verifyRehearsalAdmission(declaration,signed.proof,pem(2),()=>now);
+ const authority=mod.activateRehearsalDeclaration(declaration,{activation:signed.activation,bytes:observed,admission:admitted,now:()=>now});
+ assert.ok(mod.verifyRehearsalStop(authority,signed.stop));
+ assert.equal(mod.sha(JSON.stringify(runtime.releaseContract)),signed.lifecycle.releaseDigest);
+ await assert.rejects(signedRehearsal(full,{...ports,publishAndObserve:x=>({...ports.publishAndObserve(x),sha256:mod.sha('other')})},()=>now),/PUBLICATION_DRIFT/);
 });

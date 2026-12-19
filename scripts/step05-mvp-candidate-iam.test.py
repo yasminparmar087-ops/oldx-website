@@ -264,5 +264,231 @@ class ProbeLifecycleTest(CandidateIamTest):
             self.assertIsNone(session.live)
             self.assertEqual(session.writes[-1],'DELETE')
 
+    def test_pending_recovery(self):
+        import tempfile,json
+        from types import SimpleNamespace
+        plan,_,_,_,end=self.fixture()
+        spec=json.loads((Path(__file__).resolve().parents[1]/'deployment/four-role/manifest.json').read_bytes())['services']['reader']['cloudRunServiceTemplate']
+        spec['spec']['template']['spec']['containers'][0]['image']='asia-south1-docker.pkg.dev/'+P+'/'+P+'-images/oldx-c2-kms-reader@sha256:'+'a'*64
+        plan['privateOff']={'reader':spec}
+        req=m['probe_job'](plan,'client','off-health',m['now']()+timedelta(minutes=5))
+        name=req['name']
+        ename=name+'/executions/owned'
+        url=m['RUN_V2']+name
+        op=PROJECT+'/locations/asia-south1/operations/known'
+        ready=dict(req['body'],name=name,uid='job',generation='1',observedGeneration='1',
+                   etag='ready',terminalCondition=dict(state='CONDITION_SUCCEEDED'))
+        live=dict(ready,executionCount=1,latestCreatedExecution=dict(name=ename),etag='after')
+        ex=dict(name=ename,uid='ex',etag='pending',job=name,taskCount=1,parallelism=1,
+                template=ready['template']['template'])
+        operation=dict(name=op,metadata=dict(name=ename,uid='ex'))
+        writes=[]
+        def call(u):
+            if u==url and live.get('deleteTime'):raise ValueError('CONTROL_HTTP_404')
+            return {url:live,m['RUN_V2']+ename:ex,m['RUN_V2']+op:operation}[u]
+        def write(label,u,method,body):
+            writes.append(method)
+            if method=='POST':
+                self.assertEqual((u,body),(m['RUN_V2']+ename+':cancel',dict(etag='pending')))
+                ex.update(cancelledCount=1,completionTime='done')
+                live['latestCreatedExecution']['completionTime']='done'
+            else:
+                self.assertEqual(u,url+'?etag=after')
+                live['deleteTime']='deleted'
+            return dict(name=op,done=True,response=ex if method=='POST' else live)
+        with tempfile.TemporaryDirectory() as tmp:
+            session=SimpleNamespace(out=Path(tmp),call=call,write=write)
+            for key,value in [('ready',ready),('run.intent',dict(url=url+':run',method='POST',body=dict(etag='ready'))),('run.response',operation)]:
+                m['h']['save'](session.out/('probe-00-'+key),value)
+            ex['uid']='foreign'
+            with self.assertRaisesRegex(ValueError,'JOB_EXECUTION_REPLACED'):
+                m['recover_probe_job'](session,req,0,end)
+            self.assertFalse(writes)
+            ex['uid']='ex'
+            m['recover_probe_job'](session,req,0,end)
+            self.assertEqual(writes,['POST','DELETE'])
+            self.assertFalse(json.loads((session.out/'probe-00-recovery').read_bytes())['acceptance'])
+
+
+class IntegratedCandidateTest(CandidateIamTest):
+    def test_reconcile_then_recover_on_unknown_access(self):
+        import tempfile,json
+        from types import SimpleNamespace
+        plan,policies,defs,start,end=self.fixture()
+        t=plan['target']
+        t['kmsSpki']='f'*64
+        manifest=json.loads((Path(__file__).resolve().parents[1]/'deployment/four-role/manifest.json').read_bytes())
+        plan['privateOff']={}
+        for role in m['SERVICES']:
+            spec=copy.deepcopy(manifest['services'][role]['cloudRunServiceTemplate'])
+            spec['spec']['template']['spec']['serviceAccountName']=m['member'](role).split(':')[1]
+            plan['privateOff'][role]=spec
+        digest=m['digest']
+        changes=m['compile_changes'](plan,policies,defs,start,end)
+        cost=dict(settledGrossINR=1,standbyAndLagINR=1,forecastINR=1,INRperUSD=80,trialRemainingINR=500,
+                  settled=True,sameTrial=True,alertsVerified=True,unlinkAuthority=True)
+        scope=dict(packet=digest(plan),project=P,run=t['run'],start=start,dispatch=end-timedelta(minutes=20),
+                   end=end,recoverBy=end+timedelta(hours=1),cost=cost,baselines=dict.fromkeys(m['SERVICES']),
+                   definitions=defs,policies=policies,iamHash=digest(changes),requests={})
+        scope['images']={role:spec['spec']['template']['spec']['containers'][0]['image'].split('@')[0]+'@sha256:'+digest(role)
+                         for role,spec in plan['privateOff'].items()}
+        domains='ancestry iam roleContents aliases credentials selectors serviceAgents data custody administration resourceContexts noDrift'
+        def effective(phase):
+            snapshot=dict(targetSha256=digest(t),phase=phase,rights=plan['rights'],controls=[],
+                          unknown=[] if phase=='projected' else ['unresolved'],
+                          evidence={k:digest(k) for k in domains.split()})
+            return dict(snapshot=snapshot,hash=digest(snapshot))
+        steps=[]
+        owner=SimpleNamespace(admit=lambda plan:scope,effective=effective,prepare=lambda *_:steps.append('prepare'),
+            settle=lambda *_:steps.append('settle'),retire_owned_resources=lambda *_:steps.append('retire'),
+            restore_and_unlink=lambda *_:steps.append('unlink'))
+        with tempfile.TemporaryDirectory() as tmp:
+            class Fake:
+                out=Path(tmp)
+                account='billingAccounts/AAAAAA-BBBBBB-CCCCCC'
+                state={v['api']['read']:copy.deepcopy(v['before']) for v in changes.values()}
+                writes=[]
+                def call(self,url,method='GET',body=None):
+                    return copy.deepcopy(self.state[url])
+                def write(self,label,url,method,body):
+                    m['h']['save'](self.out/(label+'.intent'),dict(url=url,method=method,body=body))
+                    self.writes.append(label)
+                    row=next(v for v in changes.values() if v['api']['write']==url)
+                    after=copy.deepcopy(body if method=='PUT' else body['policy'])
+                    after['etag']=label
+                    self.state[row['api']['read']]=after
+                    m['h']['save'](self.out/(label+'.response'),after)
+                    return after
+            session=Fake()
+            session.plan=plan
+            session.stop=end
+            q={k:v['url'] for k,v in m['a']['scope'](plan,session.account).items()}
+            session.state.update({q['dnsService']:dict(state='ENABLED'),
+                q['vpc']:dict(name=m['a']['VPC'],autoCreateSubnetworks=False),
+                q['subnet']:dict(name=m['a']['SUB'],privateIpGoogleAccess=True,
+                                network='https://example.invalid/'+PROJECT+'/global/networks/'+m['a']['VPC']),
+                q['managedZones']:{},q['responsePolicies']:{},q['policies']:{'nextPageToken':'more'}})
+            with self.assertRaisesRegex(ValueError,'DNS_DRIFT'):
+                m['candidate_dns'](session)
+            session.state[q['policies']]={}
+            with self.assertRaisesRegex(ValueError,'ACCESS_OR_STORAGE_MISMATCH'):
+                m['candidate_batch'](session,None,owner)
+            self.assertEqual(len(session.writes),22)
+            self.assertEqual(steps,['prepare','settle','retire','unlink'])
+            for row in changes.values():
+                self.assertTrue(m['restored_policy'](row['before'],session.state[row['api']['read']]))
+            with self.assertRaises(FileExistsError):
+                m['candidate_batch'](session,None,owner)
+            self.assertEqual(len(session.writes),22)
+
+    def test_packaged_routes(self):
+        import tempfile,tarfile,io,json
+        root=Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'mock.tgz'
+            for original in (True,False):
+                with tarfile.open(path,'w:gz') as out:
+                    for role in ('mediator','gateway'):
+                        files={}
+                        def add(name,raw):
+                            info=tarfile.TarInfo(role+'/'+name)
+                            info.size=len(raw)
+                            out.addfile(info,io.BytesIO(raw))
+                        for filename in ('server','bindings','bootstrap'):
+                            name='functions/staging-marketplace/four-role/'+filename+'.mjs'
+                            raw=(root/name).read_bytes()
+                            if original and filename=='bindings':
+                                raw=raw.replace(('routeOrigin:facts.'+role+'.routeOrigin,').encode(),b'')
+                            files[name]=m['h']['sha'](raw)
+                            add(name,raw)
+                        add('deployment/four-role/source-provenance.json',json.dumps(dict(role=role,files=files)).encode())
+                pin=m['h']['sha'](path.read_bytes())
+                self.assertEqual(m['retained_routes'](path,pin),['mediator','gateway'] if original else [])
+            with self.assertRaisesRegex(ValueError,'ARCHIVE_DRIFT'):
+                m['retained_routes'](path,'a'*64)
+
+    def test_private_attach_observe_and_untag(self):
+        import tempfile,json
+        plan,*_=self.fixture()
+        manifest=json.loads((Path(__file__).resolve().parents[1]/'deployment/four-role/manifest.json').read_bytes())
+        h=m['h']
+        plan['privateOff']={}
+        base,requests,services,images={},{},{},{}
+        versions=dict(config='1',trust='1',cursor='1')
+        for role,name in m['SERVICES'].items():
+            spec=copy.deepcopy(manifest['services'][role]['cloudRunServiceTemplate'])
+            plan['privateOff'][role]=spec
+            cfg=spec['spec']['template']['spec']
+            cfg['serviceAccountName']=m['member'](role).split(':')[1]
+            cfg.pop('volumes',None)
+            c=cfg['containers'][0]
+            c.pop('volumeMounts',None)
+            c['startupProbe']['httpGet']['path']='/health'
+            c['image']='asia-south1-docker.pkg.dev/'+P+'/'+P+'-images/'+name+'@sha256:'+m['digest'](role)
+            live=copy.deepcopy(spec)
+            rev=name+'-off'
+            live['metadata'].update(uid=role,resourceVersion='1',generation=1)
+            live['spec']['traffic']=[dict(revisionName=rev,percent=100)]
+            live['status']=dict(conditions=[dict(type='Ready',status='True')],observedGeneration=1,
+                 latestReadyRevisionName=rev,latestCreatedRevisionName=rev,traffic=copy.deepcopy(live['spec']['traffic']))
+            base[role]=dict(uid=role,revision=rev)
+            services[h['ROOT']+'/'+name]=live
+            images[role]=c['image'].split('@')[0]+'@sha256:'+m['digest']('candidate-'+role)
+            req=h['candidate_request'](plan,role,base[role],live,versions if role=='backend' else dict(config='1',trust='1'),image=images[role])
+            self.assertEqual(req['spec']['template']['spec']['containers'][0]['image'],images[role])
+            self.assertNotEqual(c['image'],images[role])
+            requests[role]=m['digest'](req)
+        with tempfile.TemporaryDirectory() as tmp:
+            class Fake:
+                out=Path(tmp)
+                account='billingAccounts/AAAAAA-BBBBBB-CCCCCC'
+                stop=m['now']()+timedelta(minutes=20)
+                def call(self,url,method='GET',body=None):
+                    return copy.deepcopy(services[url])
+                def wait_ready(self,url,uid,exclude_revision):
+                    return self.call(url)
+                def write(self,label,url,method,body):
+                    h['save'](self.out/(label+'.intent'),dict(url=url,method=method,body=body))
+                    live=copy.deepcopy(body)
+                    old=services[url]
+                    generation=old['metadata']['generation']+1
+                    live['metadata'].update(uid=old['metadata']['uid'],generation=generation,resourceVersion=str(generation))
+                    rev=live['spec']['template']['metadata']['name']
+                    live['status']=dict(conditions=[dict(type='Ready',status='True')],observedGeneration=generation,
+                        latestReadyRevisionName=rev,latestCreatedRevisionName=rev,traffic=copy.deepcopy(live['spec']['traffic']))
+                    services[url]=live
+                    return live
+            session=Fake()
+            session.plan=plan
+            q={k:v['url'] for k,v in m['a']['scope'](plan,session.account).items()}
+            services.update({q['dnsService']:dict(state='ENABLED'),
+                q['vpc']:dict(name=m['a']['VPC'],autoCreateSubnetworks=False),
+                q['subnet']:dict(name=m['a']['SUB'],privateIpGoogleAccess=True,
+                                network='https://example.invalid/'+PROJECT+'/global/networks/'+m['a']['VPC']),
+                q['managedZones']:{},q['responsePolicies']:{},q['policies']:{}})
+            with self.assertRaisesRegex(ValueError,'CANDIDATE_REQUEST_DRIFT'):
+                m['attach_candidates'](session,base,versions,dict(requests,mediator='x'),Fake(),images)
+            self.assertFalse(list(session.out.glob('*.intent')))
+            results=m['attach_candidates'](session,base,versions,requests,Fake(),images)
+            self.assertEqual(len(results),4)
+            self.assertTrue(all(row['oldPercent']==100 and row['candidatePercent']==0 for row in results.values()))
+            self.assertEqual(m['restore_tags'](session,base,requests,session.stop),[])
+            self.assertEqual(m['restore_tags'](session,base,requests,session.stop),[])
+            self.assertEqual(len(list(session.out.glob('untag-*.intent'))),4)
+
+    def test_independent_storage_metadata(self):
+        from types import SimpleNamespace
+        resource='projects/_/buckets/'+P+'-step05-fixtures-'+m['N']
+        def absent(url):
+            raise ValueError('CONTROL_HTTP_404')
+        def denied(url):
+            raise ValueError('CONTROL_HTTP_403')
+        obj=resource+'/objects/step05/v2/synthetic/abc.webp'
+        self.assertTrue(m['storage_state'](SimpleNamespace(call=absent),obj)['absent'])
+        with self.assertRaisesRegex(ValueError,'OBSERVATION_UNKNOWN'):
+            m['storage_state'](SimpleNamespace(call=denied),obj)
+        with self.assertRaisesRegex(ValueError,'OBSERVATION_INCOMPLETE'):
+            m['storage_state'](SimpleNamespace(call=lambda url:dict(nextPageToken='next')),resource)
+
 if __name__=='__main__':
     unittest.main()

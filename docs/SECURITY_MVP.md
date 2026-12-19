@@ -70,3 +70,37 @@ Bind fixture generation with create-if-absent, release digests, approval nonces,
 One 20-minute window, 20 requests, six signing attempts, 24 status reads maximum. Seller save/publish, buyer list/detail, seller edit/withdraw. Verify durable state, minimized buyer data and media. Check guest, revoked token, cross-owner, wrong role, malformed input, replay, quota and stop behavior with unchanged state on denial. No real data. Preserve V3.8 and Admin V1.2.
 
 **6 · Mandatory recovery (G8).** On failure or completion stop dispatch, settle pending work, restore pinned OFF traffic and remove candidate routes. Delete only attempt-owned generations, synthetic records and users. Reverse temporary IAM against post-write ETags, retire pilot secrets and access, stop chargeable workloads and account for retained storage, keys and logs. Remove only approved attempt-created resources after evidence preservation. Restore billing to unlinked after safe settlement. No project deletion. On ambiguity freeze further writes and reconcile the exact attempt. Verify recovery, costs and redacted audit receipts in Issue #17 before acceptance. No automatic retries or production activation. Estimate 4–7 engineering days after authority is available. Defer nonessential fleet hardening. Preserve the prior run’s 137 open negatives and seven unverified positives as historical evidence only.
+
+## 19 December 2026 · candidate integration HOLD
+
+Resume from [Issue #17 checkpoint 7808484029](https://github.com/yasminparmar087-ops/oldx-website/issues/17#issuecomment-7808484029) on `step05-v2-base-hosted-validation`. The four completed private OFF deployments remain the rollback baselines. Billing was last verified unlinked. No current Cloud state has been read. The prior runtime decision expired at 2026-12-17 06:25:18 UTC. Product and Production stay OFF.
+
+### First owner action
+
+Run the following once from this reviewed checkout on the owner machine that holds the original Step05 review directory. No credentials or private input should be copied into GitHub or chat.
+
+```sh
+python3 scripts/step05-mvp-candidate-iam.py --review
+```
+
+This offline command authenticates the retained packet and completed OFF receipt against their pins, checks the archived binding, bootstrap and listener sources against the retained archive and per-role provenance hashes, and compares the required 26 rights. It prints only a summary and intentionally exits nonzero on HOLD. An unavailable journal or mismatched pin gives no conclusion about deployed behavior. Preserve the original archive. Do not rerun builds or deployments to obtain this evidence.
+
+### Decision that changes image reuse
+
+At source checkpoint `6fb9de14a341cee1100cb1b5cb2e5339dc297d87`, the Gateway and Mediator ready objects omit `routeOrigin`. The listener caches a ready object before dereferencing that missing field. The first tagged POST can fail and the warm host guard can be skipped. The source now binds both origins and rejects an incomplete ready object before caching it. The Backend also waits for Reader, which must call the Backend ledger to reserve a status read. The candidate request allows two concurrent Backend requests on the same single instance. The OFF template remains at one.
+
+If the archive confirms the omission, keep all four existing services, images and pinned OFF revisions for rollback. The minimum decision under the current shared source contract is whether to authorize **one coherent corrected candidate release**. Each role compares its embedded source revision with the same signed declaration, and the listener is shared. A replacement must bind exact new subjects to provenance, changed-image security evidence and recovery before use. Never relabel the old source revision, modify the running images, bypass host validation or replay the original build. If the archive differs, reconcile the actual source before requesting a replacement.
+
+### One owner decision batch
+
+* Bind the actual release disposition, target, UIDs, custody and recovery, approved source, operator, private nonce, exact requests, UTC bounds and separate forward and inverse decisions. Include any required release work explicitly. Preserve existing G2 evidence where unchanged.
+* Approve only the necessary authenticated reads, budget and trial reconciliation, guarded billing link and unlink, alerts and monitoring, IAM deltas and role definitions with inverses, DNS trust checks, and private Job lifecycle. Stop at or before USD 12 including forecast and reserve USD 3 under the USD 15 ceiling.
+* Bind the three signing contexts, numeric secret versions and retirement, synthetic users, fixture and activation generations, candidate tags and rollback, the separately authorized private journey, and G8 settlement. Retain the ledger tombstone. No production, public activation or unrelated authority.
+
+### Implementation and test boundary
+
+The Python `candidate_batch` sequence combines the IAM compiler, projected and effective access comparison, DNS/VPC checks, guarded attachment, observer readbacks, Job results, independent Storage metadata, tag removal, policy inverses and settlement checks. The JS helpers assemble and verify signed inputs and exercise the authenticated 15-request sequence. Private credentials and proofs must never be written to Job arguments, logs or GitHub.
+
+**The operational command is unavailable.** Only the offline review is exposed. The Python owner interface still needs concrete private admission, role preparation, cost monitoring, signing and Secret Manager publication, the private client session and state observation integration, and recovery and settlement adapters. The JavaScript helpers have been exercised locally with ephemeral keys and mock transports. They are not connected to an approved hosted Job. Before dispatch, bind actual approved digests and versions, verify the full control closure and current DNS trust, and demonstrate authenticated provider evidence for the data checks. A 409 after completion cannot alone prove the quota or stop control. Pending or ambiguous operations must be reconciled before any dependent cleanup. Confirm actual G8 cleanup, effective revocation, OFF traffic, billing unlink and delayed gross before closing.
+
+Focused local results cover both tagged listener cases, the Backend concurrency change, signed configuration through stop verification, four caller/probe cases, successful Job lifecycle and pending cancellation with replacement rejection, retained archive checking, independent metadata errors, four-service attachment and guarded tag removal, and recovery of all 11 simulated IAM policies on inconclusive access. No live acceptance, provider settlement, new build, scan or deployment ran.

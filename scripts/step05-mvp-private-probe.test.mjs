@@ -95,3 +95,41 @@ test('exact synthetic create modes use generation-zero and reject ambiguous deni
  await assert.rejects(probe({...f,publication},fake('publisher',200,'fixture'),()=>now),/FIXTURE_PIN/);
  assert.equal(posts,5);
 });
+
+test('internal journey keeps IAM, assertion and Firebase sessions separate and stops on ambiguous writes',async()=>{
+ const {journey}=await import('./step05-mvp-private-probe.mjs');
+ const {run}=target,id='c2_'+run+'_product';
+ const save=(id,publication)=>({kind:'product',id,publication,profile:{storeId:null}});
+ const input={target,lifecycle:{runId:run,startsAtMs:now,expiresAtMs:now+60000,maxRequests:20,
+   maxSignAttempts:6,maxStatusReads:24,policyDigest:digest('policy'),declarationSha256:digest('declaration')},proof:'proof',stop:'stop',
+   bodies:{save:save(null,'draft'),publish:save(id,'publish'),list:{kind:'product',storeId:null},
+    detail:{kind:'product',id},edit:save(id,'draft'),withdraw:save(id,'withdraw')}};
+ const meta=transport('client','off-health');
+ let label,ambiguous=false,posts=0,ledger;
+ const ports={session:actor=>'fake.'+actor+'.token',intent:k=>{label=k;},
+  observe:()=>({stateSha256:digest('mock'),ledger}),verify:()=>true};
+ const send=async(url,options)=>{
+  if(url.startsWith('http://metadata.google.internal/'))return meta.fetch(url,options);
+  posts++;
+  assert.equal(new URL(url).origin,'https://oldx-step05-pilot---oldx-c2-mediator-h2ah-'+number+'.asia-south1.run.app');
+  const headers=options.headers;
+  assert.equal(headers['x-oldx-rehearsal-proof'],'proof');
+  assert.notEqual(headers['X-Serverless-Authorization'],'Bearer '+headers['x-oldx-rehearsal-client']);
+  if(['guest','stop'].includes(label))assert.equal(headers.Authorization,undefined);
+  else assert.match(headers.Authorization,/^Bearer fake\./);
+  if(['guest','revoked','malformed','wrong-role','cross-owner'].includes(label))return new Response(null,{status:403});
+  if(['quota','replay','stopped'].includes(label))return Response.json({error:{code:'STAGE_CONSUMED'}},{status:409});
+  if(ambiguous)return new Response(null,{status:202});
+  const n=['save','publish','list','detail','edit','withdraw'].indexOf(label)+1;
+  if(n)ledger={state:n===6?'COMPLETE':'READY',nextStage:n,requests:n,signAttempts:n,statusReads:n*4,
+   policyDigest:digest('policy'),windowEndMs:now+60000};
+  if(label==='stop')ledger={...ledger,state:'STOPPED'};
+  return Response.json(label==='stop'?{allowed:true}:{ok:true});
+ };
+ const rows=await journey(input,ports,send,()=>now);
+ assert.equal(rows.length,15);
+ assert.equal(JSON.stringify(rows).includes('token'),false);
+ ambiguous=true;posts=0;
+ await assert.rejects(journey(input,ports,send,()=>now),/JOURNEY_HTTP/);
+ assert.equal(posts,5);
+});

@@ -1,4 +1,4 @@
-// Fixed private Job probe. Exact synthetic create probes only; no signing or dispatch.
+// The fixed Job entrypoint invokes probe only. The separate journey needs private client sessions.
 // Run only as the reviewed workload identity; the enclosing runner must
 // independently bind Job execution, provider observations and current consent.
 import {createHash} from 'node:crypto';
@@ -34,29 +34,7 @@ export async function probe(input,transport=fetch,clock=Date.now){
  check((mode==='off-health'&&actor!=='publisher'||mode==='storage-read'&&actor!=='client'||
   ['fixture-create','activation-create'].includes(mode)&&actor==='publisher'||mode==='denied-create'&&actor==='client')&&
   (writes.includes(mode)?objects==null:publication==null),'ACTOR_MODE');
- const principal=names[actor]+'@'+P+'.iam.gserviceaccount.com';
- const request=async(url,headers={},body)=>{
-  check(clock()+1000<deadline,'EXPIRED');
-  const r=await transport(url,{method:body===undefined?'GET':'POST',headers,...(body===undefined?{}:{body}),redirect:'error',cache:'no-store',
-   signal:AbortSignal.timeout(Math.min(10000,deadline-clock()))});
-  check(!r.redirected&&(!r.url||r.url===url),'REDIRECT');
-  return r;
- };
- const meta=async path=>{
-  const r=await request(md+path,{'Metadata-Flavor':'Google'});
-  check(r.status===200&&r.headers.get('metadata-flavor')==='Google','METADATA');
-  return (await bounded(r,16384)).toString('utf8');
- };
- check((await meta('email')).trim()===principal,'IDENTITY');
- const identity=async audience=>{
-  const token=(await meta('identity?audience='+encodeURIComponent(audience)+'&format=full')).trim();
-  check(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token),'TOKEN');
-  const claim=JSON.parse(Buffer.from(token.split('.')[1],'base64url'));
-  // Local claims are a consistency check, not independent signature validation.
-  check(claim.sub===target.uids[actor]&&claim.email===principal&&claim.aud===audience&&
-   claim.iss==='https://accounts.google.com'&&claim.exp*1000>clock(),'SUBJECT');
-  return token;
- };
+ const {identity,meta,request}=await clientTransport(actor,target,deadline,transport,clock);
  const rows=[];
  if(mode==='off-health'){
   for(const role of routes[actor]){
@@ -136,4 +114,111 @@ export async function probe(input,transport=fetch,clock=Date.now){
  }
  return {actor,subject:target.uids[actor],mode,rows,writeProbesRun:writes.includes(mode),journeyRun:false,
   independentObservationRequired:true};
+}
+
+async function clientTransport(actor,target,deadline,transport,clock){
+ const principal=names[actor]+'@'+P+'.iam.gserviceaccount.com';
+ const request=async(url,headers={},body)=>{
+  check(clock()+1000<deadline,'EXPIRED');
+  const r=await transport(url,{method:body===undefined?'GET':'POST',headers,...(body===undefined?{}:{body}),redirect:'error',cache:'no-store',
+   signal:AbortSignal.timeout(Math.min(10000,deadline-clock()))});
+  check(!r.redirected&&(!r.url||r.url===url),'REDIRECT');
+  return r;
+ };
+ const meta=async path=>{
+  const r=await request(md+path,{'Metadata-Flavor':'Google'});
+  check(r.status===200&&r.headers.get('metadata-flavor')==='Google','METADATA');
+  return (await bounded(r,16384)).toString('utf8');
+ };
+ check((await meta('email')).trim()===principal,'IDENTITY');
+ const identity=async audience=>{
+  const token=(await meta('identity?audience='+encodeURIComponent(audience)+'&format=full')).trim();
+  check(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token),'TOKEN');
+  const claim=JSON.parse(Buffer.from(token.split('.')[1],'base64url'));
+  // Local claims are a consistency check, not independent signature validation.
+  check(claim.sub===target.uids[actor]&&claim.email===principal&&claim.aud===audience&&
+   claim.iss==='https://accounts.google.com'&&claim.exp*1000>clock(),'SUBJECT');
+  return token;
+ };
+ return {identity,meta,request};
+}
+
+// Called in the client identity only. The token provider must supply short-lived
+// Firebase sessions in memory. Never put a session or proof in Job args or logs.
+export async function journey({target,lifecycle,proof,stop,bodies},ports,transport=fetch,clock=Date.now){
+ const {run}=target,deadline=lifecycle.expiresAtMs;
+ check(target.project===P&&target.number===N&&/^r[a-f0-9]{24}$/.test(run)&&
+  lifecycle.runId===run&&lifecycle.startsAtMs<=clock()&&deadline>clock()&&
+  deadline-lifecycle.startsAtMs<=1200000&&lifecycle.maxRequests===20&&
+  lifecycle.maxSignAttempts===6&&lifecycle.maxStatusReads===24&&
+  [lifecycle.declarationSha256,lifecycle.policyDigest].every(x=>/^[a-f0-9]{64}$/.test(x))&&
+  [proof,stop].every(p=>typeof p==='string'&&/^[\w-]{1,5500}$/.test(p)),'JOURNEY_SCOPE');
+ const origin='https://'+services.mediator+'-'+N+'.asia-south1.run.app';
+ const tagged='https://oldx-step05-pilot---'+origin.slice(8);
+ const id='c2_'+run+'_product';
+ const phases=['save','publish','list','detail','edit','withdraw'];
+ const ops=['save','save','list','detail','save','save'];
+ const actors=['seller','seller','buyer','buyer','seller','seller'];
+ const payloads=phases.map((phase,i)=>{
+  const body=bodies[phase],json=JSON.stringify(body);
+  check(body.kind==='product'&&(i===2?body.storeId===null:body.id===(i?id:null))&&
+   (ops[i]!=='save'||body.profile?.storeId===null&&body.profile.locationConsent==null&&
+    body.publication===['draft','publish',null,null,'draft','withdraw'][i])&&
+   Buffer.byteLength(json)<=(ops[i]==='save'?32768:4096),'JOURNEY_BODY');
+  return json;
+ });
+ const {identity,request}=await clientTransport('client',target,deadline,transport,clock);
+ const headers={'Content-Type':'application/json','X-Serverless-Authorization':'Bearer '+await identity(origin),
+  'x-oldx-rehearsal-client':await identity('urn:oldx:h2ah:private-rehearsal:client:'+lifecycle.declarationSha256),
+  'x-oldx-rehearsal-proof':proof};
+ const results=[];
+ async function send(label,i,actor,status,body=payloads[i]){
+  check(results.length<20&&clock()<deadline,'DISPATCH_LIMIT');
+  const h={...headers};
+  if(actor){
+   const token=await ports.session(actor);
+   check(typeof token==='string'&&/^[\w-]+\.[\w-]+\.[\w-]+$/.test(token),'SESSION');
+   h.Authorization='Bearer '+token;
+  }
+  const path=label==='stop'?'/internal/rehearsal-stop':'/api/staging/marketplace/'+ops[i];
+  const before=await ports.observe(label,'before');
+  await ports.intent(label,sha(body));
+  const r=await request(tagged+path,h,body);
+  const bytes=await bounded(r,32768);
+  const after=await ports.observe(label,'after');
+  check(r.status===status,'JOURNEY_HTTP');
+  const data=bytes.length?JSON.parse(bytes):null;
+  if(status===409)check(data?.error?.code==='STAGE_CONSUMED','LEDGER_DENIAL');
+  if(status===200)check(label==='stop'?data?.allowed===true:data?.ok===true,'JOURNEY_RESULT');
+  check([before,after].every(x=>/^[a-f0-9]{64}$/.test(x.stateSha256))&&
+   (status===200||before.stateSha256===after.stateSha256),'DENIAL_STATE');
+  // The HTTP response alone cannot distinguish an exhausted quota from
+  // a replay or a stopped ledger. Require the independently observed counters.
+  const n=phases.indexOf(label)+1;
+  if(n||['quota','stop','stopped'].includes(label)){
+   const stage=n||6,ledger=after.ledger;
+   check(ledger?.state===(['stop','stopped'].includes(label)?'STOPPED':stage===6?'COMPLETE':'READY')&&
+    ledger.nextStage===stage&&ledger.requests===stage&&ledger.signAttempts===stage&&
+    ledger.statusReads===4*stage&&ledger.policyDigest===lifecycle.policyDigest&&
+    ledger.windowEndMs===deadline,'DURABLE_COUNTERS');
+  }
+  if(status!==200)check(JSON.stringify(before.ledger)===JSON.stringify(after.ledger),'DENIAL_LEDGER');
+  check(await ports.verify(label,data,before,after)===true,'INDEPENDENT_STATE');
+  results.push({label,status,sha256:sha(bytes)});
+ }
+ await send('guest',0,null,403);
+ await send('revoked',0,'revoked',403);
+ await send('wrong-role',0,'buyer',403);
+ await send('malformed',0,'seller',403,'{');
+ for(let i=0;i<6;i++){
+  await send(phases[i],i,actors[i],200);
+  if(!i){
+   await send('replay',0,'seller',409);
+   await send('cross-owner',1,'buyer',403);
+  }
+ }
+ await send('quota',5,'seller',409);
+ await send('stop',0,null,200,JSON.stringify({proof:stop}));
+ await send('stopped',5,'seller',409);
+ return results;
 }

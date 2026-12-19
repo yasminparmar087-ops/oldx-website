@@ -143,6 +143,8 @@ class HostedTest(unittest.TestCase):
         versions=dict(config='1',trust='2',cursor='3')
         request=h['candidate_request'](plan,role,baseline,live,versions)
         self.assertEqual(request['spec']['traffic'][0],live['spec']['traffic'][0])
+        self.assertEqual(request['spec']['template']['spec']['containerConcurrency'],2)
+        self.assertEqual(live['spec']['template']['spec']['containerConcurrency'],1)
         pilot=request['spec']['traffic'][1]
         self.assertEqual((pilot['percent'],pilot['tag']),(0,h['PILOT_TAG']))
         self.assertEqual(request['spec']['template']['spec']['volumes'][2]['secret']['items'][0]['key'],'3')

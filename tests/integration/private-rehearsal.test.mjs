@@ -133,6 +133,7 @@ test('private tagged listener allows a valid proof after an invalid first reques
   fetch:async()=>{dispatches++;return new Response(null,{status:204});}};
  const server=createFourRoleServer({role:'mediator',rehearsal:true,async loadRuntime({rehearsalProof}){
   loads++;
+  if(rehearsalProof==='missing-route')return {...runtime,routeOrigin:undefined};
   return rehearsalProof===f.proof?runtime:{ready:false};
  }});
  server.listen(0,'127.0.0.1');await once(server,'listening');
@@ -144,6 +145,8 @@ test('private tagged listener allows a valid proof after an invalid first reques
  try{
   assert.equal(await post(f.proof,new URL(facts.origin).host),503);
   assert.equal(loads,0);
+  assert.equal(await post('missing-route'),503);
+  assert.equal(await post('missing-route',new URL(facts.origin).host),503);
   assert.equal(await post('bad-proof'),403);
   assert.equal(await post(f.proof),204);
   assert.equal(await post(f.proof+'x'),403);
@@ -151,6 +154,6 @@ test('private tagged listener allows a valid proof after an invalid first reques
   assert.equal(dispatches,1);
   f.setTime(f.expiresAtMs);
   assert.equal(await post(f.proof),503);
-  assert.equal(loads,2);
+  assert.equal(loads,3);
  }finally{await closeFourRoleServer(server,runtime);}
 });

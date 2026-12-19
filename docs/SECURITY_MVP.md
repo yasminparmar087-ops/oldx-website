@@ -114,3 +114,25 @@ The Python batch calls the JavaScript signing helper through private pipes. It d
 The recovery path now handles a settled Job with missing result logs, an identified pending execution, and the two recorded Publisher generations. Unresolved ownership, active work or missing independent evidence keeps recovery on HOLD. The permanent ledger remains untouched. No output of this source sequence constitutes final acceptance.
 
 Seven focused local tests passed across the signing exchange and guarded secret retirement, ambiguous publication, exact role retirement, generation-bound deletion after a lost response, missing Job logs, pending cancellation and the IAM rollback after an inconclusive effective readback. Tests used temporary keys and simulated provider responses. No Cloud activity occurred. The next owner command remains the single offline review above. The review environment lacks the original private journal and returned `CHECKPOINT_HASH_SELECTION`.
+
+### 19 December owner review and consolidated repair decision
+
+This supersedes the review command and any four-image rebuild proposal above. Do not replay the review. The owner reported the following at c69f1c7dfc7712cdc9372a30e6d45dd50b6560c2.
+
+```json
+{"status":"HOLD","historicalOff":4,"policies":11,"effectiveRequired":26,"missingTaggedOrigin":["mediator","gateway"],"freshAuthorityRequired":true,"cloudCalls":0,"executionAllowed":false}
+```
+
+Both packaged bindings discard the signed routeOrigin. The listener caches the runtime before parsing the host. The first request can fail with 503 and a warm request can skip the conditional host check. Neither DNS nor configuration restores a discarded field. Use the corrected bindings for Mediator and Gateway only. Retain Reader and Backend by digest. The signed release commits to the original identity receipt and the role-specific source revisions. Keep the original source declaration for the unchanged pair and verify the repair revision against the new pair's embedded provenance.
+
+**One owner decision packet, pending.** Use the pinned Issue #17 command with Node v24.22.3. The offline --prepare-repair operation writes a private approval file, recipe and archive under /root/step05-route-REV. Keep these private. Bind the packet hash, operator, account, approved start, dispatch interval and recovery deadline in fresh owner authority. Preserve the immutable request. All seven decisions below are pending together. Restrict execution to bajuto-step05-synth in asia-south1. Product and Production stay OFF.
+
+1. Verify current ownership, cost and resource state against the four OFF pins, retained evidence and journal before mutation. Verify alert delivery at USD 6 and 12 before scoped billing. Stop before USD 12 with USD 3 reserved for recovery and USD 15 total ceiling.
+2. Permit one two-image build only after reconciling existing objects, tags, builds and builder access. Use the pinned base, exact builder and recipe, create-only source generation and verified readback. Restore temporary builder access and state. Reconcile lost responses without retry. Never invoke the expired four-role runner.
+3. Admit only the two reviewed digest subjects after G2 verifies provider provenance, source generation, recipe and changed-image security evidence. Preserve existing Reader and Backend evidence.
+4. Apply only necessary ETag-guarded deltas on the 11 named policies. Verify all 26 effective permissions independently plus retained control requirements and seven positive and seven denied storage cases. Verify private DNS, OIDC audience and tag trust. Stop on unresolved access or drift.
+5. Verify signer custody, exact secret versions, immutable fixture and signed activation. Bind the four candidate revisions to their approved images. Keep OFF traffic at 100 percent with private candidate tags at zero percent. Preserve the Backend callback concurrency setting.
+6. Permit one authenticated private Job with two synthetic users, one product and one photo. Run the six journey cases, eight negatives and stop check with independent state evidence. Plan 15 requests within 20 requests and 20 minutes, six signing attempts and 24 status reads. Verify quota and stop independently.
+7. Stop and reconcile in-flight work before cleanup. Verify G8 retirement of owned tags, candidates, temporary grants, roles, signer access, secret versions, test data, users and Job. Preserve the permanent ledger. Restore DNS and OFF pins, confirm effective revocation, billing unlink and delayed gross settlement. Any ambiguity keeps HOLD.
+
+Three focused checks passed for two-role packaging and revision drift, packet scope and subject selection, and recovery after inconclusive effective access. No owner evidence was available here to execute the new packet preparation. Live submission and dispatch still require authenticated owner integrations for build, cost, custody, sessions, independent observations and recovery. The preparation command cannot authorize or execute them. Step05 remains open.

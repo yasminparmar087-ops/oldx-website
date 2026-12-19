@@ -44,3 +44,48 @@ test('synthetic release binds only target source, checks worker inventory and st
     assert.throws(verify);
   }
 });
+
+test('route repair packages only Mediator and Gateway and binds their true revision',async t=>{
+ const {prepareRouteRepair}=await import('../../scripts/step05-mvp-release.mjs');
+ const {releaseInput}=await import('../../scripts/step05-mvp-signed-inputs.mjs');
+ const {canonical,sha}=await import('../../functions/staging-marketplace/four-role/contract.mjs');
+ const out=await mkdtemp(tmpdir()+'/route-repair-');
+ t.after(()=>rm(out,{recursive:true,force:true}));
+ const project='bajuto-step05-synth',number='888378486197',run='r'+'f'.repeat(24);
+ const roles=['mediator','gateway','backend','reader'];
+ const uids=Object.fromEntries([...roles,'client','publisher'].map((r,i)=>[r,'1'.repeat(20)+i]));
+ const pinned={project,number,run,uids,kmsSpki:sha('kms'),activation:'step05/activation/'+'1'.repeat(32)+'.json',
+   fixture:'step05/v2/synthetic/'+'2'.repeat(32)+'.webp'};
+ const base='asia-south1-docker.pkg.dev/'+project+'/'+project+'-images/oldx-step05-v2-custom-base@sha256:c9c1c4093fd6ff1d1ef6d224a04808f607f7309021126962ad5e670f5efdaea3';
+ const sourceRevision='b'.repeat(40),repairRevision='c'.repeat(40);
+ const prior={executionAllowed:false,pinned,base,revision:sourceRevision,targetSha256:sha(canonical(pinned))};
+ await assert.rejects(prepareRouteRepair(prior,out,sourceRevision));
+ const r=await prepareRouteRepair(prior,out,repairRevision);
+ assert.deepEqual(Object.keys(r.services),['mediator','gateway']);
+ assert.deepEqual(r.build.steps.map(s=>s.id),['v2-build-mediator','v2-build-gateway']);
+ assert.equal(r.build.images.length,2);
+ assert.equal(r.executionAllowed,false);
+ const paths=execFileSync('tar',['tzf',out+'/source.tgz'],{encoding:'utf8'}).trim().split('\n');
+ assert.ok(paths.length&&paths.every(f=>/^(mediator|gateway)\//.test(f)));
+ const facts=Object.fromEntries(roles.map(role=>[role,{principal:role,image:sha(role)}]));
+ const evidence=Object.fromEntries(['identity','iam','media','cleanup','security','rollback'].map(k=>[k,sha(k)]));
+ const {contract,releaseDigest}=releaseInput({target:pinned,facts,sourceRevision,repairRevision,
+   managedPhotoId:'d'.repeat(20),startsAtMs:100,expiresAtMs:200},evidence);
+ const declaration={configuration:{sourceRevision,releaseDigest,roles:facts}};
+ const config={identityEvidence:evidence.identity,releaseContract:contract};
+ for(const role of ['mediator','gateway']){
+  const cwd=out+'/contexts/'+role;
+  const prov=JSON.parse(await readFile(cwd+'/deployment/four-role/source-provenance.json'));
+  assert.equal(prov.sourceRevision,repairRevision);
+  assert.equal(prov.routeBaseRevision,sourceRevision);
+  const moduleRoot=cwd+'/functions/staging-marketplace/four-role/';
+  const {sourceMatches}=await import(moduleRoot+'contract.mjs');
+  assert.ok((await readFile(moduleRoot+'bindings.mjs','utf8')).includes('routeOrigin:facts.'+role+'.routeOrigin'));
+  assert.ok(sourceMatches(prov,role,declaration,config,true));
+  assert.equal(sourceMatches(prov,role,declaration,config,false),false);
+  assert.equal(sourceMatches({...prov,sourceRevision:'d'.repeat(40)},role,declaration,config,true),false);
+  assert.equal(sourceMatches(prov,role,declaration,{...config,identityEvidence:sha('other')},true),false);
+  assert.equal(sourceMatches({...prov,role:'backend'},'backend',declaration,config,true),false);
+  assert.equal(sourceMatches({role:'backend',sourceRevision},'backend',declaration,config,true),true);
+ }
+});

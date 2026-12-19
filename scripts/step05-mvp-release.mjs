@@ -32,7 +32,7 @@ export function publicPin(p) {
   return digest(key.export({type:'spki',format:'der'}));
 }
 
-async function context(role,folder,revision,projection,base) {
+async function context(role,folder,revision,projection,base,routeBaseRevision) {
   // Derive the audited COPY allowlist from the existing packager. Keep its legacy API sealed.
   await prepareCandidateContext({root,role,target:folder,sourceRevision:revision});
   const path=f=>resolve(folder,f), file=dir+'source-provenance.json';
@@ -60,6 +60,7 @@ async function context(role,folder,revision,projection,base) {
     assert(!url.username&&!url.password);
     assert.match(p.integrity,/^sha512-[A-Za-z0-9+/]+=*$/);
   }
+  if(routeBaseRevision)prov.routeBaseRevision=routeBaseRevision;
   const bytes=JSON.stringify(prov,null,2)+'\n';
   await writeFile(path(file),bytes);
   const inventory=Object.entries({...prov.inputs,[file]:digest(bytes)}).sort()
@@ -75,17 +76,38 @@ export async function prepareRelease(input,out,revision){
   assert.equal(target.kmsSpki,undefined);
   assert.match(target.run,/^r[a-f0-9]{24}$/);
   const pinned={...target,kmsSpki:publicPin(publicKey)};
+  return prepareImages(pinned,out,revision);
+}
+
+// Separate source-only path. It cannot submit or renew the original build.
+export async function prepareRouteRepair(retained,out,revision){
+  assert.equal(retained.executionAllowed,false);
+  assert.equal(retained.pinned.project,project);
+  assert.equal(retained.pinned.number,number);
+  assert.match(retained.revision,/^[a-f0-9]{40}$/);
+  assert.match(revision,/^[a-f0-9]{40}$/);
+  assert.notEqual(retained.revision,revision);
+  assert.match(retained.pinned.run,/^r[a-f0-9]{24}$/);
+  return prepareImages(retained.pinned,out,revision,retained);
+}
+
+async function prepareImages(pinned,out,revision,retained){
+  const selected=retained?['mediator','gateway']:ROLES;
   const projection=await prepareMvp(pinned);
   const base=repo+'/oldx-step05-v2-custom-base@'+projection.manifest.runtimeBase;
+  if(retained){
+    assert.equal(retained.targetSha256,projection.targetSha256);
+    assert.equal(retained.base,base);
+  }
   const previous=await load(resolve(root,dir+'v2-four-role-private-off-build.request.json'));
   const source=resolve(out,'contexts'), proofs={},services={},images=[],steps=[];
   await mkdir(source);
-  for(const role of ROLES){
+  for(const role of selected){
     const service=projection.manifest.services[role].cloudRunServiceTemplate;
     const spec=service.spec.template.spec, container=spec.containers[0];
     const image=container.image.split('@')[0];
     assert(image.startsWith(repo+'/'));
-    const tag=image+':'+target.run+'-off';
+    const tag=image+':'+pinned.run+(retained?'-route-'+revision.slice(0,12):'-off');
     images.push(tag);
     delete spec.volumes;
     delete container.volumeMounts;
@@ -93,7 +115,7 @@ export async function prepareRelease(input,out,revision){
     assert.deepEqual(container.env,[{name:'OLDX_H2AH_ENABLED',value:'false'}]);
     assert.equal(container.startupProbe.httpGet.path,'/health');
     services[role]=service;
-    const proof=proofs[role]=await context(role,resolve(source,role),revision,projection,base);
+    const proof=proofs[role]=await context(role,resolve(source,role),revision,projection,base,retained?.revision);
     const old=previous.steps.find(s=>s.id==='v2-build-'+role);
     const verify="cd /workspace/"+role+"\necho '"+proof.inventory+"  SHA256SUMS' | sha256sum -c -\nsha256sum --quiet -c SHA256SUMS\n";
     const script=old.script.replace(/^image=.*$/m,verify+"image='"+tag+"'")
@@ -103,7 +125,7 @@ export async function prepareRelease(input,out,revision){
   }
   const archive=resolve(out,'source.tgz');
   execFileSync('tar',['--sort=name','--mtime=@0','--owner=0','--group=0','--numeric-owner',
-    '--mode=u=rwX,go=rX','-czf',archive,'-C',source,...ROLES]);
+    '--mode=u=rwX,go=rX','-czf',archive,'-C',source,...selected]);
   const sha=digest(await readFile(archive));
   const storageSource={bucket:project+'-step05-v2-'+number,object:'step05/build/'+sha+'.tgz',
     generation:'VERIFIED_GENERATION_REQUIRED'};
@@ -112,6 +134,7 @@ export async function prepareRelease(input,out,revision){
       logging:'CLOUD_LOGGING_ONLY',requestedVerifyOption:'VERIFIED',sourceProvenanceHash:['SHA256']}};
   const record={executionAllowed:false,revision,pinned,targetSha256:projection.targetSha256,
     sourceSha256:projection.sourceSha256,base,proofs,archiveSha256:sha,build,services};
+  if(retained)record.routeBaseRevision=retained.revision;
   assert(!stale.test(JSON.stringify(record)),'legacy release reference');
   await write(resolve(out,'release.json'),record);
   return record;
@@ -122,6 +145,7 @@ if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.u
     const out=resolve(process.argv[2]);
     assert.equal(process.versions.node.split('.')[0],'24');
     assert.deepEqual(await readdir(out),['input.json']);
-    await prepareRelease(await load(resolve(out,'input.json')),out,process.argv[3]);
+    const prepare=process.argv[4]==='--route-repair'?prepareRouteRepair:prepareRelease;
+    await prepare(await load(resolve(out,'input.json')),out,process.argv[3]);
   }catch{console.error('HOLD private source projection');process.exitCode=1;}
 }

@@ -14,6 +14,24 @@ export function canonical(x){
  if(!data(x))throw Error('H2AH_INVALID_RECORD');
  return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+canonical(x[k])).join(',')+'}';
 }
+// The signed release already commits to an identity evidence digest. Include
+// the retained evidence and the exact per-role sources in that commitment.
+// The shared declaration remains readable by the two unmodified images.
+export function routeRepairIdentity(base,repair,identity){
+ if(![base,repair].every(x=>typeof x==='string'&&/^[a-f0-9]{40}$/.test(x))||base===repair||
+    typeof identity!=='string'||!/^(?!0{64}$)[a-f0-9]{64}$/.test(identity))throw Error('REPAIR_IDENTITY');
+ return sha(canonical({purpose:'oldx.step05.route-repair.v1',identity,
+  sources:{reader:base,backend:base,gateway:repair,mediator:repair}}));
+}
+export function sourceMatches(provenance,role,declaration,config,rehearsal){
+ if(provenance.role!==role)return false;
+ const c=declaration.configuration;
+ if(!Object.hasOwn(provenance,'routeBaseRevision'))return provenance.sourceRevision===c.sourceRevision;
+ if(!rehearsal||!['mediator','gateway'].includes(role)||provenance.routeBaseRevision!==c.sourceRevision)return false;
+ const release=config.releaseContract;
+ return sha(JSON.stringify(release))===c.releaseDigest&&release.images[role]===c.roles[role].image&&
+  release.evidence.identity===routeRepairIdentity(c.sourceRevision,provenance.sourceRevision,config.identityEvidence);
+}
 const freeze=x=>{if(x&&typeof x==='object'){Object.values(x).forEach(freeze);Object.freeze(x);}return x;};
 export const runOrigin=x=>{try{const u=new URL(x);return u.origin===x&&u.protocol==='https:'&&
  /^[-a-z0-9]+\.[-a-z0-9]+\.run\.app$/.test(u.hostname)&&!u.username&&!u.password&&!u.port;}catch{return false;}};

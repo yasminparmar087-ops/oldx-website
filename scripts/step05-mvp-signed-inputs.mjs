@@ -1,5 +1,5 @@
 // Private rehearsal input construction and verification. No private key handling.
-import {canonical,sha} from '../functions/staging-marketplace/four-role/contract.mjs';
+import {canonical,sha,routeRepairIdentity} from '../functions/staging-marketplace/four-role/contract.mjs';
 const P='bajuto-step05-synth',N='888378486197';
 const purpose='oldx.h2ah.private-rehearsal.';
 const names={reader:['oldx-c2-kms-reader','oldx-c2-kms-reader-h2ah'],
@@ -100,7 +100,7 @@ function publicPin(pem){
   key.asymmetricKeyDetails.publicExponent===65537n&&key.export({type:'spki',format:'pem'})===pem,'PUBLIC_KEY');
  return sha(key.export({type:'spki',format:'der'}));
 }
-export function releaseInput({target,facts,managedPhotoId,startsAtMs,expiresAtMs},evidence){
+export function releaseInput({target,facts,managedPhotoId,startsAtMs,expiresAtMs,sourceRevision,repairRevision},evidence){
  targetCheck(target);
  check(exact(evidence,['identity','iam','media','cleanup','security','rollback'])&&
   Object.values(evidence).every(hex)&&window(startsAtMs,expiresAtMs),'RELEASE_EVIDENCE');
@@ -112,6 +112,8 @@ export function releaseInput({target,facts,managedPhotoId,startsAtMs,expiresAtMs
   evidence:Object.fromEntries(['identity','iam','media','cleanup','security','rollback'].map(k=>[k,evidence[k]])),
   limits:{maxRequests:20,maxActors:2,maxProducts:1,maxPhotos:1},
   actors:{seller:'synthetic-c2-'+runId+'-seller',buyer:'synthetic-c2-'+runId+'-buyer'},managedPhotoId};
+ if(repairRevision!==undefined)
+  contract.evidence.identity=routeRepairIdentity(sourceRevision,repairRevision,evidence.identity);
  return {contract,releaseDigest:sha(JSON.stringify(contract))};
 }
 
@@ -135,6 +137,7 @@ export async function signedRehearsal(input,ports,clock=Date.now){
  const config={configuration,envelope:await envelope('controller',configuration),
   controllerPublicKeyPem:publicKeys.controller,lifecycleApproval:{publicKeyPem:publicKeys.lifecycle,
    publicKeySha256:signerPins.lifecycle},kmsPublicKeyPem:publicKeys.kms,proposal,releaseContract:contract};
+ if(input.repairRevision!==undefined)config.identityEvidence=evidence.identity;
  const raw=Buffer.from(JSON.stringify(config));
  check(raw.length<=65536,'CONFIG_SIZE');
  const readbacks=await ports.attachAndObserve(raw,signerPins.controller,structuredClone(configuration.roles));

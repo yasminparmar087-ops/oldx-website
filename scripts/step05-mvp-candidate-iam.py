@@ -712,6 +712,120 @@ def owner_review(home):
                 freshAuthorityRequired=True,cloudCalls=0,executionAllowed=False)
 
 
+REPAIR_ROLES=('mediator','gateway')
+RETAINED_ROLES=('reader','backend')
+
+
+def repair_images(plan,release,subjects):
+    """Combine verified new subjects with exactly the retained Reader and Backend."""
+    build=release['build']
+    gate(release['executionAllowed'] is False and release['pinned']==plan['target']
+         and release['targetSha256']==digest(plan['target'])
+         and re.fullmatch('[0-9a-f]{40}',release['revision'])
+         and release['routeBaseRevision']!=release['revision']
+         and set(release['services'])==set(release['proofs'])==set(REPAIR_ROLES)
+         and [s['id'] for s in build['steps']]==['v2-build-'+k for k in REPAIR_ROLES]
+         and len(build['images'])==len(subjects)==2 and set(build['images'])==set(subjects),'REPAIR_SCOPE')
+    images={r:plan['privateOff'][r]['spec']['template']['spec']['containers'][0]['image'] for r in SERVICES}
+    for role,tag in zip(REPAIR_ROLES,build['images']):
+        repo=images[role].split('@')[0]
+        entry=subjects[tag]
+        gate(tag==repo+':'+plan['target']['run']+'-route-'+release['revision'][:12] and
+             all(re.fullmatch(r'(?!0{64})[a-f0-9]{64}',entry[k]) for k in ('manifest','provenance')),
+             'REPAIR_SUBJECT')
+        image=repo+'@sha256:'+entry['manifest']
+        gate(image!=images[role],'UNREPAIRED_IMAGE')
+        images[role]=image
+    gate(len({v.split('@')[-1] for v in images.values()})==4,'DUPLICATE_DIGEST')
+    return images
+
+
+def repair_packet(plan,off,prior,release,owner,account):
+    gate(release['routeBaseRevision']==prior['revision'] and release['base']==prior['base']
+         and release['pinned']==prior['pinned']==plan['target'] and release['targetSha256']==digest(plan['target'])
+         and off['receipt']==h['COMPLETED_OFF_PIN'] and off['billingOffAtCompletion'] is True,'REPAIR_BASE')
+    selected=release['build']
+    tags=selected['images']
+    source=selected['source']['storageSource']
+    gate(len(tags)==2 and set(release['services'])==set(release['proofs'])==set(REPAIR_ROLES)
+         and [s['id'] for s in selected['steps']]==['v2-build-'+k for k in REPAIR_ROLES]
+         and all(tag==plan['privateOff'][r]['spec']['template']['spec']['containers'][0]['image'].split('@')[0]+
+                 ':'+plan['target']['run']+'-route-'+release['revision'][:12] for r,tag in zip(REPAIR_ROLES,tags))
+         and source==dict(bucket=P+'-step05-v2-'+N,object='step05/build/'+release['archiveSha256']+'.tgz',
+                          generation='VERIFIED_GENERATION_REQUIRED')
+         and selected['serviceAccount']==prior['build']['serviceAccount']
+         and selected['options']==prior['build']['options'] and selected['options']['requestedVerifyOption']=='VERIFIED'
+         and release['executionAllowed'] is False,'REPAIR_RECIPE')
+    baseline={}
+    for role,record in off['services'].items():
+        baseline[role]=dict(uid=record['uid'],revision=record['revision'],policy=digest(record['policy']),
+             image=record['service']['spec']['template']['spec']['containers'][0]['image'])
+    gate(set(baseline)==set(SERVICES),'OFF_COVERAGE')
+    groups=required(plan)
+    policies=sorted({row['policy'] for row in groups})
+    gate(len(policies)==11,'POLICY_SCOPE')
+    return dict(status='HOLD',executionAllowed=False,product=False,production=False,
+        project=P,number=N,region='asia-south1',operator=owner,account=account,
+        originalPacket=a['PACK'],retainedOff=off['receipt'],baseline=baseline,
+        retainedRoles=list(RETAINED_ROLES),correctedRoles=list(REPAIR_ROLES),
+        run=plan['target']['run'],targetSha256=release['targetSha256'],
+        release=digest(release),revision=release['revision'],routeBaseRevision=prior['revision'],
+        build=selected,archive=release['archiveSha256'],sourcePrecondition='ifGenerationMatch=0',
+        grants=groups,policyResources=policies,permissions=plan['rights'],roleDefinitions=role_requirements(),
+        essentialControls=plan['additionalChecks'],dns=plan['dnsAlternative'],
+        limits=dict(alertsUSD=[6,12],stopUSD=12,reserveUSD=3,ceilingUSD=15,minutes=20,
+                    requests=20,plannedRequests=15,signAttempts=6,statusReads=24,users=2,products=1,photos=1),
+        cases=plan['journeyChecks']+plan['negativeChecks'],storage=dict(positive=7,denied=7),
+        recovery=plan['recovery'],approvalDocument=h['sha']((h['HERE'].parent/'docs/SECURITY_MVP.md').read_bytes()),
+        decisions=dict.fromkeys(['freshReadsAndCost','scopedBuildAndRecovery','changedImageAcceptance',
+             'iamAndDns','custodyAndCandidate','syntheticDispatch','g8AndUnlink'],'PENDING'),
+        approvedStart=None,dispatchFrom=None,dispatchUntil=None,recoverBy=None)
+
+
+def prepare_repair(home,revision):
+    """Compile the next private request. Never call the retired four-image runner."""
+    import os,subprocess,tempfile
+    gate(re.fullmatch('[0-9a-f]{40}',revision) and os.geteuid()==0,'PRIVATE_OWNER')
+    os.umask(0o077)
+    journal,job,plan,owner,_,_,op=h['x']['prior'](home)
+    trial,_=h['retained'](journal,op)
+    off=h['completed_off'](journal,op,plan,owner,trial['account'])
+    original,=[p for p in job.parent.glob('hosted-HOLD-*.json')
+               if not p.is_symlink() and h['sha'](p.read_bytes())==a['c']['HOLD']]
+    prior_pin=h['bound'](original,a['c']['HOLD'])['release']
+    local,=[p for p in job.parent.glob('phase4-review-*/release.json')
+            if not p.is_symlink() and h['sha'](p.read_bytes())==prior_pin]
+    prior=h['bound'](local,prior_pin)
+    gate(prior['pinned']==plan['target'] and prior['revision']!=revision,'REPAIR_TARGET')
+    env={'PATH':os.environ['PATH']}
+    gate(subprocess.check_output(['node','-v'],env=env,timeout=10).strip()==b'v24.22.3','NODE_VERSION')
+    dest=home/('step05-route-'+revision)
+    if dest.exists():
+        gate(dest.resolve()==dest and dest.stat().st_uid==0 and not dest.stat().st_mode&0o077,'PRIVATE_OUTPUT')
+        record,=dest.glob('approval-*.json')
+        packet=h['bound'](record,record.stem[9:])
+        release=json.loads((dest/'release.json').read_bytes())
+        gate(release['revision']==revision and packet==repair_packet(plan,off,prior,release,owner,trial['account'])
+             and h['sha']((dest/'source.tgz').read_bytes())==packet['archive'],'PACKET_DRIFT')
+    else:
+        with tempfile.TemporaryDirectory(dir=home,prefix='.step05-route-') as tmp:
+            out=Path(tmp)/'private'
+            out.mkdir(mode=0o700)
+            h['save'](out/'input.json',prior)
+            result=subprocess.run(['node','--experimental-vm-modules',str(h['HERE']/'step05-mvp-release.mjs'),
+                str(out),revision,'--route-repair'],env=env,timeout=180,capture_output=True)
+            gate(result.returncode==0,'TWO_ROLE_PROJECTION')
+            release=json.loads((out/'release.json').read_bytes())
+            gate(release['revision']==revision and h['sha']((out/'source.tgz').read_bytes())==release['archiveSha256'],
+                 'REPAIR_ARCHIVE')
+            packet=repair_packet(plan,off,prior,release,owner,trial['account'])
+            h['save'](out/('approval-'+digest(packet)+'.json'),packet)
+            out.rename(dest)
+    return dict(status='AWAITING_OWNER_APPROVAL',packetSha256=digest(packet),archiveSha256=packet['archive'],
+                correctedRoles=list(REPAIR_ROLES),retainedRoles=list(RETAINED_ROLES),
+                cloudCalls=0,executionAllowed=False)
+
+
 def candidate_dns(session):
     # The existing conditional DNS decision only permits an authenticated
     # unchanged private network. Never enable a disabled API here.
@@ -968,6 +1082,8 @@ def signed_batch(session,scope,fixture,sign,attach,publish):
             image=scope['images'][role],attachments={k:secret_parent(k)+'/versions/1'
                 for k in MOUNTS if k!='cursor' or role=='backend'})
     inputs={k:signed[k] for k in ('publicKeys','signerPins','proposal','evidence','sourceRevision','managedPhotoId')}
+    if 'repairRevision' in signed:
+        inputs['repairRevision']=signed['repairRevision']
     inputs.update(target=target,facts=facts,fixtureGeneration=fixture['generation'],
                   declarationStartsAtMs=int(scope['dispatch'].timestamp()*1000)-300000,
                   startsAtMs=int(scope['dispatch'].timestamp()*1000),expiresAtMs=int(scope['end'].timestamp()*1000))
@@ -1209,7 +1325,10 @@ def candidate_batch(session,observer,owner):
     session.stop=scope['end']
     baselines=scope['baselines']
     gate(set(baselines)==set(SERVICES),'OFF_COVERAGE')
-    gate(set(scope['images'])==set(SERVICES),'IMAGE_COVERAGE')
+    release=scope['repairRelease']
+    gate(scope['images']==repair_images(plan,release,scope['verifiedSubjects'])
+         and scope['signing']['sourceRevision']==release['routeBaseRevision']
+         and scope['signing']['repairRevision']==release['revision'],'IMAGE_COVERAGE')
     for role,image in scope['images'].items():
         off=plan['privateOff'][role]['spec']['template']['spec']['containers'][0]['image']
         gate(re.fullmatch(re.escape(off.split('@')[0])+r'@sha256:[a-f0-9]{64}',image),'CANDIDATE_IMAGE')
@@ -1296,8 +1415,15 @@ def candidate_batch(session,observer,owner):
 
 if __name__=='__main__':
     import sys
+    if len(sys.argv)==3 and sys.argv[1]=='--prepare-repair':
+        try:
+            print(json.dumps(prepare_repair(Path.home(),sys.argv[2])))
+        except Exception as exc:
+            label=str(exc) if isinstance(exc,ValueError) and re.fullmatch('[A-Z_0-9]{2,64}',str(exc)) else 'PRIVATE_INPUT_UNAVAILABLE'
+            sys.exit('HOLD '+label+' (offline, no Cloud calls)')
+        sys.exit(0)
     if sys.argv[1:]!=['--review']:
-        sys.exit('Only offline --review is available. No live authority.')
+        sys.exit('Offline preparation only. No live authority.')
     try:
         print(json.dumps(owner_review(Path.home())))
     except Exception as exc:

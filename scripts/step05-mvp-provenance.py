@@ -303,6 +303,10 @@ def children(directory,retrospective=False):
     images=build['results']['images']
     need(len(images)==len(set(i['digest'] for i in images))==4 and
          sorted(i['name'] for i in images)==sorted(req['images']))
+    return verified_subjects(directory,p,key,prior,req,build,images,raw,packet['source'],PACKET,replacement,retrospective)
+
+
+def verified_subjects(directory,p,key,prior,req,build,images,raw,archive,packet_pin,replacement,retrospective):
     base_manifest=p['decode'](pinned(directory/'base-manifest.json',BASE_PINS['manifest.json']))
     inherited=[(x['digest'],x['size']) for x in base_manifest['layers']]
     need(inherited)
@@ -323,7 +327,7 @@ def children(directory,retrospective=False):
             if replacement:
                 entries=invocation_bundle(entries,build['id'])
             s=p['authenticated_statement'](entries,key)
-            claims(p,prior,s,req,build,tag,digest,packet['source'],raw)
+            claims(p,prior,s,req,build,tag,digest,archive,raw)
             evidence[tag]=dict(manifest=digest,provenance=sha(bundle))
         except Exception as exc:
             if not retrospective:
@@ -332,8 +336,55 @@ def children(directory,retrospective=False):
     if failures:
         print(json.dumps(failures),file=sys.stderr)
         raise ValueError('UNVERIFIED')
-    return dict(job=build['id'],packet=PACKET,subjects=evidence,archive=packet['source'],
+    return dict(job=build['id'],packet=packet_pin,subjects=evidence,archive=archive,
                 receipts={k:sha((directory/k).read_bytes()) for k in ('intent.json','accepted.json','build.json')})
+
+
+def repair_request(packet,release,generation):
+    import copy,re
+    need(packet['release']==sha(json.dumps(release,sort_keys=True,separators=(',',':')).encode())
+         and packet['archive']==release['archiveSha256'] and packet['build']==release['build']
+         and packet['correctedRoles']==['mediator','gateway'] and packet['retainedRoles']==['reader','backend']
+         and packet['revision']==release['revision']!=packet['routeBaseRevision']==release['routeBaseRevision']
+         and re.fullmatch('[a-f0-9]{40}',packet['revision']) and re.fullmatch('r[a-f0-9]{24}',packet['run'])
+         and re.fullmatch('[1-9][0-9]{0,19}',generation))
+    req=copy.deepcopy(packet['build'])
+    source=req['source']['storageSource']
+    project='bajuto-step05-synth'
+    repo='asia-south1-docker.pkg.dev/'+project+'/'+project+'-images/'
+    need(source==dict(bucket=project+'-step05-v2-888378486197',object='step05/build/'+packet['archive']+'.tgz',
+                      generation='VERIFIED_GENERATION_REQUIRED') and
+         req['serviceAccount']=='projects/'+project+'/serviceAccounts/bajuto-step05-build@'+project+'.iam.gserviceaccount.com'
+         and req['options']['requestedVerifyOption']=='VERIFIED' and
+         req['images']==[repo+'oldx-c2-'+role+'-h2ah:'+packet['run']+'-route-'+packet['revision'][:12]
+                         for role in packet['correctedRoles']] and
+         [s['id'] for s in req['steps']]==['v2-build-mediator','v2-build-gateway'])
+    source['generation']=generation
+    return req
+
+
+def route_repair(directory,packet_pin):
+    # Called in the existing isolated verifier with the externally approved pin.
+    from datetime import datetime
+    p,key=load()
+    prior=helper('step05-a4c-four-signed-provenance.py','82792223d968be490acca486929fe0faca228019c57dad45040ea9ddf023f6ce')
+    packet=p['decode'](pinned(directory/'packet.json',packet_pin))
+    read=lambda name:p['decode']((directory/name).read_bytes())
+    intent=read('intent.json')
+    req=repair_request(packet,read('release.json'),intent['generation'])
+    raw=pinned(directory/'source.tgz',packet['archive'])
+    build=read('build.json')
+    need(intent['packet']==packet_pin and intent['request']==req and build['id']==read('accepted.json')['id']
+         and p['UUID'].fullmatch(build['id']) and build['id']!=JOB and build['status']=='SUCCESS'
+         and build['projectId']=='bajuto-step05-synth'
+         and all(build[k]==req[k] for k in ('source','serviceAccount','images','timeout','queueTtl')))
+    time=lambda s:datetime.fromisoformat(s.replace('Z','+00:00'))
+    need(time(intent['grantStart'])<=time(intent['dispatch'])<=time(build['createTime'])<=time(build['startTime'])
+         <=time(build['finishTime'])<time(intent['grantExpiry']))
+    images=build['results']['images']
+    need(len(images)==len(set(i['digest'] for i in images))==2 and
+         sorted(i['name'] for i in images)==sorted(req['images']))
+    return verified_subjects(directory,p,key,prior,req,build,images,raw,packet['archive'],packet_pin,True,False)
 
 
 def diagnostic(exc):
@@ -360,8 +411,14 @@ def retrospective(directory):
 
 if __name__=='__main__':
     try:
-        action,path=sys.argv[1:]
-        result={'base':base,'children':children,'retrospective':retrospective}[action](Path(path))
+        if sys.argv[1:2]==['route-repair']:
+            import re
+            path,pin=sys.argv[2:]
+            need(re.fullmatch('[a-f0-9]{64}',pin))
+            result=route_repair(Path(path),pin)
+        else:
+            action,path=sys.argv[1:]
+            result={'base':base,'children':children,'retrospective':retrospective}[action](Path(path))
         result.update(key=KEY,tools=TOOLS,verifier=sha(Path(__file__).read_bytes()),executionAllowed=False)
         print(json.dumps(result,sort_keys=True,separators=(',',':')))
     except Exception as exc:

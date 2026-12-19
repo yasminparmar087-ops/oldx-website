@@ -313,6 +313,53 @@ class ProbeLifecycleTest(CandidateIamTest):
 
 
 class IntegratedCandidateTest(CandidateIamTest):
+    def repair_fixture(self,plan):
+        revision='a'*40
+        names=['mediator','gateway']
+        tags=[plan['privateOff'][r]['spec']['template']['spec']['containers'][0]['image'].split('@')[0]+
+              ':'+plan['target']['run']+'-route-'+revision[:12] for r in names]
+        build=dict(images=tags,steps=[dict(id='v2-build-'+r) for r in names],
+                   options=dict(requestedVerifyOption='VERIFIED'),
+                   serviceAccount=PROJECT+'/serviceAccounts/bajuto-step05-build@'+P+'.iam.gserviceaccount.com',
+                   source=dict(storageSource=dict(bucket=P+'-step05-v2-'+N,object='step05/build/'+'c'*64+'.tgz',
+                       generation='VERIFIED_GENERATION_REQUIRED')))
+        release=dict(build=build,revision=revision,routeBaseRevision='b'*40,pinned=plan['target'],archiveSha256='c'*64,
+                     executionAllowed=False,services=dict.fromkeys(names),proofs=dict.fromkeys(names),base='retained',
+                     targetSha256=m['digest'](plan['target']))
+        return release,{tag:dict(manifest=m['digest'](tag),provenance=m['digest']('proof'+tag)) for tag in tags}
+
+    def test_route_packet_and_pair_only(self):
+        plan,*_=self.fixture()
+        plan.update(privateOff={},additionalChecks=[],dnsAlternative={},journeyChecks=[],negativeChecks=[],recovery={})
+        for role in m['SERVICES']:
+            name='oldx-c2-kms-reader' if role=='reader' else m['SERVICES'][role]
+            image='asia-south1-docker.pkg.dev/'+P+'/'+P+'-images/'+name+'@sha256:'+m['digest'](role)
+            plan['privateOff'][role]=dict(spec=dict(template=dict(spec=dict(containers=[dict(image=image)]))))
+        release,subjects=self.repair_fixture(plan)
+        prior=dict(release,revision=release['routeBaseRevision'])
+        off=dict(receipt=m['h']['COMPLETED_OFF_PIN'],billingOffAtCompletion=True,
+                 services={r:dict(service=s,uid=r,revision=r+'-off',policy={}) for r,s in plan['privateOff'].items()})
+        packet=m['repair_packet'](plan,off,prior,release,'test','test')
+        self.assertFalse(packet['executionAllowed'])
+        self.assertEqual(len(packet['policyResources']),11)
+        self.assertEqual(len(packet['permissions']),26)
+        verify=runpy.run_path(str(Path(__file__).with_name('step05-mvp-provenance.py')))['repair_request']
+        req=verify(packet,release,'42')
+        self.assertEqual(req['source']['storageSource']['generation'],'42')
+        images=m['repair_images'](plan,release,subjects)
+        for role in ('reader','backend'):
+            self.assertEqual(images[role],packet['baseline'][role]['image'])
+        for role in ('mediator','gateway'):
+            self.assertNotEqual(images[role],packet['baseline'][role]['image'])
+        with self.assertRaises(ValueError):
+            verify(packet,release,'0')
+        with self.assertRaises(ValueError):
+            m['repair_images'](plan,release,dict(subjects,reader={}))
+        bad=copy.deepcopy(release)
+        bad['build']['steps'].append(dict(id='v2-build-reader'))
+        with self.assertRaises(ValueError):
+            verify(dict(packet,build=bad['build'],release=m['digest'](bad)),bad,'42')
+
     def test_reconcile_then_recover_on_unknown_access(self):
         import tempfile,json
         from types import SimpleNamespace
@@ -335,8 +382,12 @@ class IntegratedCandidateTest(CandidateIamTest):
         account_id='billingAccounts/AAAAAA-BBBBBB-CCCCCC'
         scope.update(account=account_id,link=dict(billingAccountName=account_id),unlink=dict(billingAccountName=''),
                      temporaryDNS=False,roleSupport={},roleChangesHash=digest({}))
-        scope['images']={role:spec['spec']['template']['spec']['containers'][0]['image'].split('@')[0]+'@sha256:'+digest(role)
-                         for role,spec in plan['privateOff'].items()}
+        for role,spec in plan['privateOff'].items():
+            spec['spec']['template']['spec']['containers'][0]['image']='asia-south1-docker.pkg.dev/'+P+'/'+P+'-images/'+m['SERVICES'][role]+'@sha256:'+digest(role)
+        release,subjects=self.repair_fixture(plan)
+        scope.update(packet=digest(plan),repairRelease=release,verifiedSubjects=subjects,
+            signing=dict(sourceRevision=release['routeBaseRevision'],repairRevision=release['revision']),
+            images=m['repair_images'](plan,release,subjects))
         domains='ancestry iam roleContents aliases credentials selectors serviceAgents data custody administration resourceContexts noDrift'
         def effective(phase):
             snapshot=dict(targetSha256=digest(t),phase=phase,rights=plan['rights'],controls=[],

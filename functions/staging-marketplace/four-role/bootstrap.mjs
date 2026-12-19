@@ -1,6 +1,6 @@
 import {verifyRehearsalClient} from './protocol.mjs';
 import {readFile} from 'node:fs/promises';
-import {activateFourRoleDeclaration,candidateRoute,createFourRoleDeclaration,requireFourRoleAuthority,ROLES,sha,createRehearsalDeclaration,verifyRehearsalAdmission,activateRehearsalDeclaration} from './contract.mjs';
+import {sourceMatches,activateFourRoleDeclaration,candidateRoute,createFourRoleDeclaration,requireFourRoleAuthority,ROLES,sha,createRehearsalDeclaration,verifyRehearsalAdmission,activateRehearsalDeclaration} from './contract.mjs';
 import {createFourRoleRuntime} from './bindings.mjs';
 import {readOwnMetadataOAuth} from './metadata-oauth.mjs';
 import {readBytes} from './protocol.mjs';
@@ -35,8 +35,8 @@ export async function bootstrapFourRole(role,{env=process.env,read=readFile,tran
  const config=JSON.parse(raw),provenance=JSON.parse(provenanceRaw);
  const declaration=(rehearsal?createRehearsalDeclaration:createFourRoleDeclaration)({enabled:true,configuration:config.configuration,envelope:config.envelope,
  controllerPublicKeyPem:config.controllerPublicKeyPem,controllerSpkiSha256:pin.trim(),now});
- if(declaration?.configuration.v!==(rehearsal?1:2)||provenance.sourceRevision!==declaration.configuration.sourceRevision||
- provenance.role!==role||env.K_REVISION!==declaration.configuration.roles[role].revision)throw Error('PROVENANCE');
+ if(declaration?.configuration.v!==(rehearsal?1:2)||!sourceMatches(provenance,role,declaration,config,rehearsal)||
+ env.K_REVISION!==declaration.configuration.roles[role].revision)throw Error('PROVENANCE');
  const files=provenance.files;
  if(!files||Object.keys(files).length<10||!files['functions/staging-marketplace/four-role/'+role+'.mjs'])
  throw Error('SOURCE_MANIFEST');

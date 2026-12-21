@@ -1305,7 +1305,132 @@ def retire_objects(session,observer,objects,until):
     return unresolved
 
 
-def candidate_batch(session,observer,owner):
+def submit_repair(session,folder,pin,release,start,expiry,monitor):
+    """Inside the authenticated builder lease, after vacancy and IAM checks.
+
+    The private packet directory owns one claim across all session journals.
+    On any uncertain outcome the lease must reconcile before rollback.
+    """
+    import time
+    from urllib.parse import quote
+    gate(re.fullmatch('[a-f0-9]{64}',pin) and folder.resolve()==folder,'REPAIR_PATH')
+    packet=h['bound'](folder/('approval-'+pin+'.json'),pin)
+    source=folder/'source.tgz'
+    gate(source.resolve()==source and source.is_file(),'REPAIR_SOURCE')
+    raw=source.read_bytes()
+    gate(packet['project']==P and packet['region']=='asia-south1' and packet['number']==N
+         and packet['operator']==session.operator and packet['account']==session.account
+         and packet['product'] is False and packet['production'] is False
+         and h['sha'](raw)==packet['archive'],'REPAIR_BINDING')
+    verify=runpy.run_path(str(Path(__file__).with_name('step05-mvp-provenance.py')))['repair_request']
+    src=verify(packet,release,'1')['source']['storageSource']
+    bucket,key=src['bucket'],quote(src['object'],safe='')
+    storage='https://storage.googleapis.com/'
+    upload=storage+'upload/storage/v1/b/'+bucket+'/o?uploadType=media&ifGenerationMatch=0&name='+key
+    builds='https://cloudbuild.googleapis.com/v1/projects/'+P+'/locations/asia-south1/builds'
+    out=session.out
+    transport=session.sessions[0]
+    def check():
+        gate(start<=now()<expiry<=session.stop and not (out/'STOP').exists(),'BUILD_WINDOW')
+        a['c']['cost'](monitor())
+        gate(now()<expiry,'BUILD_WINDOW')
+    check()
+    h['save'](folder/'build.claim',dict(packet=pin,journal=str(out)))
+    h['save'](out/'packet.json',packet)
+    h['save'](out/'release.json',release)
+    with (out/'source.tgz').open('xb') as f:
+        f.write(raw)
+    h['save'](out/'source.intent',dict(url=upload,sha256=packet['archive']))
+    check()
+    with transport.request('POST',upload,data=raw,headers={'Content-Type':'application/octet-stream'},
+                           allow_redirects=False,timeout=(5,60)) as response:
+        gate(response.status_code in (200,201),'UPLOAD_HOLD')
+        meta=response.json()
+    h['save'](out/'source.response',meta)
+    generation=meta['generation']
+    request=verify(packet,release,generation)
+    gate(meta['bucket']==bucket and meta['name']==src['object'],'UPLOAD_DRIFT')
+    url=storage+'storage/v1/b/'+bucket+'/o/'+key+'?alt=media&generation='+generation
+    with transport.request('GET',url,allow_redirects=False,timeout=(5,60)) as response:
+        gate(response.status_code==200 and response.content==raw,'UPLOAD_READBACK')
+    check()
+    h['save'](out/'intent.json',dict(packet=pin,request=request,generation=generation,
+        grantStart=start.isoformat(),dispatch=now().isoformat(),grantExpiry=expiry.isoformat()))
+    gate(now()<expiry,'BUILD_WINDOW')
+    op=session.write('submit',builds,'POST',request)
+    job=op['metadata']['build']['id']
+    gate(re.fullmatch('[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}',job),'BUILD_ID')
+    h['save'](out/'accepted.json',dict(id=job,operation=op['name']))
+    while True:
+        check()
+        build=session.call(builds+'/'+job)
+        gate(build['id']==job and build['projectId']==P,'BUILD_DRIFT')
+        if build['status'] not in ('PENDING','QUEUED','WORKING'):
+            break
+        time.sleep(10)
+    h['save'](out/'build.json',build)
+    gate(build['status']=='SUCCESS' and now()<expiry and all(build[k]==request[k]
+         for k in ('source','images','serviceAccount','timeout','queueTtl')),'BUILD_HOLD')
+    return build
+
+
+def live_batch(session,observer,owner,folder,pin):
+    """Use the same authenticated owner and billing session through G8."""
+    import subprocess
+    required_methods=('authorize_repair builder_lease cost collect_build_evidence accept_changed_images '
+                      'admit effective approved_probe sign before_dispatch private_journey verify_durable_results '
+                      'settle retire_candidates_and_data settlement').split()
+    gate(observer is not session and callable(getattr(observer,'call',None)) and
+         all(callable(getattr(owner,key,None)) for key in required_methods),'OWNER_INTEGRATION')
+    gate(re.fullmatch('[a-f0-9]{64}',pin) and folder.resolve()==folder,'REPAIR_PATH')
+    packet=h['bound'](folder/('approval-'+pin+'.json'),pin)
+    path=folder/'release.json'
+    gate(path.resolve()==path,'RELEASE_PATH')
+    release=json.loads(path.read_bytes())
+    gate(digest(release)==packet['release'] and h['sha']((folder/'source.tgz').read_bytes())==packet['archive'],
+         'RELEASE_DRIFT')
+    gate(not (folder/'build.claim').exists() and packet['operator']==session.operator
+         and packet['account']==session.account and packet['targetSha256']==digest(session.plan['target'])
+         and packet['revision']=='09bb0f9fb857fdc5fc10cceb86e6a14578968db0','REPAIR_DRIFT')
+    # The offline packet alone never supplies execution authority.
+    scope=owner.authorize_repair(packet,pin)
+    gate(scope['repairPacket']==pin and scope['account']==packet['account']
+         and scope['operator']==packet['operator'] and scope['limits']==packet['limits']
+         and scope['start']<=now()<scope['buildExpiry']<=scope['dispatch']
+         <scope['end']<=scope['recoverBy']<=scope['start']+timedelta(hours=5)
+         and scope['end']-scope['dispatch']<=timedelta(minutes=20),'REPAIR_AUTHORITY')
+    a['c']['cost'](scope['cost'])
+    session.stop=scope['end']
+    session.recover_by=scope['recoverBy']
+    handoff=False
+    try:
+        prepare_billing(session,scope)
+        with owner.builder_lease(session,packet,scope):
+            build=submit_repair(session,folder,pin,release,scope['start'],scope['buildExpiry'],owner.cost)
+            owner.collect_build_evidence(session,build)
+        result=subprocess.run(['/usr/bin/python3','-I','-B',str(h['HERE']/'step05-mvp-provenance.py'),
+            'route-repair',str(session.out),pin],capture_output=True,check=True,timeout=120,
+            env={'PATH':'/usr/bin:/bin','LC_ALL':'C'})
+        proof=json.loads(result.stdout)
+        gate(proof['job']==build['id'] and proof['packet']==pin,'G2_BINDING')
+        images=repair_images(session.plan,release,proof['subjects'])
+        owner.accept_changed_images(proof,images)
+        admitted=owner.admit(session.plan)
+        gate(all(admitted[k]==scope[k] for k in ('start','dispatch','end','recoverBy','account',
+             'temporaryDNS','link','unlink','repairPacket')) and admitted['images']==images
+             and admitted['verifiedSubjects']==proof['subjects'] and admitted['repairRelease']==release,
+             'ADMISSION_DRIFT')
+        def transfer():
+            nonlocal handoff
+            handoff=True
+        return candidate_batch(session,observer,owner,linked=(admitted,transfer))
+    finally:
+        if not handoff:
+            owner.settle(session,[])
+            session.recover(scope)
+
+
+def candidate_batch(session,observer,owner,*,linked=None):
     """One in-process sequence for an authenticated owner integration.
 
     owner is the trusted private boundary for authority, provider evidence,
@@ -1315,7 +1440,7 @@ def candidate_batch(session,observer,owner):
     plan=session.plan
     target=plan['target']
     required(plan)
-    scope=owner.admit(plan)
+    scope=owner.admit(plan) if linked is None else linked[0]
     gate(scope['packet']==digest(plan) and scope['project']==P and scope['run']==target['run']
          and scope['start']<=now()<scope['dispatch']<scope['end']<=scope['recoverBy']
          and scope['end']-scope['dispatch']<=timedelta(minutes=20)
@@ -1366,7 +1491,11 @@ def candidate_batch(session,observer,owner):
         gate(set(objects)=={'fixture'} and set(observed)==set(SERVICES),'PUBLICATION_SEQUENCE')
         return probe('publisher','activation-create',publication)
     try:
-        prepare_billing(session,scope)
+        if linked is None:
+            prepare_billing(session,scope)
+        else:
+            linked[1]()
+            gate(session.linked(session.call(h['b']['LINK'])),'BILLING_DRIFT')
         h['save'](session.out/'pregrant-dns',candidate_dns(session))
         reconcile_roles(session,scope)
         apply_policies(session,changes,scope['iamHash'],scope['dispatch'])

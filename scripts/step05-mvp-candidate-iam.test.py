@@ -328,6 +328,75 @@ class IntegratedCandidateTest(CandidateIamTest):
                      targetSha256=m['digest'](plan['target']))
         return release,{tag:dict(manifest=m['digest'](tag),provenance=m['digest']('proof'+tag)) for tag in tags}
 
+    def test_live_missing_owner(self):
+        from types import SimpleNamespace
+        with self.assertRaisesRegex(ValueError,'OWNER_INTEGRATION'):
+            m['live_batch'](object(),SimpleNamespace(call=lambda:None),object(),None,'a'*64)
+
+    def test_live_submission(self):
+        import tempfile
+        from types import SimpleNamespace
+        plan=self.fixture()[0]
+        plan['privateOff']={}
+        for role,name in m['SERVICES'].items():
+            image='asia-south1-docker.pkg.dev/'+P+'/'+P+'-images/'+name+'@sha256:'+m['digest'](role)
+            plan['privateOff'][role]=dict(spec=dict(template=dict(spec=dict(containers=[dict(image=image)]))))
+        release,_=self.repair_fixture(plan)
+        raw=b'archive'
+        archive=m['h']['sha'](raw)
+        release['archiveSha256']=archive
+        recipe=release['build']
+        recipe.update(timeout='900s',queueTtl='60s')
+        src=recipe['source']['storageSource']
+        src['object']='step05/build/'+archive+'.tgz'
+        packet=dict(project=P,region='asia-south1',number=N,operator='owner',account='acct',product=False,
+            production=False,archive=archive,release=m['digest'](release),build=recipe,revision=release['revision'],
+            routeBaseRevision=release['routeBaseRevision'],correctedRoles=['mediator','gateway'],
+            retainedRoles=['reader','backend'],run=plan['target']['run'])
+        pin=m['digest'](packet)
+        cost=dict(settledGrossINR=1,standbyAndLagINR=1,forecastINR=1,INRperUSD=80,trialRemainingINR=500,
+                  settled=True,sameTrial=True,alertsVerified=True,unlinkAuthority=True)
+        start=m['now']()
+        expiry=start+timedelta(minutes=10)
+        job='12345678-1234-1234-1234-123456789abc'
+        calls=[]
+        class Transport:
+            status_code=200
+            content=raw
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def json(self):return dict(bucket=src['bucket'],name=src['object'],generation='42')
+            def request(self,method,url,**kw):
+                calls.append(method)
+                selftest.assertIn('ifGenerationMatch=0' if method=='POST' else 'generation=42',url)
+                return self
+        selftest=self
+        def submit(label,url,method,body):
+            calls.append(label)
+            self.assertEqual(body['source']['storageSource']['generation'],'42')
+            self.assertEqual(len(body['images']),2)
+            if lost:raise TimeoutError
+            session.call=lambda url:dict(body,id=job,projectId=P,status='SUCCESS')
+            return dict(metadata=dict(build=dict(id=job)),name='operation')
+        for lost in (True,False):
+            calls.clear()
+            with tempfile.TemporaryDirectory() as tmp:
+                folder=Path(tmp).resolve()
+                (folder/'source.tgz').write_bytes(raw)
+                m['h']['save'](folder/('approval-'+pin+'.json'),packet)
+                session=SimpleNamespace(operator='owner',account='acct',out=folder/'out',stop=expiry,
+                    sessions=[Transport()],write=submit)
+                session.out.mkdir()
+                def run():return m['submit_repair'](session,folder,pin,release,start,expiry,lambda:cost)
+                with self.assertRaisesRegex(ValueError,'BUILD_WINDOW'):
+                    m['submit_repair'](session,folder,pin,release,start,start,lambda:cost)
+                if lost:
+                    with self.assertRaises(TimeoutError):run()
+                else:
+                    self.assertEqual(run()['id'],job)
+                with self.assertRaises(FileExistsError):run()
+                self.assertEqual(calls,['POST','GET','submit'])
+
     def test_route_packet_and_pair_only(self):
         plan,*_=self.fixture()
         plan.update(privateOff={},additionalChecks=[],dnsAlternative={},journeyChecks=[],negativeChecks=[],recovery={})

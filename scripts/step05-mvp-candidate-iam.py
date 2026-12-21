@@ -417,7 +417,7 @@ def job_write(session,label,url,method,body,until):
     gate(now()+timedelta(seconds=30)<until,'JOB_WINDOW')
     return job_operation(session,session.write(label,url,method,body),until)
 
-def run_probe_job(session,request,request_sha,index,until,previous=None):
+def run_probe_job(session,request,request_sha,index,until,previous=None,*,started=None):
     """Run one exact approved probe, never repeat a journaled mutation.
 
     previous is a prior successful owned Job + execution receipt for the same
@@ -462,6 +462,9 @@ def run_probe_job(session,request,request_sha,index,until,previous=None):
     # No execution overrides: only the exact read-back Job spec is run.
     gate(now()+timedelta(seconds=30)<until and not (session.out/(prefix+'run.intent')).exists(),'JOB_RUN_WINDOW')
     operation=session.write(prefix+'run',url+':run','POST',dict(etag=live['etag']))
+    if started is not None:
+        gate(request['mode']=='journey' and request['actor']=='client','CLIENT_JOB')
+        started(operation,live)
     # Bind even a failed operation to the provider's exact Execution, when
     # available. A latest execution alone does not prove ownership.
     result=job_operation(session,operation,until)
@@ -1426,7 +1429,7 @@ def collect_repair_evidence(session,release,build,base,check):
 def live_batch(session,observer,owner,folder,pin):
     """Use the same authenticated owner and billing session through G8."""
     required_methods=('authorize_repair builder_lease cost accept_changed_images '
-                      'admit effective approved_probe sign before_dispatch private_journey verify_durable_results '
+                      'admit effective approved_probe sign before_dispatch verify_durable_results '
                       'settle retire_candidates_and_data settlement').split()
     gate(observer is not session and callable(getattr(observer,'call',None)) and
          all(callable(getattr(owner,key,None)) for key in required_methods),'OWNER_INTEGRATION')
@@ -1451,6 +1454,8 @@ def live_batch(session,observer,owner,folder,pin):
          and scope['start']<=now()<scope['buildExpiry']<=scope['dispatch']
          <scope['end']<=scope['recoverBy']<=scope['start']+timedelta(hours=5)
          and scope['end']-scope['dispatch']<=timedelta(minutes=20),'REPAIR_AUTHORITY')
+    bind=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner-channel.py')))['bound_channel']
+    channel_pin=bind(scope,packet,pin)
     a['c']['cost'](scope['cost'])
     session.stop=scope['end']
     session.recover_by=scope['recoverBy']
@@ -1468,7 +1473,7 @@ def live_batch(session,observer,owner,folder,pin):
         images=repair_images(session.plan,release,proof['subjects'])
         owner.accept_changed_images(proof,images)
         admitted=owner.admit(session.plan)
-        gate(all(admitted[k]==scope[k] for k in ('start','dispatch','end','recoverBy','account',
+        gate(bind(admitted,packet,pin)==channel_pin and all(admitted[k]==scope[k] for k in ('start','dispatch','end','recoverBy','account',
              'temporaryDNS','link','unlink','repairPacket')) and admitted['images']==images
              and admitted['verifiedSubjects']==proof['subjects'] and admitted['repairRelease']==release,
              'ADMISSION_DRIFT')
@@ -1518,6 +1523,10 @@ def candidate_batch(session,observer,owner,*,linked=None):
     records=[]
     objects={}
     pending=None
+    channel=None
+    def register(request,client):
+        nonlocal channel,pending
+        channel,pending=client,request
     def probe(actor,mode,publication=None):
         nonlocal pending
         deadline=min(session.stop,now()+timedelta(minutes=20))
@@ -1568,10 +1577,10 @@ def candidate_batch(session,observer,owner,*,linked=None):
         evidence=dict(readback=readback,storage=dict(observations=observations,hash=digest(observations)))
         verified=a['c']['access'](target,evidence)['results']['storage']
         h['save'](session.out/'verified-storage',verified)
-        retire_probe_job(session,jobs[-1],len(jobs),session.stop)
         owner.before_dispatch(signed,verified)
         gate(scope['dispatch']<=now()<scope['end'],'DISPATCH_WINDOW')
-        journey=owner.private_journey(signed)
+        dispatch=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner-channel.py')))['dispatch']
+        journey=dispatch(globals(),session,owner,scope,signed,jobs,register)
         expected='guest revoked wrong-role malformed save replay cross-owner publish list detail edit withdraw quota stop stopped'.split()
         gate([row['label'] for row in journey]==expected and
              [row['status'] for row in journey]==[403,403,403,403,200,409,403,200,200,200,200,200,409,200,409]
@@ -1581,6 +1590,12 @@ def candidate_batch(session,observer,owner,*,linked=None):
         # Settle failed/pending jobs and unknown writes before dependent cleanup.
         settle_probes(session,jobs,pending,scope['recoverBy'])
         owner.settle(session,jobs)
+        user_hold=False
+        if channel:
+            try:
+                channel.retire()
+            except Exception:
+                user_hold=True
         unresolved=restore_tags(session,baselines,scope['requests'],scope['recoverBy'])
         gate(not unresolved,'UNRESOLVED_TRAFFIC')
         owner.retire_candidates_and_data(session)
@@ -1590,6 +1605,7 @@ def candidate_batch(session,observer,owner,*,linked=None):
         roles=retire_roles(session,scope['recoverBy']) if not policies else ['IAM_UNRESOLVED']
         gate(not generations and not mounts and not policies and not roles,'UNRESOLVED_RECOVERY')
         session.recover(scope)
+        gate(not user_hold,'USER_RECOVERY_HOLD')
     a['c']['verify_close'](plan,owner.settlement())
     return dict(status='REVIEW_REQUIRED',executionAllowed=False)
 

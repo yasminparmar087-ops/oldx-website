@@ -1,0 +1,1062 @@
+"""Ubuntu owner entry point for the approved Step05 two-image batch."""
+import base64,copy,datetime as dt,fcntl,json,os,re,runpy,secrets,signal,sys,tempfile,time
+from contextlib import contextmanager,ExitStack
+from decimal import Decimal
+from pathlib import Path
+from urllib.parse import quote
+
+HERE=Path(__file__).resolve().parent
+def module(name):
+    return runpy.run_path(str(HERE/('step05-mvp-'+name+'.py')))
+
+m=module('candidate-iam')
+ch=module('owner-channel')
+vm=module('relay')
+h=m['h']
+x=h['x']
+g=x['g']
+c=x['c']
+P,N=m['P'],m['N']
+need,now,save,sha,encode,digest=m['gate'],m['now'],h['save'],h['sha'],h['encode'],m['digest']
+REV='09bb0f9fb857fdc5fc10cceb86e6a14578968db0'
+ROLES=m['SERVICES']
+DB=ch['DB']
+STORE='https://firestore.googleapis.com/v1/'+DB
+IAM=m['ROLE_API']
+API='https://run.googleapis.com/v2/'
+ROOT='projects/'+P+'/locations/asia-south1/'
+TROUBLE='https://policytroubleshooter.googleapis.com/v3/iam:troubleshoot'
+UTC=dt.timezone.utc
+PHASES='seller-save seller-publish buyer-list buyer-detail seller-edit seller-withdraw'.split()
+DOMAINS='ancestry iam roleContents aliases credentials selectors serviceAgents data custody administration resourceContexts noDrift'.split()
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def instant(s):
+    at=dt.datetime.fromisoformat(s.replace('Z','+00:00'))
+    need(at.tzinfo and at.utcoffset()==dt.timedelta(0),'NON_UTC')
+    return at
+
+
+def private(path):
+    need(path.resolve()==path and path.is_file() and path.stat().st_uid==0 and
+         not path.stat().st_mode&0o077 and 0<path.stat().st_size<64*1024**2,'PRIVATE_INPUT')
+    return path.read_bytes()
+
+
+def optional(session,url):
+    try:return session.call(url)
+    except ValueError as exc:
+        if str(exc)!='CONTROL_HTTP_404':raise
+        return None
+
+
+def wait_for(test,until,reason,seconds=90):
+    end=min(until,now()+dt.timedelta(seconds=seconds))
+    while now()<end:
+        result=test()
+        if result:return result
+        time.sleep(3)
+    raise ValueError(reason)
+
+
+def bodies(run,photo):
+    profile=dict(title='Synthetic product',description='Synthetic',category='cars',locationLabel='Sample',
+                 basePrice=1,isSold=False,storeId=None,photos=[])
+    product='c2_'+run+'_product'
+    rows=dict(list=dict(kind='product',limit=1,category='',storeId=None,cursor=None),
+              detail=dict(kind='product',id=product))
+    for i,(key,action) in enumerate(zip(('save','publish','edit','withdraw'),('draft','publish','draft','withdraw'))):
+        if i==1:profile['photos']=[dict(kind='managed',imageId=photo)]
+        if i==2:profile['basePrice']=2
+        rows[key]=dict(kind='product',requestId='lifecycle_'+str(i),id=product if i else None,
+            expectedRevision=i,publication=action,profile=copy.deepcopy(profile))
+    return rows
+
+
+def field(v):
+    if type(v) is int:return {'integerValue':str(v)}
+    if type(v) is bool:return {'booleanValue':v}
+    if v is None:return {'nullValue':None}
+    if isinstance(v,str):return {'stringValue':v}
+    if isinstance(v,list):return {'arrayValue':{'values':[field(z) for z in v]}}
+    return {'mapValue':{'fields':{k:field(val) for k,val in v.items()}}}
+
+
+def fixtures(run,photo,moderator):
+    seller,buyer=['synthetic-c2-'+run+'-'+r for r in ('seller','buyer')]
+    need(re.fullmatch('[a-zA-Z0-9_-]{1,100}',moderator) and moderator not in (seller,buyer),'REVIEWER')
+    product='c2_'+run+'_product'
+    scope=digest(['product',product,None])
+    image=(h['HERE'].parent/'tests/integration/fixtures/step05-synthetic-32x24.webp').read_bytes()
+    pin=m['fixture_payload']()['sha256']
+    return {'Actors/'+uid:dict(uid=uid,canWrite=uid==seller,canPublish=uid==seller,suspended=False)
+            for uid in (seller,buyer)} | {
+        'Generations/current':dict(value=0),'MediaGenerations/current':dict(value=0),
+        'MediaPermissions/'+seller:dict(uid=seller,canRelease=True,suspended=False),
+        'MediaPermissions/'+moderator:dict(uid=moderator,canModerate=True,suspended=False),
+        'MediaAssociations/'+scope:dict(kind='product',parentId=product,ownerUid=seller,service=None,
+            parentRevision=1,visibility='private',photoRevision=1,imageIds=[photo]),
+        'MediaAssets/'+photo:dict(imageId=photo,ownerUid=seller,kind='product',parentId=product,service=None,
+            parentRevision=1,revision=1,state='attached',references=[scope],processedDigest=pin,
+            processed=dict(metadataStripped=True,contentScanned=True,contentType='image/webp',
+                           byteSize=len(image),width=32,height=24)),
+        'MediaReviews/'+photo:dict(imageId=photo,ownerUid=seller,decision='approved',assetRevision=1,
+            processedDigest=pin,revision=1,moderatorUid=moderator)}
+
+
+class Documents:
+    collections=('Actors Generations Private Public Receipts Audit RateLimits MediaGenerations MediaPermissions '
+                 'MediaAssociations MediaAssets MediaReviews MediaPublications MediaReceipts MediaAudit '
+                 'MediaReferenceReceipts MediaReferenceAudit').split()
+    def __init__(self,session,observer,scope):
+        self.s,self.reader=session,observer
+        self.out=session.out
+        run=scope['target']['run']
+        self.prefix='rehearsal_'+sha(run.encode())[:32]+'_'
+        self.ledger=ch['document_names'](scope['target'],scope['signing']['managedPhotoId'])[0]
+        self.records={}
+        for item,values in fixtures(run,scope['signing']['managedPhotoId'],scope['moderator']).items():
+            group,key=item.split('/')
+            self.records[DB+'/marketplace'+group+'_v1/'+self.prefix+key]=field(values)['mapValue']['fields']
+
+    def list_owned(self):
+        result={}
+        for group in self.collections:
+            collection='marketplace'+group+'_v1'
+            start=DB+'/'+collection+'/'+self.prefix
+            def cursor(key,before):
+                return dict(values=[dict(referenceValue=key)],before=before)
+            query={'from':[dict(collectionId=collection)],'limit':101,
+                   'orderBy':[dict(field=dict(fieldPath='__name__'),direction='ASCENDING')],
+                   'startAt':cursor(start,True),'endAt':cursor(start[:-1]+'`',True)}
+            rows=self.reader.call(STORE+':runQuery','POST',dict(structuredQuery=query))
+            need(rows and all(row.get('readTime') for row in rows) and len(rows)<=100,'DOCUMENT_RANGE')
+            for row in rows:
+                if 'document' not in row:continue
+                doc=row['document']
+                name=doc['name']
+                need(name.startswith(start) and name!=self.ledger and name not in result and
+                     re.fullmatch('[A-Za-z0-9_-]+',name[len(start):]) and doc.get('updateTime'),'DOCUMENT_SCOPE')
+                result[name]=doc
+        need(len(result)<500,'DATA_BOUND')
+        return result
+
+    def seed(self):
+        need(not self.list_owned() and optional(self.reader,'https://firestore.googleapis.com/v1/'+self.ledger) is None,
+             'REHEARSAL_OCCUPIED')
+        writes=[dict(update=dict(name=name,fields=values),currentDocument=dict(exists=False))
+                for name,values in self.records.items()]
+        reply=self.s.write('seed',STORE+':commit','POST',dict(writes=writes))
+        need(len(reply['writeResults'])==len(writes) and reply['commitTime'],'SEED_UNKNOWN')
+        docs=self.list_owned()
+        need({name:v['fields'] for name,v in docs.items()}==self.records,'SEED_DRIFT')
+        save(self.out/'seed.verified',dict(names=sorted(docs),since=reply['commitTime']))
+
+    def cleanup(self):
+        if not (self.out/'seed.intent').exists():return
+        receipt=read(self.out/'seed.verified')
+        need(receipt['names']==sorted(self.records),'SEED_OWNERSHIP')
+        docs=self.list_owned()
+        need(set(self.records)<=docs.keys() and all(instant(doc['createTime'])>=instant(receipt['since'])
+              for doc in docs.values()),'DOCUMENT_OWNERSHIP')
+        writes=[dict(delete=name,currentDocument=dict(updateTime=doc['updateTime'])) for name,doc in docs.items()]
+        result=self.s.write('retire-documents',STORE+':commit','POST',dict(writes=writes))
+        need(len(result['writeResults'])==len(writes) and not self.list_owned(),'DOCUMENT_RETIREMENT')
+        save(self.out/'documents.absent',dict(namespace=self.prefix,deleted=len(writes),at=result['commitTime']))
+
+
+def queries(plan):
+    emails={uid:m['member'](actor).split(':',1)[1] for actor,uid in plan['target']['uids'].items()}
+    m['required'](plan)
+    result=[]
+    for uid,permission,resource in plan['rights']:
+        service=permission.split('.')[0]
+        result.append(dict(accessTuple=dict(principal=emails[uid],permission=permission,
+            fullResourceName='//'+service+'.googleapis.com/'+resource)))
+    need(len(result)==26,'ACCESS_COUNT')
+    return result
+
+
+def effective_checks(reader,plan,phase,out,until):
+    # A bucket check cannot establish an exact object permission. Cover the
+    # seven Storage edges with the authenticated per-actor probes separately.
+    want='CAN_ACCESS' if phase=='readback' else 'CANNOT_ACCESS'
+    results=[]
+    for index,query in enumerate(queries(plan)):
+        if query['accessTuple']['permission'].startswith('storage.'):continue
+        need(now()+dt.timedelta(seconds=20)<until,'IAM_DEADLINE')
+        query['accessTuple']['conditionContext']=dict(request=dict(receiveTime=vm['stamp'](now().replace(microsecond=0))))
+        with reader.quota.post(TROUBLE,json=query,timeout=(5,15),allow_redirects=False) as response:
+            need(response.status_code==200,'EFFECTIVE_HTTP')
+            body=response.json()
+        state=h['f']['conclusive'](query,dict(status=200,body=body))
+        save(out/('effective-'+phase+'-'+str(index)),dict(query=query,body=body))
+        need(state==want,'EFFECTIVE_'+phase.upper()+'_HOLD')
+        results.append(digest([query,body]))
+    need(len(set(results))==19,'EFFECTIVE_COVERAGE')
+    return results
+
+
+def policies(reader,plan):
+    return {key:m['policy_read'](reader,dict(api=m['endpoint'](key))) for key in
+            sorted({g['policy'] for g in m['required'](plan)})}
+
+
+def roles(reader,support):
+    requirements=m['role_requirements']()
+    existing={r['suggestedRole']:optional(reader,IAM+r['suggestedRole']) for r in requirements.values()}
+    create=m['role_create_requests'](support,existing)
+    definitions={kind:existing[d['suggestedRole']] or dict(create[kind]['body']['role'],name=d['suggestedRole'])
+                 for kind,d in requirements.items()}
+    m['validate_roles'](definitions)
+    return definitions,digest(create)
+
+
+def proposal_for(scope,approval):
+    t=scope['target']
+    return dict(v=1,purpose='oldx.c2.synthetic.lifecycle-run-grant.v1',projectId=P,databaseId='(default)',
+        runId=t['run'],gatewayEmail=m['member']('gateway').split(':')[1],gatewayUid=t['uids']['gateway'],
+        keyVersion=ch['KEY'],keyPublicSpkiSha256=t['kmsSpki'],mode='one-server-held-kms-grant',signAttempts=1,
+        startsAtMs=int(scope['dispatch'].timestamp()*1000),expiresAtMs=int(scope['end'].timestamp()*1000),
+        actors={k:'synthetic-c2-'+t['run']+'-'+k for k in ('seller','buyer')},approvalSha256=approval,
+        runNonceSha256=secrets.token_hex(32),phaseNonceSha256={k:secrets.token_hex(32) for k in PHASES},
+        phases=PHASES,limits=dict(maxRequests=20,maxActors=2,maxProducts=1,maxPhotos=1),grantServerOnly=True,
+        legacyOneSignTombstoneImmutable=True,durableStageLedgerRequired=True)
+
+
+class BuilderLease:
+    """Only the retained disabled UID, exact source generation and paired project changes."""
+    def __init__(self,owner):
+        self.o=owner
+        self.s=owner.session
+        self.out=self.s.out
+        self.b=module('build')
+        self.packet=owner.packet
+        src=self.packet['build']['source']['storageSource']
+        self.bucket='projects/_/buckets/'+src['bucket']
+        self.object='https://storage.googleapis.com/storage/v1/b/'+src['bucket']+'/o/'+quote(src['object'],safe='')
+        self.builds=self.b['BUILD']
+        self.uid=owner.inputs['builderUid']
+        self.undo=[]
+        self.pending=set()
+        self.until=owner.scope['recoverBy']
+
+    def identity(self,disabled):
+        sa=self.b['ACCOUNT']
+        row=self.s.call(sa)
+        need(row['email']==self.b['SA'] and row['projectId']==P and row['uniqueId']==self.uid
+             and row.get('disabled',False) is disabled and self.uid not in self.packet_uids(),'BUILDER_DRIFT')
+        return row
+
+    def packet_uids(self):
+        return self.s.plan['target']['uids'].values()
+
+    def write(self,label,url,method,body,recovery=False):
+        if not recovery:self.o.guard(self.o.scope['buildExpiry'])
+        need(now()<self.until,'BUILDER_EXPIRED')
+        self.pending.add(label)
+        value=self.s.write('builder-'+label,url,method,body)
+        return value
+
+    def enable(self):
+        url=self.b['ACCOUNT']
+        def disable():
+            self.identity(False)
+            self.write('disable',url+':disable','POST',{},True)
+            self.identity(True)
+            self.pending.remove('disable')
+        self.write('enable',url+':enable','POST',{})
+        self.undo.append(disable)
+        self.identity(False)
+        self.pending.remove('enable')
+
+    def role(self,rd):
+        rid=rd['roleId']
+        name='projects/'+P+'/roles/'+rid
+        url=IAM+name
+        current=optional(self.s,url)
+        if current:
+            need(current.get('deleted') and current['etag'] and current['name']==name and
+                 sorted(current['includedPermissions'])==sorted(rd['role']['includedPermissions']),'BUILDER_ROLE_PREIMAGE')
+            result=self.write(rid,url+':undelete','POST',dict(etag=current['etag']))
+        else:
+            result=self.write(rid,IAM+'projects/'+P+'/roles','POST',rd)
+        need(result['name']==name and result['etag'] and result['stage']=='GA' and
+             sorted(result['includedPermissions'])==sorted(rd['role']['includedPermissions']),'BUILDER_ROLE')
+        def remove():
+            need(self.s.call(url)['etag']==result['etag'],'BUILDER_ROLE_DRIFT')
+            self.write(rid+'-delete',url+'?etag='+quote(result['etag'],safe=''),'DELETE',None,True)
+            need(self.s.call(url).get('deleted') is True,'BUILDER_ROLE_REMAINS')
+            self.pending.remove(rid+'-delete')
+        self.undo.append(remove)
+        self.pending.remove(rid)
+
+    def grant(self,label,resource,bindings):
+        api=m['endpoint'](resource)
+        change=dict(api=api)
+        before=m['policy_read'](self.s,change)
+        need(before.get('etag') and not any('serviceAccount:'+self.b['SA'] in row['members']
+             for row in before.get('bindings',[])),'BUILDER_ACCESS_EXISTS')
+        after=dict(before,version=3,bindings=before.get('bindings',[])+bindings)
+        change.update(before=before,after=after)
+        save(self.out/('builder-'+label+'.before'),before)
+        body=after if api['writeMethod']=='PUT' else dict(policy=after)
+        post=self.write(label,api['write'],api['writeMethod'],body)
+        m['verify_postimage'](change,post)
+        def restore():
+            inv=m['inverse'](change,post,m['policy_read'](self.s,change))
+            restored=self.write(label+'-undo',api['write'],api['writeMethod'],inv,True)
+            need(m['restored_policy'](before,restored) and
+                 m['same_policy'](restored,m['policy_read'](self.s,change)),'BUILDER_RESTORE')
+            self.pending.remove(label+'-undo')
+        self.undo.append(restore)
+        need(m['same_policy'](post,m['policy_read'](self.s,change)),'BUILDER_POSTIMAGE')
+        self.pending.remove(label)
+
+    def jobs(self):
+        data=self.s.call(self.builds+'?pageSize=100&filter='+quote('status=QUEUED OR status=WORKING OR status=PENDING'))
+        need(not data.get('nextPageToken'),'BUILD_HISTORY_INCOMPLETE')
+        return data.get('builds',[])
+
+    def tags(self):
+        for tag in self.packet['build']['images']:
+            image,suffix=tag.rsplit('/',1)[1].split(':')
+            url=self.b['AR']+'/packages/'+image+'/tags/'+suffix
+            need(optional(self.s,url) is None,'REPAIR_TAG_OCCUPIED')
+
+    def start(self):
+        self.identity(True)
+        sa=self.b['ACCOUNT']
+        keys=self.s.call(sa+'/keys?keyTypes=USER_MANAGED')
+        policy=self.s.call(sa+':getIamPolicy','POST',dict(options=dict(requestedPolicyVersion=3)))
+        need(not keys.get('keys') and not policy.get('bindings'),'BUILDER_DELEGATION')
+        repo=self.s.call(self.b['AR'])
+        need(repo['dockerConfig']['immutableTags'] and repo['format']=='DOCKER' and
+             optional(self.s,self.object) is None and not self.jobs(),'BUILD_OCCUPIED')
+        self.tags()
+        self.o.guard(self.o.scope['buildExpiry'])
+        lease=self.o.scope['builder']
+        for row in lease['roles']:self.role(row)
+        self.grant('source',self.bucket,lease['bindings'][:1])
+        self.grant('project',m['PROJECT'],lease['bindings'][1:])
+        self.enable()
+        self.tags()
+        need(not self.jobs(),'BUILDER_BUSY')
+
+    def settle(self):
+        if not (self.out/'submit.intent').exists():return
+        intent=read(self.out/'intent.json')
+        need(intent['packet']==self.o.pin and read(self.out/'submit.intent')['body']==intent['request'],'BUILD_INTENT')
+        if not (self.out/'accepted.json').exists():
+            # Never repeat a lost POST. Identify it from the unique uploaded generation.
+            page=self.s.call(self.builds+'?pageSize=100&filter='+quote('createTime>="'+intent['dispatch']+'"'))
+            need(not page.get('nextPageToken'),'BUILD_AMBIGUOUS')
+            match,=[r for r in page.get('builds',[]) if r.get('source')==intent['request']['source']
+                    and r.get('serviceAccount')==intent['request']['serviceAccount'] and r.get('images')==intent['request']['images']]
+            save(self.out/'accepted.json',dict(id=match['id'],reconciled=True))
+        job=read(self.out/'accepted.json')['id']
+        need(re.fullmatch('[a-f0-9-]{36}',job),'BUILD_ID')
+        url=self.builds+'/'+job
+        terminal={'SUCCESS','FAILURE','INTERNAL_ERROR','TIMEOUT','CANCELLED','EXPIRED'}
+        def state():
+            row=self.s.call(url)
+            need(row['id']==job and row['projectId']==P and all(row[k]==intent['request'][k]
+                 for k in ('source','images','serviceAccount')),'BUILD_REPLACED')
+            return row if row['status'] in terminal else None
+        row=state()
+        if not row:
+            self.write('cancel',url+':cancel','POST',{},True)
+            row=wait_for(state,self.until,'BUILD_PENDING',180)
+            self.pending.remove('cancel')
+        save(self.out/'builder-settled',dict(id=job,status=row['status'],outputs=row.get('results',{}).get('images',[])))
+
+    def remove_source(self):
+        if not (self.out/'source.intent').exists():return
+        meta=read(self.out/'source.response')
+        src=self.packet['build']['source']['storageSource']
+        gen=meta['generation']
+        need(meta['name']==src['object'] and meta['bucket']==src['bucket'] and re.fullmatch('[1-9][0-9]{0,19}',gen),
+             'SOURCE_OWNERSHIP')
+        row=self.s.call(self.object)
+        need(row['generation']==gen and row['etag']==meta['etag'],'SOURCE_REPLACED')
+        url=self.object+'?generation='+gen+'&ifGenerationMatch='+gen
+        save(self.out/'source-delete.intent',dict(url=url))
+        with self.s.sessions[0].delete(url,allow_redirects=False,timeout=(5,15)) as r:
+            need(r.status_code==204,'SOURCE_DELETE')
+        need(optional(self.s,self.object+'?generation='+gen) is None,'SOURCE_REMAINS')
+        save(self.out/'source.absent',dict(generation=gen))
+
+    def close(self):
+        failures=[]
+        try:self.settle()
+        except Exception:failures.append('build')
+        for undo in reversed(self.undo):
+            try:undo()
+            except Exception:failures.append(undo.__name__)
+        if 'build' not in failures:
+            try:self.remove_source()
+            except Exception:failures.append('source')
+        need(not self.pending and not failures,'BUILDER_RECOVERY')
+        self.identity(True)
+        save(self.out/'builder-recovered',dict(disabled=self.uid,utc=now().isoformat()))
+
+
+def builder_spec(scope,packet,original):
+    b=module('build')
+    rows=b['lease_rows'](original)
+    start,end=scope['start'],scope['buildExpiry']
+    need(dt.timedelta(minutes=95)<=end-start<=dt.timedelta(minutes=110),'BUILDER_WINDOW')
+    expr='request.time >= timestamp("'+vm['stamp'](start)+'") && request.time < timestamp("'+vm['stamp'](end)+'")'
+    for row in rows:row['addOnly']['condition']['expression']=expr
+    src=packet['build']['source']['storageSource']
+    rows[0]['addOnly']['condition']['expression']+=' && resource.name == "projects/_/buckets/'+src['bucket']+'/objects/'+src['object']+'"'
+    return dict(roles=[original['setup'][i]['body'] for i in (3,4,5)],bindings=[r['addOnly'] for r in rows],
+                builder=packet['build']['serviceAccount'],source=src,images=packet['build']['images'],
+                cleanup=['cancel owned unfinished build','disable retained UID','restore ETags','retire roles','remove generation'])
+
+
+class RepairTools(g['Tools']):
+    def __init__(self,work,report,path,pin):
+        self.repair_database=(path,pin)
+        super().__init__(work,report)
+
+
+def security_scan(owner,images):
+    out=owner.session.out
+    report=owner.report
+    base=read(out/'base-manifest.json')
+    key=base['config']['digest']
+    archive=report['groups'][key]['archive']
+    path=Path(archive['path'])
+    need(g['digest'](path)==archive['sha256'] and key=='sha256:ae42088a109cae993713a5fe4f264a1433fbc83f6ddedb9e1ec37b5ffaba15df','BASE_PIN')
+    bom=g['g']['bound'](Path(report['pinned']['baseSBOM']),g['g']['PINS']['baseSBOM'])
+    need(bom['source']['metadata']['imageID']==key,'BASE_SBOM')
+    files,_=g['overlay']['image_files'](path,g['decode'],g['c']['safe_path'])
+    blobs={key:None}
+    diffs={}
+    g['read_archive'](path,{key:len(base['layers'])},blobs,diffs)
+    cfg=g['decode'](blobs[key])
+    g['c']['reconcile'](files,{k:('base',v) for k,v in files.items()},bom)
+    context=g['source_files'](out,owner.packet,repair=True)
+    shared,groups={},{}
+    for role in m['REPAIR_ROLES']:
+        owner.guard(owner.scope['dispatch'])
+        ref=images[role]
+        directory=out/ref.split('/')[-1].split('@')[0]
+        manifest=(directory/'manifest.json').read_bytes()
+        need(ref.endswith('@sha256:'+sha(manifest)),'MANIFEST_DRIFT')
+        image,_=owner.proof['platform_manifest'](manifest,lambda kind,key:(directory/(kind+'.json')).read_bytes())
+        def pull(desc):
+            k=desc['digest']
+            need(re.fullmatch('sha256:[a-f0-9]{64}',k) and 0<desc['size']<=512*g['M'],'BLOB_SCOPE')
+            if k not in blobs:
+                owner.guard(owner.scope['dispatch'])
+                blobs[k]=g['fetch'](owner.session.sessions[:2],k,dict(image=ref,size=desc['size']))
+            return blobs[k]
+        config=pull(image['config'])
+        config_json=g['decode'](config)
+        g['v']['config_bindings'](image,config_json,base,cfg,role)
+        layers=[]
+        for desc,did in zip(image['layers'],config_json['rootfs']['diff_ids']):
+            if did not in diffs:diffs[did]=g['layer'](pull(desc))
+            layers.append(diffs[did])
+        findings=g['scan_one'](out,owner.tools,role,ref,image,base,cfg,files,bom,config,layers,context[role],shared)
+        g['findings'](groups,findings,role,{})
+    save(out/'repaired-findings.json',groups)
+    # Never inherit an expired disposition or silently accept a new finding.
+    for group,row in groups.items():
+        allowed=owner.inputs['acceptedFindings'][group]
+        need(set(row['roles'])<=set(allowed['roles']) and digest(row['identity'])==group and
+             instant(allowed['until'])>=owner.scope['end'] and allowed['decision']=='ACCEPT' and
+             allowed['mitigation'] and allowed['owner']==owner.session.operator,'REPAIR_SECURITY_HOLD')
+    return digest(dict(findings=groups,scans={k:g['digest'](out/k/'verified.json') for k in m['REPAIR_ROLES']}))
+
+
+def verify_principals(reader,target):
+    observed={}
+    for actor,uid in target['uids'].items():
+        email=m['member'](actor).split(':')[1]
+        url=IAM+'projects/'+P+'/serviceAccounts/'+email
+        item=reader.call(url+'?fields=projectId,email,uniqueId,disabled')
+        need(item.get('projectId')==P and item['email']==email and item['uniqueId']==uid and
+             not item.get('disabled'),'IDENTITY_DRIFT')
+        local=reader.call(url+':getIamPolicy','POST',dict(options=dict(requestedPolicyVersion=3)))
+        keys=reader.call(url+'/keys?keyTypes=USER_MANAGED')
+        need(not local.get('bindings') and not keys.get('keys'),'DELEGATION_DRIFT')
+        observed[uid]=[item,local,keys]
+    return observed
+
+
+def restore_revision(s,reader,role,baseline,until):
+    # Cloud Run cannot delete the latest revision. Restore the OFF template
+    # first, keeping traffic pinned to the original revision throughout.
+    name=ROLES[role]
+    url=h['ROOT']+'/'+name
+    prefix=s.out/('attach-'+role+'.intent')
+    if not prefix.exists():return
+    request=read(prefix)['body']
+    rev=request['spec']['template']['metadata']['name']
+    expect=name+'-p-'+s.plan['target']['run'][1:]
+    need(rev==expect and request['metadata']['name']==name,'REVISION_SCOPE')
+    ref=API+ROOT+'services/'+name+'/revisions/'+rev
+    post=read(s.out/('untag-'+role+'.verified'))
+    current=reader.call(url)
+    need(current['metadata']['resourceVersion']==post['metadata']['resourceVersion'] and
+         current['metadata']['uid']==baseline['uid'],'UNTAG_DRIFT')
+    candidate=reader.call(ref)
+    need(candidate.get('etag') and candidate.get('uid') and
+         candidate['name'].split('/')[-1]==rev and candidate['containers'][0]['image']==
+         request['spec']['template']['spec']['containers'][0]['image'],'REVISION_IDENTITY')
+    spec=copy.deepcopy(h['corrected'](s.plan)['privateOff'][role])
+    restore=name+'-r-'+s.plan['target']['run'][1:]
+    spec['metadata']['resourceVersion']=current['metadata']['resourceVersion']
+    spec['spec']['template']['metadata']['name']=restore
+    spec['spec']['traffic']=[dict(revisionName=baseline['revision'],percent=100)]
+    need(optional(reader,ref.rsplit('/',1)[0]+'/'+restore) is None,'RESTORE_COLLISION')
+    need(now()+dt.timedelta(seconds=60)<until,'RESTORE_WINDOW')
+    s.write('restore-off-'+role,url,'PUT',spec)
+    live=s.wait_ready(url,baseline['uid'],baseline['revision'],rev)
+    h['validate'](spec,live,require_ready=False)
+    need(live['status']['latestReadyRevisionName']==live['status']['latestCreatedRevisionName']==restore and
+         h['traffic_facts'](live['status']['traffic'])==[(baseline['revision'],100,'')],'RESTORE_TRAFFIC')
+    fresh=reader.call(ref)
+    need(fresh['uid']==candidate['uid'] and fresh['etag']==candidate['etag'],'REVISION_REPLACED')
+    op=s.write('retire-'+role,ref+'?etag='+quote(fresh['etag'],safe=''),'DELETE',None)
+    m['job_operation'](s,op,until)
+    wait_for(lambda:optional(reader,ref) is None,until,'REVISION_STILL_PRESENT')
+    save(s.out/('retired-'+role),dict(uid=fresh['uid'],revision=rev,off=restore,absent=True))
+
+
+def verify_traffic(reader,plan,baselines):
+    snapshots={}
+    for role,name in ROLES.items():
+        live=reader.call(h['ROOT']+'/'+name)
+        base=baselines[role]
+        h['validate'](h['corrected'](plan)['privateOff'][role],live,require_ready=False)
+        need(live['metadata']['uid']==base['uid'] and
+             str(live['status']['observedGeneration'])==str(live['metadata']['generation'])
+             and h['traffic_facts'](live['spec']['traffic'])==h['traffic_facts'](live['status']['traffic'])==
+             [(base['revision'],100,'')] and any(v['type']=='Ready' and v['status']=='True'
+             for v in live['status']['conditions']),'TRAFFIC_DRIFT')
+        snapshots[role]=live
+    return snapshots
+
+
+# Each worker owns one non-exported RSA key and exits after its last signature.
+WORKER="""
+import base64,sys
+from cryptography.hazmat.primitives import hashes,serialization as ser
+from cryptography.hazmat.primitives.asymmetric import rsa,padding
+key=rsa.generate_private_key(65537,3072)
+def send(b):print(base64.b64encode(b).decode(),flush=True)
+send(key.public_key().public_bytes(ser.Encoding.DER,ser.PublicFormat.SubjectPublicKeyInfo))
+for _ in range(int(sys.argv[1])):
+    b=sys.stdin.buffer.readline(131072)
+    if not b:break
+    send(key.sign(base64.b64decode(b.strip(),validate=True),padding.PKCS1v15(),hashes.SHA256()))
+"""
+
+class Signers:
+    def __init__(self):
+        self.workers={}
+        self.order=['controller','observation','lifecycle','lifecycle']
+        self.keys={}
+        self.pins={}
+
+    def start(self,tools):
+        import subprocess
+        from cryptography.hazmat.primitives import serialization as ser
+        for role in dict.fromkeys(self.order):
+            proc=subprocess.Popen([*tools.cmd,'/usr/bin/python3','-IB','-c',WORKER,str(self.order.count(role))],
+                env={'PATH':'/usr/bin:/bin'},cwd='/',stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL)
+            self.workers[role]=proc
+            der=self.receive(proc)
+            self.pins[role]=sha(der)
+            self.keys[role]=ser.load_der_public_key(der).public_bytes(ser.Encoding.PEM,ser.PublicFormat.SubjectPublicKeyInfo).decode()
+        need(len(set(self.pins.values()))==3,'CUSTODY')
+
+    def receive(self,proc):
+        import select
+        need(select.select([proc.stdout],[],[],15)[0],'SIGNER_TIMEOUT')
+        row=proc.stdout.readline(2048)
+        need(row.endswith(b'\n'),'SIGNER_EXIT')
+        return base64.b64decode(row.strip(),validate=True)
+
+    def sign(self,role,data):
+        need(self.order and role==self.order.pop(0) and 0<len(data)<=65536,'SIGN_SCOPE')
+        proc=self.workers[role]
+        proc.stdin.write(base64.b64encode(data)+b'\n')
+        proc.stdin.flush()
+        sig=self.receive(proc)
+        if role not in self.order:need(proc.wait(5)==0,'SIGNER_PENDING')
+        return sig
+
+    def close(self):
+        for proc in self.workers.values():
+            if proc.poll() is None:proc.kill()
+            proc.wait(5)
+            proc.stdin.close()
+            proc.stdout.close()
+
+
+def validated_cost(row):
+    c['cost'](row)
+    rate=Decimal(str(row['INRperUSD']))
+    extra=Decimal(str(row['relayGrossAndRemainingUSD']))
+    need(0<extra<=Decimal('0.10') and Decimal(str(row['forecastINR']))>=rate*extra
+         and Decimal(str(row['settledGrossINR']))>=Decimal('277.52'),'COST_SCOPE')
+    return row
+
+
+def receipt(ref):
+    raw=private(Path(ref['path']))
+    need(sha(raw)==ref['sha256'],'EVIDENCE_DRIFT')
+    return raw
+
+
+def reviewed(inputs,plan,owner,until):
+    review=json.loads(receipt(inputs['review']))
+    need(review['operator']==owner and review['targetSha256']==digest(plan['target']) and
+         instant(review['validThrough'])>=until and instant(review['asOf'])<=now() and
+         review['unknown']==[] and review['otherRights']==[] and
+         set(review['evidence'])==set(DOMAINS) and isinstance(review['controls'],list),'CONTROL_CLOSURE')
+    need(set(review['policies'])=={r['policy'] for r in m['required'](plan)} and
+         all(re.fullmatch('[a-f0-9]{64}',pin) for pin in review['policies'].values()),'POLICY_COVERAGE')
+    need(all(len(pair)==2 and (pair[0]==pair[1] or pair[1] not in plan['target']['uids'].values())
+             for pair in review['controls']),'INDIRECT_CONTROL')
+    for ref in review['evidence'].values():receipt(ref)
+    media=json.loads(receipt(inputs['media']))
+    need(media['sha256']==m['fixture_payload']()['sha256'] and media['decision']=='approved'
+         and media['moderatorUid']==inputs['moderator'] and media['metadataStripped'] is True
+         and media['contentScanned'] is True and receipt(media['scan']),'MEDIA_REVIEW')
+    return review
+
+
+def projected_edges(plan,definitions,changes,actual,phase):
+    # Expand only bindings verified against the baseline and scoped delta.
+    result=[]
+    for resource,change in changes.items():
+        if phase=='readback':m['verify_postimage'](change,actual[resource])
+        else:need(actual[resource]==change['after'],'PROJECTION_DRIFT')
+    for row in m['required'](plan):
+        kind=row['kind']
+        definition=definitions[kind]
+        member=m['member'](row['actor'])
+        bindings=actual[row['policy']]['bindings']
+        match,=[b for b in bindings if b['role']==definition['name'] and member in b['members'] and
+                b.get('condition') in [a['condition'] for a in changes[row['policy']]['added']
+                  if a['role']==definition['name'] and member in a['members'] and
+                  (not row['condition'] or a['condition']['expression'].endswith(json.dumps(row['condition'])))]]
+        if kind not in ('Database','AuthRead'):
+            result.extend([plan['target']['uids'][row['actor']],p,row['resource']] for p in definition['includedPermissions'])
+    return sorted(result)
+
+
+class Owner:
+    def __init__(self,session,reader,folder,inputs,signers):
+        self.session,self.reader,self.folder=session,reader,folder
+        self.plan,self.out=session.plan,session.out
+        self.inputs,self.signers=inputs,signers
+        self.proof=module('provenance')
+        self.life=self.documents=self.lease=None
+        self.index=0
+        self.api_out=self.out/'troubleshooter'
+        self.api_out.mkdir(mode=0o700)
+
+    def guard(self,until):
+        need(now()<until and not (self.out/'STOP').exists(),'OPERATOR_STOP')
+        self.cost()
+
+    def cost(self):
+        need(not (self.out/'STOP').exists(),'OPERATOR_STOP')
+        path=self.out/'cost-update.json'
+        row=self.inputs['cost']
+        if path.exists():
+            update=json.loads(private(path))
+            need(update['decision']==self.scope['decisionHash'],'COST_UPDATE')
+            fresh=validated_cost(update['cost'])
+            for k in ('settledGrossINR','standbyAndLagINR','forecastINR','relayGrossAndRemainingUSD'):
+                need(Decimal(str(fresh[k]))>=Decimal(str(row[k])),'COST_DECREASE')
+            need(fresh['INRperUSD']==row['INRperUSD'],'RATE_DRIFT')
+            row=fresh
+        return validated_cost(row)
+
+    def authorize_repair(self,packet,pin,decision,consent_pin):
+        scope=self.scope
+        need(self.packet==packet and pin==self.pin and digest(decision)==consent_pin and
+             decision['integration']==scope['integration'],'SCOPE_DRIFT')
+        self.guard(scope['start']+dt.timedelta(minutes=10))
+        need(digest(json.loads(private(self.folder/'owner.json')))==decision['integration']['inputs'],'INPUT_DRIFT')
+        print('One staging batch. Monitor gross and create STOP in',self.out,'on drift. Product/Production OFF.')
+        auth=x['approve'](self.out,'STEP05',decision,scope['start']+dt.timedelta(minutes=10))
+        need(auth['scope']==consent_pin,'OWNER_AUTHORITY')
+        save(self.out/'approval.json',auth)
+        save(self.folder/'owner.claim',dict(packet=pin,decision=consent_pin,journal=str(self.out)))
+        scope.update(decisionHash=consent_pin,relayHash=digest(decision['resources']))
+        self.session.connect()
+        self.reader.connect()
+        self.verify_off()
+        current=self.controls('prelink')
+        definitions,_=roles(self.reader,scope['roleSupport'])
+        m['compile_changes'](self.plan,current,definitions,scope['start'],scope['end'])
+        need(optional(self.reader,'https://firestore.googleapis.com/v1/'+decision['integration']['permanentLedgerReadOnly'])
+             is None,'LEDGER_ALREADY_USED')
+        self.lease=BuilderLease(self)
+        self.lease.identity(True)
+        self.session.forward_guard=lambda:self.guard(scope['end'])
+        need(self.session.state()==('DISABLED' if scope['temporaryDNS'] else 'ENABLED'),'DNS_DRIFT')
+        return scope
+
+    def verify_off(self):
+        live=verify_traffic(self.reader,self.plan,self.scope['baselines'])
+        for role in ROLES:
+            row=self.scope['baselines'][role]
+            need(live[role]==row['service'] and self.reader.policy(role)==row['policy'],'OFF_PREIMAGE')
+        return live
+
+    def controls(self,phase):
+        scope=self.scope
+        review=reviewed(self.inputs,self.plan,self.session.operator,scope['recoverBy'])
+        principals=verify_principals(self.reader,self.plan['target'])
+        current=policies(self.reader,self.plan)
+        if phase=='revoked':
+            need(all(m['restored_policy'](self.scope['policies'][k],v) for k,v in current.items()),'IAM_RECOVERY')
+        elif phase!='readback':
+            need({k:digest(m['normalized'](v)) for k,v in current.items()}==review['policies'],'POLICY_DRIFT')
+        save(self.out/('controls-'+phase),dict(identities=principals,policies=current,review=digest(review)))
+        return current
+
+    @contextmanager
+    def builder_lease(self,session,packet,scope):
+        need(session is self.session and packet==self.packet and scope is self.scope,'LEASE_DRIFT')
+        try:
+            self.lease.start()
+            yield
+        finally:
+            session.forward_guard=None
+            self.lease.close()
+        session.forward_guard=lambda:self.guard(scope['end'])
+
+    def accept_changed_images(self,proof,images):
+        self.security=security_scan(self,images)
+        self.scope.update(images=images,verifiedSubjects=proof['subjects'])
+        return True
+
+    def admit(self,plan):
+        s=self.scope
+        self.guard(s['dispatch'])
+        live=self.verify_off()
+        current=self.controls('admit')
+        defs,role_pin=roles(self.reader,s['roleSupport'])
+        self.changes=m['compile_changes'](plan,current,defs,s['start'],s['end'])
+        mounts={k:digest(self.reader.call(m['SECRET_API']+m['secret_parent'](k))) for k in m['MOUNTS']}
+        m['empty_mounts'](self.reader,mounts)
+        requests={}
+        for role in ROLES:
+            versions={k:'1' for k in mounts if k!='cursor' or role=='backend'}
+            requests[role]=digest(h['candidate_request'](plan,role,s['baselines'][role],live[role],versions,image=s['images'][role]))
+        s.update(mounts=mounts,requests=requests,definitions=defs,roleChangesHash=role_pin,policies=current,iamHash=digest(self.changes))
+        s['signing'].update(proposal=proposal_for(s,s['decisionHash']),evidence=dict(
+            identity=digest([s['target'],s['images'],s['requests']]),iam=s['iamHash'],media=self.inputs['media']['sha256'],
+            cleanup=digest(self.packet['recovery']),security=self.security,rollback=digest(s['baselines'])))
+        self.documents=Documents(self.session,self.reader,s)
+        f=h['f']
+        if f['state'](self.session,self.api_out,'initial',s['dispatch'])=='DISABLED':
+            op=f['call'](self.session,self.api_out,'enable',f['SERVICE']+':enable','POST',{},s['dispatch'])
+            save(self.api_out/'enable.verified',f['operation'](self.session,self.api_out,'enable',op,s['dispatch']))
+            need(f['state'](self.session,self.api_out,'active',s['dispatch'])=='ENABLED','TROUBLESHOOTER_HOLD')
+        return s
+
+    def effective(self,phase):
+        s=self.scope
+        self.guard(s['dispatch'])
+        actual=self.controls(phase)
+        defs=s['definitions']
+        if phase=='projected':
+            need(actual==s['policies'],'PROJECT_DRIFT')
+            actual={k:row['after'] for k,row in self.changes.items()}
+        else:
+            defs={k:self.reader.call(IAM+v['name']) for k,v in defs.items()}
+            m['validate_roles'](defs)
+        rights=projected_edges(self.plan,defs,self.changes,actual,phase)
+        results=effective_checks(self.reader,self.plan,phase,self.out,s['dispatch'])
+        review=self.review
+        evidence={k:v['sha256'] for k,v in review['evidence'].items()}
+        evidence.update(iam=digest([actual,results]),roleContents=digest(defs),noDrift=sha((self.out/('controls-'+phase)).read_bytes()))
+        snap=dict(targetSha256=digest(s['target']),phase=phase,evidence=evidence,rights=rights,
+                  unknown=review['unknown'],controls=review['controls'])
+        row=dict(snapshot=snap,hash=digest(snap))
+        save(self.out/('access-'+phase),row)
+        return row
+
+    def approved_probe(self,index,request):
+        self.guard(self.scope['end'])
+        order=[('publisher','fixture-create'),('publisher','activation-create'),('client','denied-create'),
+               *((actor,'storage-read') for actor in (*ROLES,'publisher')),('client','journey')]
+        need(index==self.index<len(order) and order[index]==(request['actor'],request['mode']),'JOB_SEQUENCE')
+        task=request['body']['template']['template']
+        need(task['serviceAccount']==m['member'](request['actor']).split(':')[1] and task['maxRetries']==0
+             and request['name']==ROOT+'jobs/step05-probe-'+self.scope['run'] and
+             task['containers'][0]['image']==self.packet['baseline']['reader']['image'],'CLIENT_SCOPE')
+        self.index+=1
+        return digest(request)
+
+    def wait_signing(self):
+        launch=self.scope['dispatch']-dt.timedelta(minutes=5)
+        while now()<launch:
+            self.guard(self.scope['dispatch'])
+            time.sleep(max(0,min(15,(launch-now()).total_seconds())))
+
+    def sign(self,role,data):
+        self.guard(self.scope['end'])
+        need(self.scope['dispatch']-dt.timedelta(minutes=5)<=now(),'EARLY_SIGN')
+        return self.signers.sign(role,data)
+
+    def before_dispatch(self,signed,verified):
+        self.guard(self.scope['end'])
+        need(not self.signers.order and verified==read(self.out/'verified-storage'),'DISPATCH_EVIDENCE')
+        self.life=signed['lifecycle']
+        self.documents.seed()
+        while now()<self.scope['dispatch']:
+            self.guard(self.scope['end'])
+            time.sleep(max(0,min(10,(self.scope['dispatch']-now()).total_seconds())))
+
+    def current_state(self):
+        names=ch['document_names'](self.scope['target'],self.scope['signing']['managedPhotoId'])
+        rows=self.reader.call(STORE+':batchGet','POST',dict(documents=names))
+        return ch['snapshot'](names,rows,self.life)
+
+    def verify_durable_results(self,journey):
+        observed=self.current_state()
+        ledger=observed['ledger']
+        need(self.index==9 and observed==read(self.out/'journey-stopped-after') and ledger['state']=='STOPPED' and
+             ledger['nextStage']==ledger['requests']==ledger['signAttempts']==6 and ledger['statusReads']==24 and
+             read(self.out/'relay-authenticated')['relay']==self.scope['relayHash'],'DURABLE_RESULT')
+        previous=None
+        for label in ch['LABELS']:
+            before=read(self.out/('journey-'+label+'-before'))
+            need(previous is None or previous==before,'LEDGER_GAP')
+            previous=read(self.out/('journey-'+label+'-after'))
+            need(read(self.out/('journey-'+label+'.response'))['digest'],'REPLY_MISSING')
+        save(self.out/'hosted-acceptance',dict(journey=journey,state=observed,decision=self.scope['decisionHash']))
+
+    def settle(self,session,jobs):
+        self.session.forward_guard=None
+        self.signers.close()
+        if (self.out/'submit.intent').exists():
+            need((self.out/'builder-settled').exists(),'BUILD_PENDING')
+        if self.life and (self.out/'probe-08-run.intent').exists():
+            observed=self.current_state()
+            ledger=observed['ledger']
+            need(ledger is None or ledger['state'] in ('STOPPED','COMPLETE','READY'),'LEDGER_PENDING')
+            if (self.out/'hosted-acceptance').exists():
+                need(observed==read(self.out/'hosted-acceptance')['state'],'LATE_WRITE')
+            save(self.out/'settled-ledger',observed)
+        save(self.out/'signers-retired',dict(processes={role:p.returncode for role,p in self.signers.workers.items()},
+                                            pins=self.signers.pins))
+        session.stop=self.scope['recoverBy']
+
+    def retire_candidates_and_data(self,session):
+        self.documents.cleanup()
+        for role,base in self.scope['baselines'].items():
+            restore_revision(session,self.reader,role,base,self.scope['recoverBy'])
+        save(self.out/'traffic-final',verify_traffic(self.reader,self.plan,self.scope['baselines']))
+
+    def revocation(self):
+        current=self.controls('revoked')
+        results=effective_checks(self.reader,self.plan,'revoked',self.out,self.scope['recoverBy'])
+        save(self.out/'effective-revocation',dict(checks=results,storage={k:v for k,v in current.items()
+            if k.startswith('projects/_/buckets/')}))
+
+    def settlement(self):
+        fields=dict(ledger=['settled-ledger','hosted-acceptance','probe-09-retired'],traffic=['traffic-final'],
+            iam=['controls-revoked','builder-recovered'],candidatesAbsent=['retired-'+r for r in ROLES],
+            objectsAbsent=['retire-fixture.verified','retire-activation.verified','source.absent'],
+            usersAbsent=['seller.absent','buyer.absent'],documentsAbsent=['documents.absent'],
+            signersRevoked=['signers-retired','relay-recovered'],
+            pilotSecretsRetired=['mount-'+k+'-disable.response' for k in m['MOUNTS']],
+            effectiveRevocation=['effective-revocation'],billingReadback=['unlinked.json'])
+        billing=read(self.out/'unlinked.json')
+        need(h['b']['off'](billing) and billing['projectId']==P,'UNLINK_UNVERIFIED')
+        files={k:{name:sha((self.out/name).read_bytes()) for name in names} for k,names in fields.items()}
+        journal=dict(files=files,decision=self.scope['decisionHash'],account=self.session.account,
+                     operator=self.session.operator,packet=self.pin,utc=now().isoformat(),cost=self.cost())
+        pin=save(self.out/'awaiting-charges.json',journal)
+        print('Billing OFF verified. G8 requires delayed gross evidence for',pin,flush=True)
+        return finish(self.out,self.plan)
+
+
+def finish(out,plan):
+    journal=read(out/'awaiting-charges.json')
+    auth=read(out/'approval.json')
+    decision=h['bound'](out/'repair-scope.json',auth['scope'])
+    need(auth['scope']==journal['decision'] and auth['phrase']=='STEP05 '+auth['scope'][:16] and
+         decision['packet']==journal['packet'] and read(out/'hosted-acceptance')['decision']==auth['scope']
+         and h['b']['off'](read(out/'unlinked.json')),'G8_AUTHORITY')
+    for entries in journal['files'].values():
+        for name,pin in entries.items():
+            need(Path(name).name==name and sha((out/name).read_bytes())==pin,'G8_DRIFT')
+    path=out/'charges.json'
+    need(path.is_file(),'DELAYED_GROSS_PENDING')
+    row=json.loads(private(path))
+    need(row['journal']==sha((out/'awaiting-charges.json').read_bytes()) and row['operator']==journal['operator']
+         and row['project']==P and row['account']==journal['account'] and row['settled'] is True and
+         row['pending']==0 and instant(journal['utc'])<instant(row['through'])<=now() and
+         0<=Decimal(str(row['relayGrossUSD']))<=Decimal('0.10'),'LAGGED_CHARGES')
+    report=receipt(row['report'])
+    need(sha(report)!=x['CSV'] and Decimal(str(row['grossINR']))>=Decimal(str(journal['cost']['settledGrossINR'])),
+         'GROSS_REPORT')
+    total=Decimal(str(row['grossINR']))/Decimal(str(journal['cost']['INRperUSD']))
+    state=read(out/'unlinked.json')
+    event=dict(project=state['projectId'],billingEnabled=state['billingEnabled'],
+               billingAccountName=state.get('billingAccountName',''),pending=row['pending'],settled=row['settled'],
+               finalGrossUSD=str(total),laggedCharges=digest(row),**{k:digest(v) for k,v in journal['files'].items()})
+    c['verify_close'](plan,event)
+    save(out/'settlement.json',event)
+    return event
+
+
+def configure(owner,job,off,subnet,work):
+    from cryptography.hazmat.primitives import serialization as ser
+    d=owner.inputs
+    s=owner.session
+    folder=owner.folder
+    path,=folder.glob('approval-*.json')
+    owner.pin=path.stem[9:]
+    packet=owner.packet=h['bound'](path,owner.pin)
+    release=read(folder/'release.json')
+    hold,=[read(p) for p in job.parent.glob('hosted-HOLD-*.json') if g['digest'](p)==c['HOLD']]
+    prior,=[read(p) for p in job.parent.glob('phase4-review-*/release.json') if g['digest'](p)==hold['release']]
+    need(packet==m['repair_packet'](s.plan,off,prior,release,s.operator,s.account) and d['packet']==owner.pin,
+         'PACKET_DRIFT')
+    original=h['bound'](job/'packet.json',hold['packet'])
+    owner.report=h['bound'](job.parent/'g2-review-4pd8kp07.json',g['REPORT'])
+    db=d['database']
+    owner.tools=RepairTools(work,owner.report,Path(db['path']),db['sha256'])
+    start=now().replace(microsecond=0)
+    at=lambda n:start+dt.timedelta(minutes=n)
+    target=s.plan['target']
+    run=target['run']
+    photo=sha(encode([run,packet['archive']]))[:32]
+    owner.review=reviewed(d,s.plan,s.operator,at(300))
+    need(d['operator']==s.operator and d['account']==s.account and owner.tools.until>at(200) and
+         instant(d['validThrough'])>=at(300) and receipt(d['billing']) and receipt(d['alerts']) and
+         receipt(d['recovery']) and receipt(d['retainedSecurity']) and
+         re.fullmatch('[1-9][0-9]{20}',d['builderUid']) and type(d['temporaryDNS']) is bool,'OWNER_EVIDENCE')
+    pem=receipt(d['kmsPublic'])
+    public=ser.load_pem_public_key(pem)
+    need(sha(public.public_bytes(ser.Encoding.DER,ser.PublicFormat.SubjectPublicKeyInfo))==target['kmsSpki'] and
+         public.public_bytes(ser.Encoding.PEM,ser.PublicFormat.SubjectPublicKeyInfo)==pem,'KMS_PIN')
+    owner.signers.start(owner.tools)
+    signing=dict(sourceRevision=release['routeBaseRevision'],repairRevision=REV,managedPhotoId=photo,
+                 publicKeys=dict(owner.signers.keys,kms=pem.decode()),signerPins=owner.signers.pins)
+    scope=owner.scope=dict(start=start,buildExpiry=at(105),dispatch=at(180),end=at(200),recoverBy=at(300),
+        repairPacket=owner.pin,packet=digest(s.plan),target=target,operator=s.operator,account=s.account,project=P,
+        limits=packet['limits'],run=run,relayImage=d['relayImage'],subnetCIDR=subnet['ipCidrRange'],
+        cost=owner.cost(),channel=dict(signer=vm['PUB'],bodies=bodies(run,photo)),moderator=d['moderator'],
+        temporaryDNS=d['temporaryDNS'],link=dict(billingAccountName=s.account),unlink=dict(billingAccountName=''),
+        baselines=off['services'],repairRelease=release,signing=signing,roleSupport=owner.review['roleSupport'])
+    scope['builder']=builder_spec(scope,packet,original)
+    need(all(re.fullmatch('[a-f0-9]{64}',k) for k in d['acceptedFindings'])
+         and all(entry['decision']=='ACCEPT' and entry['owner']==s.operator and entry['mitigation'] and
+                 instant(entry['until'])>=scope['end'] and set(entry['roles'])<=set(m['REPAIR_ROLES'])
+                 for entry in d['acceptedFindings'].values()),'FINDING_DISPOSITION')
+    docs=Documents(s,owner.reader,scope)
+    scope['integration']=dict(inputs=digest(d),operator=s.operator,account=s.account,runner=sha(Path(__file__).read_bytes()),
+        builder=scope['builder'],cost=scope['cost'],dns=scope['temporaryDNS'],link=scope['link'],unlink=scope['unlink'],
+        policyTroubleshooter='enable only if disabled and restore without dependent disable',
+        controls=d['review'],signerPins=owner.signers.pins,isolatedWorkers=['controller','observation','lifecycle'],
+        iam=packet['grants'],roles=packet['roleDefinitions'],baseline=packet['baseline'],
+        candidates={r:name+'-p-'+run[1:] for r,name in ROLES.items()},
+        restoreOff={r:name+'-r-'+run[1:] for r,name in ROLES.items()},
+        seed=docs.records,cleanupPrefix=docs.prefix,permanentLedgerReadOnly=docs.ledger,
+        testJob=ROOT+'jobs/step05-probe-'+run,users=['synthetic-c2-'+run+'-'+k for k in ('seller','buyer')],
+        recovery=d['recovery'],limits=packet['limits'],product=False,production=False)
+    return scope
+
+
+class LiveSession(h['Hosted']):
+    forward_guard=None
+
+    def call(self,url,method='GET',body=None):
+        if self.forward_guard:self.forward_guard()
+        if url.startswith(x['a']['DNS']):
+            need(method=='GET','DNS_READ_ONLY')
+            with self.quota.get(url,allow_redirects=False,timeout=(5,15)) as result:
+                need(result.status_code==200,'DNS_HTTP')
+                return result.json()
+        return super().call(url,method,body)
+
+    def recover(self,scope):
+        self.forward_guard=None
+        try:h['f']['restore'](self,self.out/'troubleshooter',scope['recoverBy'])
+        finally:super().recover(scope)
+
+
+def main():
+    import resource,subprocess
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE,(0,0))
+    signal.signal(signal.SIGALRM,lambda *_:sys.exit('HOLD DEADLINE'))
+    need(os.geteuid()==0 and sys.stdin.isatty() and sys.stdout.isatty() and len(sys.argv)==1,'ROOT_TTY')
+    home=Path('/root')
+    folder=home/('step05-route-'+REV)
+    need(folder.is_dir() and folder.resolve()==folder and folder.stat().st_uid==0 and not folder.stat().st_mode&0o077,
+         'ORIGINAL_PACKET_REQUIRED')
+    with ExitStack() as stack:
+        lock=stack.enter_context((folder/'owner.lock').open('a'))
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        claim=folder/'build.claim'
+        if claim.exists():
+            record=read(claim)
+            out=Path(record['journal'])
+            need(out.parent==folder and out.resolve()==out and record['packet']==read(out/'repair-scope.json')['packet']
+                 and (out/'awaiting-charges.json').is_file() and not (out/'settlement.json').exists(),'CONSUMED_NO_REPLAY')
+            finish(out,dict(target=dict(project=P)))
+            print('G8 evidence reconciled. Review required. Product and Production OFF.')
+            return
+        need(not (folder/'owner.claim').exists(),'CONSUMED_NO_REPLAY')
+        path=folder/'owner.json'
+        need(path.is_file(),'PRIVATE_OWNER_EVIDENCE_REQUIRED')
+        inputs=json.loads(private(path))
+        need(subprocess.check_output(['node','-v'],timeout=10).strip()==b'v24.22.3','NODE_VERSION')
+        journal,job,plan,operator,request,_,op=x['prior'](home)
+        trial,_=h['retained'](journal,op)
+        account=trial['account']
+        off=h['completed_off'](journal,op,plan,operator,account)
+        previous,uid=h['prior_reader'](journal,op,plan,operator,account)
+        failed=h['prior_failed_resume'](journal,op,plan,operator,account,uid,previous)
+        alert=h['prior_rate_stop'](journal,op,h['corrected'](plan),operator,account,uid,previous,failed)
+        prev=journal/'session-7781233562'
+        path,=prev.glob('closure-'+h['f']['PIN']+'*.json')
+        closure=h['bound'](path,path.stem[8:])
+        report=h['bound'](prev/'provider-readback.json',closure['files']['provider-readback.json'])
+        subnet=h['bound'](prev/'subnet.json',report['records']['subnet'])['value']
+        out=Path(tempfile.mkdtemp(prefix='live-',dir=folder))
+        session,reader=[LiveSession(out,job,operator,plan) for _ in range(2)]
+        session.prior_alert=alert
+        need(session.account==account and trial['owner']==operator and trial['inversePin']==request['billingInverse'],'TRIAL')
+        signers=Signers()
+        stack.callback(signers.close)
+        owner=Owner(session,reader,folder,inputs,signers)
+        work=Path(stack.enter_context(tempfile.TemporaryDirectory(dir='/var/tmp')))
+        scope=configure(owner,job,off,subnet,work)
+        print('Private journal',out,flush=True)
+        try:
+            m['live_batch'](session,reader,owner,folder,owner.pin,proposal=scope)
+        finally:
+            signal.alarm(0)
+            for client in (session,reader):
+                for transport in client.sessions or ():transport.close()
+
+
+if __name__=='__main__':
+    try:main()
+    except (Exception,KeyboardInterrupt) as exc:
+        reason=str(exc) if isinstance(exc,ValueError) and re.fullmatch('[A-Z_0-9]{2,80}',str(exc)) else type(exc).__name__
+        sys.exit('HOLD '+reason+' Product and Production OFF')

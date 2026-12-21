@@ -324,9 +324,13 @@ class Tools:
     def database(self,report):
         import sqlite3
         paths=[Path('/home/bajuto-dev/.cache/grype/db/6/vulnerability.db'),Path.home()/'.cache/grype/db/6/vulnerability.db']
-        for root in map(Path,report['roots']):
+        for root in (() if hasattr(self,'repair_database') else map(Path,report['roots'])):
             if root.is_dir() and root.resolve()==root and 'containerd' not in str(root):
                 paths.extend(root.glob('**/6/vulnerability.db'))
+        pin_required=recovery['DB']
+        if hasattr(self,'repair_database'):
+            path,pin_required=self.repair_database
+            paths=[path]
         dest=self.work/'db'
         dest.mkdir()
         self.share(dest,0o750)
@@ -335,7 +339,7 @@ class Tools:
             if not path.is_file() or path.resolve()!=path:
                 continue
             pin=digest(path)
-            if pin!=recovery['DB'] or pin in seen:
+            if pin!=pin_required or pin in seen:
                 continue
             seen.add(pin)
             folder=dest/'6'
@@ -442,12 +446,12 @@ def scan_one(out,tools,role,ref,m,base,basecfg,basefiles,basebom,config,layers,c
     return decode(raw)
 
 
-def source_files(job,hold):
+def source_files(job,hold,*,repair=False):
     path=job/'source.tgz'
     check(digest(path)==hold['archive'],'SOURCE_ARCHIVE')
     roles={}
     with tarfile.open(path,'r:gz') as tar:
-        for role in v['ORDER']:
+        for role in (('mediator','gateway') if repair else v['ORDER']):
             data=member(tar,role+'/deployment/four-role/Dockerfile.'+role,M).decode()
             lines=data.splitlines()
             final=lines[max(i for i,l in enumerate(lines) if l.startswith('FROM '))+1:]

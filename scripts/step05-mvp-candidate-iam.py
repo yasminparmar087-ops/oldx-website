@@ -905,7 +905,8 @@ def restore_tags(session,baselines,approved,until):
                      previous['metadata']['resourceVersion']==live['metadata']['resourceVersion'],'UNTAG_DRIFT')
                 body=h['restore_traffic_request'](req,live,before['uid'])
                 session.write(label,url,'PUT',body)
-            after=session.call(url)
+            after=(session.wait_ready(url,before['uid'],before['revision'])
+                   if hasattr(session,'wait_ready') else session.call(url))
             expected=copy.deepcopy(req)
             expected['spec']['traffic']=[dict(revisionName=before['revision'],percent=100)]
             h['candidate_readback'](expected,after,before['uid'])
@@ -1445,6 +1446,8 @@ def relay_decision(session,packet,pin,proposal,subnet):
     checked=dict(proposal,relayHash=digest(spec))
     decision=dict(packet=pin,resources=spec,window=window,channel=bind(checked,packet,pin),
                   limits=packet['limits'],recovery=digest(packet['recovery']),executionAllowed=False)
+    if 'integration' in proposal:
+        decision['integration']=copy.deepcopy(proposal['integration'])
     return decision
 
 
@@ -1597,6 +1600,8 @@ def candidate_batch(session,observer,owner,*,linked=None):
         readback=owner.effective('readback')
         result=reviewed_access(plan,'readback',readback)
         fixture=probe('publisher','fixture-create',fixture_bytes)
+        if linked is not None:
+            owner.wait_signing()
         signed=signed_batch(session,scope,fixture,owner.sign,attach,publish)
         gate(all(signed['configuration']['roles'][role]['image']==image for role,image in scope['images'].items())
              and set(objects)=={'fixture','activation'} and signed['lifecycle']['runId']==target['run'] and
@@ -1604,13 +1609,6 @@ def candidate_batch(session,observer,owner,*,linked=None):
              signed['lifecycle']['expiresAtMs']==int(scope['end'].timestamp()*1000) and
              signed['lifecycle']['activation']['generation']==objects['activation']['generation'] and
              signed['lifecycle']['activation']['sha256']==objects['activation']['sha256'],'ACTIVATION_DRIFT')
-        probe('client','denied-create')
-        for actor in (*SERVICES,'publisher'):
-            probe(actor,'storage-read')
-        observations=dict(targetSha256=result['targetSha256'],readbackSha256=readback['hash'],results=records)
-        evidence=dict(readback=readback,storage=dict(observations=observations,hash=digest(observations)))
-        verified=a['c']['access'](target,evidence)['results']['storage']
-        h['save'](session.out/'verified-storage',verified)
         accepted=json.loads((session.out/'repair-accepted').read_bytes())
         gate(accepted['packet']==scope['repairPacket'] and accepted['images']==scope['images'],'REPAIR_ADMISSION')
         import time
@@ -1621,6 +1619,13 @@ def candidate_batch(session,observer,owner,*,linked=None):
             relay.guard()
             time.sleep(min(15,max(0,(launch-now()).total_seconds())))
         relay.start()
+        probe('client','denied-create')
+        for actor in (*SERVICES,'publisher'):
+            probe(actor,'storage-read')
+        observations=dict(targetSha256=result['targetSha256'],readbackSha256=readback['hash'],results=records)
+        evidence=dict(readback=readback,storage=dict(observations=observations,hash=digest(observations)))
+        verified=a['c']['access'](target,evidence)['results']['storage']
+        h['save'](session.out/'verified-storage',verified)
         owner.before_dispatch(signed,verified)
         gate(scope['dispatch']<=now()<scope['end'],'DISPATCH_WINDOW')
         dispatch=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner-channel.py')))['dispatch']
@@ -1631,6 +1636,8 @@ def candidate_batch(session,observer,owner,*,linked=None):
              and now()<scope['end'],'JOURNEY_COVERAGE')
         owner.verify_durable_results(journey)
     finally:
+        # Inverse writes have their own deadline and must remain possible after STOP.
+        if linked is not None:session.forward_guard=None
         # Settle failed/pending jobs and unknown writes before dependent cleanup.
         relay_hold=False
         if relay:
@@ -1648,13 +1655,18 @@ def candidate_batch(session,observer,owner,*,linked=None):
                 user_hold=True
         unresolved=restore_tags(session,baselines,scope['requests'],scope['recoverBy'])
         gate(not unresolved,'UNRESOLVED_TRAFFIC')
-        owner.retire_candidates_and_data(session)
+        retirement_error=None
+        try:owner.retire_candidates_and_data(session)
+        except Exception as exc:retirement_error=exc
         generations=retire_objects(session,observer,objects,scope['recoverBy'])
         mounts=disable_mounts(session,scope.get('mounts',{}),scope['recoverBy'])
         policies=restore_policies(session,changes,scope['iamHash'],scope['recoverBy'])
         roles=retire_roles(session,scope['recoverBy']) if not policies else ['IAM_UNRESOLVED']
-        gate(not generations and not mounts and not policies and not roles,'UNRESOLVED_RECOVERY')
-        session.recover(scope)
+        try:
+            gate(not generations and not mounts and not policies and not roles,'UNRESOLVED_RECOVERY')
+            if linked is not None:owner.revocation()
+        finally:session.recover(scope)
+        if retirement_error:raise retirement_error
         gate(not user_hold,'USER_RECOVERY_HOLD')
         gate(not relay_hold,'RELAY_RECOVERY_HOLD')
     a['c']['verify_close'](plan,owner.settlement())

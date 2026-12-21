@@ -1426,7 +1426,29 @@ def collect_repair_evidence(session,release,build,base,check):
             f.write(result.stdout)
 
 
-def live_batch(session,observer,owner,folder,pin):
+def relay_decision(session,packet,pin,proposal,subnet):
+    # Compile the one immutable decision before invoking the owner's authority boundary.
+    from decimal import Decimal
+    relay=runpy.run_path(str(Path(__file__).with_name('step05-mvp-relay.py')))
+    bind=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner-channel.py')))['bound_channel']
+    gate(proposal['target']==session.plan['target'] and proposal['operator']==session.operator
+         and proposal['account']==session.account and proposal['limits']==packet['limits']
+         and subnet['name']=='oldx-c2-staging-asia-south1' and subnet['privateIpGoogleAccess'] is True
+         and subnet['ipCidrRange']==proposal['subnetCIDR']
+         and relay['same_resource'](subnet['network'],relay['NET']),'RELAY_TARGET')
+    spec=relay['plan'](session.plan['target'],session.operator,proposal)
+    window={k:relay['stamp'](proposal[k]) for k in ('start','buildExpiry','dispatch','end','recoverBy')}
+    gate(proposal['start']<proposal['buildExpiry'] and proposal['recoverBy']-proposal['start']<=timedelta(hours=5)
+         and now()<proposal['buildExpiry'],'RELAY_AUTHORITY_WINDOW')
+    a['c']['cost'](proposal['cost'])
+    gate(0<Decimal(str(proposal['cost']['relayGrossAndRemainingUSD']))<=Decimal(spec['capUSD']),'RELAY_COST')
+    checked=dict(proposal,relayHash=digest(spec))
+    decision=dict(packet=pin,resources=spec,window=window,channel=bind(checked,packet,pin),
+                  limits=packet['limits'],recovery=digest(packet['recovery']),executionAllowed=False)
+    return decision
+
+
+def live_batch(session,observer,owner,folder,pin,*,proposal=None):
     """Use the same authenticated owner and billing session through G8."""
     required_methods=('authorize_repair builder_lease cost accept_changed_images '
                       'admit effective approved_probe sign before_dispatch verify_durable_results '
@@ -1444,11 +1466,22 @@ def live_batch(session,observer,owner,folder,pin):
          and packet['account']==session.account and packet['targetSha256']==digest(session.plan['target'])
          and packet['revision']=='09bb0f9fb857fdc5fc10cceb86e6a14578968db0','REPAIR_DRIFT')
     verify_host=runpy.run_path(str(Path(__file__).with_name('step05-mvp-build.py')))['verify_host']
-    _,job,_,_,_,_,_=h['x']['prior'](folder.parent)
+    journal,job,_,_,_,_,prior_pin=h['x']['prior'](folder.parent)
+    prev=journal/'session-7781233562'
+    closure_path,=prev.glob('closure-'+h['f']['PIN']+'*.json')
+    closure=h['bound'](closure_path,closure_path.stem[8:])
+    gate(closure['prior']==prior_pin and closure['billingOff'] and closure['temporaryDnsRestored'],'SESSION')
+    report=h['bound'](prev/'provider-readback.json',closure['files']['provider-readback.json'])
+    gate(report['gaps']==[],'PROVIDER_GAPS')
+    subnet=h['bound'](prev/'subnet.json',report['records']['subnet'])['value']
     proof_api=runpy.run_path(str(Path(__file__).with_name('step05-mvp-provenance.py')))
     base=proof_api['pinned'](job/'base-manifest.json',proof_api['BASE_PINS']['manifest.json'])
     # The offline packet alone never supplies execution authority.
-    scope=owner.authorize_repair(packet,pin)
+    decision=relay_decision(session,packet,pin,proposal,subnet)
+    consent_pin=h['save'](session.out/'repair-scope.json',decision)
+    scope=owner.authorize_repair(packet,pin,copy.deepcopy(decision),consent_pin)
+    gate(scope['decisionHash']==consent_pin and
+         relay_decision(session,packet,pin,scope,subnet)==decision,'REPAIR_SCOPE_DRIFT')
     gate(scope['repairPacket']==pin and scope['account']==packet['account']
          and scope['operator']==packet['operator'] and scope['limits']==packet['limits']
          and scope['start']<=now()<scope['buildExpiry']<=scope['dispatch']
@@ -1471,9 +1504,10 @@ def live_batch(session,observer,owner,folder,pin):
         proof=verify_host(session.out,repair_pin=pin)
         gate(proof['job']==build['id'] and proof['packet']==pin,'G2_BINDING')
         images=repair_images(session.plan,release,proof['subjects'])
-        owner.accept_changed_images(proof,images)
+        gate(owner.accept_changed_images(proof,images) is True,'G2_SECURITY_HOLD')
+        h['save'](session.out/'repair-accepted',dict(packet=pin,images=images,job=proof['job']))
         admitted=owner.admit(session.plan)
-        gate(bind(admitted,packet,pin)==channel_pin and all(admitted[k]==scope[k] for k in ('start','dispatch','end','recoverBy','account',
+        gate(admitted['decisionHash']==consent_pin and bind(admitted,packet,pin)==channel_pin and all(admitted[k]==scope[k] for k in ('start','dispatch','end','recoverBy','account',
              'temporaryDNS','link','unlink','repairPacket')) and admitted['images']==images
              and admitted['verifiedSubjects']==proof['subjects'] and admitted['repairRelease']==release,
              'ADMISSION_DRIFT')
@@ -1523,7 +1557,7 @@ def candidate_batch(session,observer,owner,*,linked=None):
     records=[]
     objects={}
     pending=None
-    channel=None
+    channel=relay=None
     def register(request,client):
         nonlocal channel,pending
         channel,pending=client,request
@@ -1577,10 +1611,20 @@ def candidate_batch(session,observer,owner,*,linked=None):
         evidence=dict(readback=readback,storage=dict(observations=observations,hash=digest(observations)))
         verified=a['c']['access'](target,evidence)['results']['storage']
         h['save'](session.out/'verified-storage',verified)
+        accepted=json.loads((session.out/'repair-accepted').read_bytes())
+        gate(accepted['packet']==scope['repairPacket'] and accepted['images']==scope['images'],'REPAIR_ADMISSION')
+        import time
+        relay_type=runpy.run_path(str(Path(__file__).with_name('step05-mvp-relay.py')))['Relay']
+        relay=relay_type(globals(),session,scope,owner)
+        launch=scope['dispatch']-timedelta(minutes=5)
+        while now()<launch:
+            relay.guard()
+            time.sleep(min(15,max(0,(launch-now()).total_seconds())))
+        relay.start()
         owner.before_dispatch(signed,verified)
         gate(scope['dispatch']<=now()<scope['end'],'DISPATCH_WINDOW')
         dispatch=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner-channel.py')))['dispatch']
-        journey=dispatch(globals(),session,owner,scope,signed,jobs,register)
+        journey=dispatch(globals(),session,owner,scope,signed,jobs,register,relay)
         expected='guest revoked wrong-role malformed save replay cross-owner publish list detail edit withdraw quota stop stopped'.split()
         gate([row['label'] for row in journey]==expected and
              [row['status'] for row in journey]==[403,403,403,403,200,409,403,200,200,200,200,200,409,200,409]
@@ -1588,6 +1632,12 @@ def candidate_batch(session,observer,owner,*,linked=None):
         owner.verify_durable_results(journey)
     finally:
         # Settle failed/pending jobs and unknown writes before dependent cleanup.
+        relay_hold=False
+        if relay:
+            try:
+                relay.close()
+            except Exception:
+                relay_hold=True
         settle_probes(session,jobs,pending,scope['recoverBy'])
         owner.settle(session,jobs)
         user_hold=False
@@ -1606,6 +1656,7 @@ def candidate_batch(session,observer,owner,*,linked=None):
         gate(not generations and not mounts and not policies and not roles,'UNRESOLVED_RECOVERY')
         session.recover(scope)
         gate(not user_hold,'USER_RECOVERY_HOLD')
+        gate(not relay_hold,'RELAY_RECOVERY_HOLD')
     a['c']['verify_close'](plan,owner.settlement())
     return dict(status='REVIEW_REQUIRED',executionAllowed=False)
 

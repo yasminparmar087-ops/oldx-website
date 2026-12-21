@@ -89,12 +89,13 @@ def snapshot(names,rows,life):
 
 def bound_channel(scope,packet,pin):
     cfg=scope['channel']
+    import runpy
+    relay=runpy.run_path(str(Path(__file__).with_name('step05-mvp-relay.py')))
     require(scope['repairPacket']==pin and scope['operator']==packet['operator'] and
-            set(cfg)=={'host','port','signer','bodies'} and private(cfg['host']) and
-            cfg['host'] in local_addresses() and type(cfg['port'])==int and 1024<=cfg['port']<=65535 and
-            re.fullmatch('[a-z][a-z0-9-]{4,28}[a-z0-9]@'+P+r'\.iam\.gserviceaccount\.com',cfg['signer'])
-            and not cfg['signer'].startswith('oldx-step05-v2-client@'),'CHANNEL_PREREQUISITES')
-    return sha(raw(dict(packet=pin,operator=scope['operator'],run=packet['run'],channel=cfg,
+            set(cfg)=={'signer','bodies'} and cfg['signer']==relay['PUB'] and
+            scope['relayHash']==sha(raw(relay['plan'](scope['target'],packet['operator'],scope))) and
+            sha(raw(scope['target']))==packet['targetSha256'],'CHANNEL_PREREQUISITES')
+    return sha(raw(dict(packet=pin,operator=scope['operator'],run=packet['run'],channel=cfg,relay=scope['relayHash'],
                         window=[scope[k].isoformat() for k in ('start','dispatch','end','recoverBy')])))
 
 
@@ -248,13 +249,9 @@ class OwnerChannel:
         self.save(self.session.out/('journey-'+label+'-'+phase),state)
         return state
 
-    def open(self,listener):
-        host,port=self.config['host'],self.config['port']
-        require(private(host) and type(port)==int and 1024<=port<=65535,'PRIVATE_ENDPOINT')
-        self.ctx,cert=tls(host)
-        listener.bind((host,port))
-        listener.listen(1)
-        return dict(host=host,port=port,cert=cert,target=self.target,deadline=self.life['expiresAtMs'])
+    def open(self,relay):
+        self.ctx,cert=tls(relay.host)
+        return dict(host=relay.host,port=9443,cert=cert,target=self.target,deadline=self.life['expiresAtMs'])
 
     def authenticate(self,hello,audience,execution):
         from google.oauth2.id_token import verify_oauth2_token
@@ -265,12 +262,9 @@ class OwnerChannel:
                 claims['email']=='oldx-step05-v2-client@'+P+'.iam.gserviceaccount.com' and
                 abs(time.time()-claims['iat'])<90,'CLIENT_IDENTITY')
 
-    def serve(self,listener,execution):
+    def serve(self,relay,execution):
         self.current()
-        listener.settimeout(min(120,self.end-time.time()))
-        with listener.accept()[0] as conn:
-            listener.close()
-            require(private(conn.getpeername()[0]),'PRIVATE_PEER')
+        with relay.conn as conn:
             conn.settimeout(30)
             with self.ctx.wrap_socket(conn,server_side=True) as secured, secured.makefile('rb') as reader:
                 challenge=secrets.token_hex(32)
@@ -289,6 +283,7 @@ class OwnerChannel:
                     secured.sendall(raw(dict(sequence=seq,value=value))+b'\n')
                     seq+=1
                 self.authenticate(receive('hello'),'urn:oldx:step05:'+challenge+':'+execution,execution)
+                relay.verified(execution)
                 self.sessions()
                 send(self.input)
                 previous=None
@@ -328,46 +323,45 @@ class OwnerChannel:
                 send(True)
 
 
-def dispatch(api,session,owner,scope,signed,jobs,register):
+def dispatch(api,session,owner,scope,signed,jobs,register,relay):
     def check():
         require(not (session.out/'STOP').exists(),'STOP')
         api['a']['c']['cost'](owner.cost())
     ch=OwnerChannel(session,scope,signed,check,api['h']['save'])
     index=len(jobs)
-    with socket.socket() as listener:
-        public=ch.open(listener)
-        request=api['probe_job'](session.plan,'client','denied-create',scope['end'])
-        request['mode']='journey'
-        task=request['body']['template']['template']
-        args=task['containers'][0]['args']
-        source=Path(__file__).with_name('step05-mvp-private-probe.mjs').read_text()
-        source+='\n'+Path(__file__).with_name('step05-mvp-client-channel.mjs').read_text()
-        args[2]=source
-        args[-1]=raw(public).decode()
-        task['timeout']=str(max(1,int(ch.end-time.time())-25))+'s'
-        request['probeSha256']=sha(source.encode())
-        def started(operation,ready):
-            ref=operation['metadata']
-            name=ref['name']
-            root=api['job_name'](request['name'])
-            require(re.fullmatch(re.escape(root)+r'/executions/[a-z0-9-]+',
-                    name.replace('projects/888378486197/','projects/'+P+'/',1)) and ref['uid'],'EXECUTION_NAME')
-            execution=session.call(api['RUN_V2']+name)
-            require(execution['uid']==ref['uid'] and execution['name']==name and
-                    api['job_name'](execution['job'])==root and not execution.get('completionTime') and
-                    execution['taskCount']==execution['parallelism']==1,'EXECUTION_DRIFT')
-            api['task_matches'](task,execution['template'])
-            live=api['job_readback'](request,session.call(api['RUN_V2']+root),ready['uid'])
-            require(live['generation']==ready['generation'] and live['latestCreatedExecution']['name']==name and
-                    int(live['executionCount'])==int(ready.get('executionCount',0))+1,'JOB_DRIFT')
-            ch.serve(listener,name.rsplit('/',1)[1])
-        pin=owner.approved_probe(index,request)
-        register(request,ch)
-        receipt=api['run_probe_job'](session,request,pin,index,scope['end'],jobs[-1],started=started)
-        jobs.append(receipt)
-        register(None,ch)
-        require(ch.results is not None,'JOURNEY_MISSING')
-        return ch.results
+    public=ch.open(relay)
+    request=api['probe_job'](session.plan,'client','denied-create',scope['end'])
+    request['mode']='journey'
+    task=request['body']['template']['template']
+    args=task['containers'][0]['args']
+    source=Path(__file__).with_name('step05-mvp-private-probe.mjs').read_text()
+    source+='\n'+Path(__file__).with_name('step05-mvp-client-channel.mjs').read_text()
+    args[2]=source
+    args[-1]=raw(public).decode()
+    task['timeout']=str(max(1,int(ch.end-time.time())-25))+'s'
+    request['probeSha256']=sha(source.encode())
+    def started(operation,ready):
+        ref=operation['metadata']
+        name=ref['name']
+        root=api['job_name'](request['name'])
+        require(re.fullmatch(re.escape(root)+r'/executions/[a-z0-9-]+',
+                name.replace('projects/888378486197/','projects/'+P+'/',1)) and ref['uid'],'EXECUTION_NAME')
+        execution=session.call(api['RUN_V2']+name)
+        require(execution['uid']==ref['uid'] and execution['name']==name and
+                api['job_name'](execution['job'])==root and not execution.get('completionTime') and
+                execution['taskCount']==execution['parallelism']==1,'EXECUTION_DRIFT')
+        api['task_matches'](task,execution['template'])
+        live=api['job_readback'](request,session.call(api['RUN_V2']+root),ready['uid'])
+        require(live['generation']==ready['generation'] and live['latestCreatedExecution']['name']==name and
+                int(live['executionCount'])==int(ready.get('executionCount',0))+1,'JOB_DRIFT')
+        ch.serve(relay,name.rsplit('/',1)[1])
+    pin=owner.approved_probe(index,request)
+    register(request,ch)
+    receipt=api['run_probe_job'](session,request,pin,index,scope['end'],jobs[-1],started=started)
+    jobs.append(receipt)
+    register(None,ch)
+    require(ch.results is not None,'JOURNEY_MISSING')
+    return ch.results
 
 
 def local_addresses():

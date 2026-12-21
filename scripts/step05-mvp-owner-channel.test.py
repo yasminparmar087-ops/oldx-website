@@ -7,6 +7,41 @@ here=Path(__file__).resolve().parent
 m=runpy.run_path(str(here/'step05-mvp-owner-channel.py'))
 
 class ChannelTests(unittest.TestCase):
+    def test_caller_permissions_and_relay(self):
+        p=m['P']
+        root='https://www.googleapis.com/compute/v1/projects/'+p
+        nic=dict(network=root+'/global/networks/oldx-c2-staging-private-vpc',
+                 subnetwork=root+'/regions/asia-south1/subnetworks/oldx-c2-staging-asia-south1')
+        calls=[]
+        class Session:
+            status_code=200
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def request(self,method,url,**kwargs):
+                calls.append((method,url))
+                if method=='POST':
+                    assert url.endswith(':testIamPermissions') and kwargs['json']==dict(permissions=['iam.serviceAccounts.signBlob'])
+                    self.data=kwargs['json']
+                elif url.endswith('/instances'):
+                    self.data=dict(items=[dict(status='RUNNING',name='private',networkInterfaces=[nic]),
+                        dict(status='RUNNING',name='public',networkInterfaces=[dict(nic,accessConfigs=[{}])])])
+                elif 'serviceusage' in url:self.data=dict(state='ENABLED')
+                else:self.data=dict(email=url.split('/')[-1],projectId=p,uniqueId='123')
+                return self
+            def json(self):return self.data
+        check=m['caller_check']
+        with self.assertRaisesRegex(ValueError,'AUTHORITY_EXPIRED'):check(Session(),'123',0)
+        self.assertFalse(calls)
+        report,relays=check(Session(),'123',float('inf'))
+        self.assertEqual((len(calls),len(relays)),(6,3))
+        self.assertEqual(report['publisherOwnerSignBlob'],'PRESENT')
+        self.assertTrue(all(row['name']=='private' for row in relays))
+        self.assertEqual(report['route'],'NOT_TESTED')
+        self.assertFalse(report['executionAllowed'])
+        calls.clear()
+        self.assertEqual(check(Session(),'456',float('inf'))[0]['publisherOwnerSignBlob'],'DISABLED_OR_DRIFT')
+        self.assertNotIn('POST',[method for method,url in calls])
+
     def test_local_only(self):
         host='10.13.14.15'
         signer='synthetic-signer@'+m['P']+'.iam.gserviceaccount.com'

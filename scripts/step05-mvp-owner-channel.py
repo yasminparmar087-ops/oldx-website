@@ -447,8 +447,99 @@ def discover(home):
                 vpcReachability='NOT_TESTED',executionAllowed=False,cloudCalls=0)
 
 
+def caller_check(session,uid,expires):
+    # No VM probing, tunnel creation, service activation, signing or IAM writes.
+    account='oldx-step05-v2-publisher@'+P+'.iam.gserviceaccount.com'
+    iam='https://iam.googleapis.com/v1/projects/'+P+'/serviceAccounts/'+account
+    def read(url,**kwargs):
+        require(time.monotonic()<expires,'AUTHORITY_EXPIRED')
+        with session.request('POST' if 'json' in kwargs else 'GET',url,timeout=(5,12),
+                             allow_redirects=False,**kwargs) as result:
+            if result.status_code!=200: return None
+            return result.json()
+    sa=read(iam,params={'fields':'projectId,email,uniqueId,disabled'})
+    signer='UNKNOWN'
+    if sa is not None:
+        signer='DISABLED_OR_DRIFT'
+        if sa.get('uniqueId')==uid and sa.get('projectId')==P and sa.get('email')==account and not sa.get('disabled'):
+            permission='iam.serviceAccounts.signBlob'
+            result=read(iam+':testIamPermissions',json=dict(permissions=[permission]))
+            signer=('PRESENT' if result.get('permissions')==[permission] else 'NOT_CONFIRMED') if result is not None else 'UNKNOWN'
+    service=read('https://serviceusage.googleapis.com/v1/projects/888378486197/services/iamcredentials.googleapis.com',
+                 params={'fields':'state'})
+    relay=[]
+    complete=True
+    root='https://www.googleapis.com/compute/v1/projects/'+P
+    for suffix in 'abc':
+        zone='asia-south1-'+suffix
+        page=read('https://compute.googleapis.com/compute/v1/projects/'+P+'/zones/'+zone+'/instances',
+            params=dict(filter='status = RUNNING',maxResults=500,
+                fields='nextPageToken,items(name,status,networkInterfaces(network,subnetwork,accessConfigs(type),ipv6AccessConfigs(type)))'))
+        if page is None or page.get('nextPageToken'):
+            complete=False
+            continue
+        for vm in page.get('items',[]):
+            interfaces=vm.get('networkInterfaces',[])
+            if vm.get('status')!='RUNNING' or len(interfaces)!=1: continue
+            nic=interfaces[0]
+            if (nic.get('network')==root+'/global/networks/oldx-c2-staging-private-vpc' and
+                nic.get('subnetwork')==root+'/regions/asia-south1/subnetworks/oldx-c2-staging-asia-south1' and
+                not nic.get('accessConfigs') and not nic.get('ipv6AccessConfigs')):
+                relay.append(dict(zone=zone,name=vm['name']))
+    return dict(status='HOLD',publisherOwnerSignBlob=signer,iamCredentials=(service or {}).get('state','UNKNOWN'),
+                privateVM=('INCOMPLETE' if not complete else 'NONE' if not relay else 'CANDIDATE_ONLY'),
+                route='NOT_TESTED',executionAllowed=False),relay
+
+
+def caller_main():
+    import shutil,sys
+    require(sys.stdin.isatty() and sys.stdout.isatty(),'OWNER_TTY')
+    home=Path('/root')
+    def pinned(pattern,pin):
+        data,=[buf for path in home.glob(pattern) if path.resolve()==path and path.is_file()
+               and sha(buf:=path.read_bytes())==pin]
+        return json.loads(data)
+    operator=pinned('step05-review-*/owner.json','e5f399070cdc677583ca0585ebcdbfce2ca11fb79f851f59de85b277619217d0')['operator']
+    target=pinned('step05-review-*/runtime-review-*/continuation-7778080473/packet.json',
+                  'f281d67c3804915cbc7ad09ce52e0b6aa35942e96ca20ca9bcce1536a037622c')['target']
+    require(target['project']==P and target['number']=='888378486197','PROJECT_DRIFT')
+    root=Path(shutil.which('gcloud') or home/'google-cloud-sdk/bin/gcloud').resolve().parents[1]
+    lib=root/'lib'
+    sys.path[:0]=[str(lib/'third_party'),str(lib)]
+    from googlecloudsdk.core import properties
+    from googlecloudsdk.core.credentials import store
+    from google.oauth2.credentials import Credentials
+    from google.auth.transport.requests import AuthorizedSession
+    cfg=properties.VALUES
+    require(cfg.core.account.Get()==operator and not any(x.Get() for x in (cfg.auth.impersonate_service_account,
+            cfg.auth.access_token_file,cfg.auth.credential_file_override)) and not cfg.core.log_http.GetBool()
+            and not cfg.auth.disable_ssl_validation.GetBool(),'DIRECT_OWNER')
+    print('One 5-minute read-only check in '+P+': Publisher identity, owner signBlob permission, IAM Credentials API state,')
+    print('running VM metadata in three Mumbai zones for private subnet matches. No tunnel, token signing, grant or billing change.')
+    nonce=secrets.token_hex(4)
+    start=time.monotonic()
+    require(input('Approve these reads now by entering READ '+nonce+' : ')=='READ '+nonce and
+            time.monotonic()-start<120,'NO_AUTHORITY')
+    expires=time.monotonic()+300
+    cred=store.LoadIfEnabled(allow_account_impersonation=False)
+    require(isinstance(cred,Credentials) and getattr(cred,'account','') in ('',None,operator),'DIRECT_OWNER')
+    with AuthorizedSession(cred,max_refresh_attempts=0) as session:
+        session.trust_env=False
+        report,relay=caller_check(session,target['uids']['publisher'],expires)
+    os.umask(0o077)
+    with (home/('step05-caller-'+nonce+'.json')).open('xb') as f:
+        f.write(raw(dict(report=report,candidates=relay,at=int(time.time()))))
+    print(json.dumps(report))
+
+
 if __name__=='__main__':
     import sys
+    if sys.argv[1:]==['--caller-check'] and os.geteuid()==0 and Path.home()==Path('/root'):
+        try:
+            caller_main()
+        except Exception:
+            sys.exit('HOLD owner check incomplete. No automatic retry.')
+        sys.exit(0)
     if sys.argv[1:]!=['--discover'] or os.geteuid()!=0 or Path.home()!=Path('/root'):
         sys.exit('HOLD Ubuntu owner-root --discover required')
     try:

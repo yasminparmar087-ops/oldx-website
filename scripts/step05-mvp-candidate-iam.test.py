@@ -328,6 +328,56 @@ class IntegratedCandidateTest(CandidateIamTest):
                      targetSha256=m['digest'](plan['target']))
         return release,{tag:dict(manifest=m['digest'](tag),provenance=m['digest']('proof'+tag)) for tag in tags}
 
+    def test_repair_evidence(self):
+        import base64,json,tempfile
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        sha=m['h']['sha']
+        base=b'base'
+        job='12345678-1234-1234-1234-123456789abc'
+        tags=['asia-south1-docker.pkg.dev/'+P+'/'+P+'-images/'+m['SERVICES'][r]+':tag' for r in m['REPAIR_ROLES']]
+        release=dict(base='base@sha256:'+sha(base),build=dict(images=tags))
+        blobs={}
+        rows=[]
+        for tag in tags:
+            raw=json.dumps(dict(schemaVersion=2,mediaType='application/vnd.oci.image.manifest.v1+json',
+                                layers=[tag],config={'size':1})).encode()
+            key='sha256:'+sha(raw)
+            blobs[key]=raw
+            rows.append(dict(name=tag,digest=key))
+        build=dict(id=job,results=dict(images=rows))
+        class Registry:
+            status_code=200
+            def get(self,url,**kw):
+                self.content=blobs[url.split('/')[-1]]
+                return self
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+        claim=dict(predicate=dict(runDetails=dict(metadata=dict(invocationId=
+            'https://cloudbuild.googleapis.com/v1/projects/'+P+'/locations/asia-south1/builds/'+job))))
+        entry=dict(envelope=dict(payload=base64.b64encode(json.dumps(claim).encode()).decode()))
+        result=SimpleNamespace(stdout=json.dumps(dict(provenance_summary=dict(provenance=[entry]))).encode())
+        api=runpy.run_path(str(Path(__file__).with_name('step05-mvp-provenance.py')))
+        verify=runpy.run_path(str(Path(__file__).with_name('step05-mvp-build.py')))['verify_host']
+        with tempfile.TemporaryDirectory() as tmp, patch('subprocess.run',return_value=result) as run:
+            session=SimpleNamespace(out=Path(tmp),operator='owner',sessions=[Registry()])
+            with patch.dict(api['BASE_PINS'],{'manifest.json':sha(base)}),patch('runpy.run_path',return_value=api):
+                with self.assertRaisesRegex(ValueError,'BUILD_SUBJECTS'):
+                    m['collect_repair_evidence'](session,release,dict(build,results=dict(images=rows[:1])),base,lambda:None)
+                m['collect_repair_evidence'](session,release,build,base,lambda:None)
+            self.assertEqual(run.call_count,2)
+            for k in ('packet.json','source.tgz','intent.json','release.json','accepted.json','build.json'):
+                m['h']['save'](session.out/k,build)
+            def isolated(cmd,cwd,**kwargs):
+                self.assertEqual(cmd[-3:],['route-repair','input','a'*64])
+                self.assertEqual(len(list((cwd/'input').glob('*/manifest.json'))),2)
+                self.assertTrue((cwd/'input/release.json').exists())
+                return SimpleNamespace(returncode=0,stdout=b'{}')
+            run.side_effect=isolated
+            make=tempfile.TemporaryDirectory
+            with patch('tempfile.TemporaryDirectory',side_effect=lambda **kw:make(dir=tmp)):
+                verify(session.out,repair_pin='a'*64)
+
     def test_live_missing_owner(self):
         from types import SimpleNamespace
         with self.assertRaisesRegex(ValueError,'OWNER_INTEGRATION'):

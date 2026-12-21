@@ -356,7 +356,7 @@ def executable(root):
     return root/'bin/gcloud'
 
 
-def verify_host(directory=None):
+def verify_host(directory=None,*,repair_pin=None):
     # Run only the pinned offline verifier as an unprivileged user, without the SDK environment.
     user=pwd.getpwnam('bajuto-dev') if os.getuid()==0 else pwd.getpwuid(os.getuid())
     with tempfile.TemporaryDirectory(prefix='step05-proof-',dir='/var/tmp') as tmp:
@@ -374,6 +374,9 @@ def verify_host(directory=None):
         else:
             items=['packet.json','source.tgz','intent.json','approval.json','accepted.json',
                    'build.json','base-manifest.json']
+            if repair_pin is not None:
+                need(re.fullmatch('[a-f0-9]{64}',repair_pin),'REPAIR_PIN')
+                items[items.index('approval.json')]='release.json'
             for item in read(directory/'build.json')['results']['images']:
                 base=item['name'].rsplit('/',1)[1].split(':')[0]
                 need(re.fullmatch('[a-z0-9-]+',base),'IMAGE_NAME')
@@ -384,7 +387,8 @@ def verify_host(directory=None):
             for f in items:
                 (root/'input'/f).parent.mkdir(parents=True,exist_ok=True)
                 shutil.copyfile(directory/f,root/'input'/f)
-            cmd+=['scripts/step05-mvp-provenance.py','children','input']
+            cmd+=['scripts/step05-mvp-provenance.py']
+            cmd+=['children','input'] if repair_pin is None else ['route-repair','input',repair_pin]
         for f in [root,*root.rglob('*')]:
             if os.getuid()==0:
                 os.chown(f,0,user.pw_gid)

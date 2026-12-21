@@ -1374,10 +1374,58 @@ def submit_repair(session,folder,pin,release,start,expiry,monitor):
     return build
 
 
+def collect_repair_evidence(session,release,build,base,check):
+    """Fetch only the two acknowledged subjects, including indexed children."""
+    import os,shutil,subprocess,time
+    proof=runpy.run_path(str(Path(__file__).with_name('step05-mvp-provenance.py')))
+    rows=build['results']['images']
+    tags=release['build']['images']
+    gate(len(rows)==len(tags)==2 and sorted(r['name'] for r in rows)==sorted(tags)
+         and len({r['digest'] for r in rows})==2 and
+         all(re.fullmatch('sha256:[a-f0-9]{64}',r['digest']) for r in rows),'BUILD_SUBJECTS')
+    gate(h['sha'](base)==proof['BASE_PINS']['manifest.json'] and
+         release['base'].endswith('@sha256:'+h['sha'](base)),'BASE_MANIFEST')
+    with (session.out/'base-manifest.json').open('xb') as f:
+        f.write(base)
+    sdk=Path(shutil.which('gcloud') or Path.home()/'google-cloud-sdk/bin/gcloud').resolve()
+    env=dict(PATH=str(sdk.parent)+':/usr/bin:/bin',HOME=str(Path.home()),
+        CLOUDSDK_CONFIG=os.environ.get('CLOUDSDK_CONFIG',str(Path.home()/'.config/gcloud')),
+        CLOUDSDK_COMPONENT_MANAGER_DISABLE_UPDATE_CHECK='1',CLOUDSDK_CORE_DISABLE_USAGE_REPORTING='true')
+    for item in rows:
+        image=item['name'].split(':')[0]
+        gate(image in {'asia-south1-docker.pkg.dev/'+P+'/'+P+'-images/'+SERVICES[r]
+                       for r in REPAIR_ROLES},'SUBJECT_REPOSITORY')
+        folder=session.out/image.split('/')[-1]
+        folder.mkdir(mode=0o700)
+        def fetch(kind,key):
+            check()
+            url='https://asia-south1-docker.pkg.dev/v2/'+image.split('/',1)[1]+'/manifests/'+key
+            with session.sessions[0].get(url,allow_redirects=False,timeout=(5,30)) as response:
+                gate(response.status_code==200 and 'sha256:'+h['sha'](response.content)==key,'MANIFEST_READ')
+                data=response.content
+            with (folder/(kind+'.json')).open('xb') as f:
+                f.write(data)
+            return data
+        proof['platform_manifest'](fetch('manifest',item['digest']),fetch)
+        ref=image+'@'+item['digest']
+        deadline=time.monotonic()+90
+        while True:
+            check()
+            result=subprocess.run([str(sdk),'--quiet','--account='+session.operator,'--project='+P,
+                'artifacts','docker','images','describe',ref,'--show-provenance','--format=json'],
+                env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=75,check=True)
+            selected=proof['invocation_bundle'](json.loads(result.stdout),build['id'])
+            if selected['provenance_summary']['provenance']:
+                break
+            gate(time.monotonic()<deadline,'PROVENANCE_PENDING')
+            time.sleep(5)
+        with (folder/'provenance.json').open('xb') as f:
+            f.write(result.stdout)
+
+
 def live_batch(session,observer,owner,folder,pin):
     """Use the same authenticated owner and billing session through G8."""
-    import subprocess
-    required_methods=('authorize_repair builder_lease cost collect_build_evidence accept_changed_images '
+    required_methods=('authorize_repair builder_lease cost accept_changed_images '
                       'admit effective approved_probe sign before_dispatch private_journey verify_durable_results '
                       'settle retire_candidates_and_data settlement').split()
     gate(observer is not session and callable(getattr(observer,'call',None)) and
@@ -1392,6 +1440,10 @@ def live_batch(session,observer,owner,folder,pin):
     gate(not (folder/'build.claim').exists() and packet['operator']==session.operator
          and packet['account']==session.account and packet['targetSha256']==digest(session.plan['target'])
          and packet['revision']=='09bb0f9fb857fdc5fc10cceb86e6a14578968db0','REPAIR_DRIFT')
+    verify_host=runpy.run_path(str(Path(__file__).with_name('step05-mvp-build.py')))['verify_host']
+    _,job,_,_,_,_,_=h['x']['prior'](folder.parent)
+    proof_api=runpy.run_path(str(Path(__file__).with_name('step05-mvp-provenance.py')))
+    base=proof_api['pinned'](job/'base-manifest.json',proof_api['BASE_PINS']['manifest.json'])
     # The offline packet alone never supplies execution authority.
     scope=owner.authorize_repair(packet,pin)
     gate(scope['repairPacket']==pin and scope['account']==packet['account']
@@ -1407,11 +1459,11 @@ def live_batch(session,observer,owner,folder,pin):
         prepare_billing(session,scope)
         with owner.builder_lease(session,packet,scope):
             build=submit_repair(session,folder,pin,release,scope['start'],scope['buildExpiry'],owner.cost)
-            owner.collect_build_evidence(session,build)
-        result=subprocess.run(['/usr/bin/python3','-I','-B',str(h['HERE']/'step05-mvp-provenance.py'),
-            'route-repair',str(session.out),pin],capture_output=True,check=True,timeout=120,
-            env={'PATH':'/usr/bin:/bin','LC_ALL':'C'})
-        proof=json.loads(result.stdout)
+            def check():
+                gate(now()<scope['buildExpiry'] and not (session.out/'STOP').exists(),'BUILD_WINDOW')
+                a['c']['cost'](owner.cost())
+            collect_repair_evidence(session,release,build,base,check)
+        proof=verify_host(session.out,repair_pin=pin)
         gate(proof['job']==build['id'] and proof['packet']==pin,'G2_BINDING')
         images=repair_images(session.plan,release,proof['subjects'])
         owner.accept_changed_images(proof,images)

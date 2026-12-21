@@ -657,6 +657,15 @@ def projected_edges(plan,definitions,changes,actual,phase):
     return sorted(result)
 
 
+G8_FILES=dict(ledger=['settled-ledger','hosted-acceptance','probe-09-retired'],traffic=['traffic-final'],
+    iam=['controls-revoked','builder-recovered'],candidatesAbsent=['retired-'+r for r in ROLES],
+    objectsAbsent=['retire-fixture.verified','retire-activation.verified','source.absent'],
+    usersAbsent=['seller.absent','buyer.absent'],documentsAbsent=['documents.absent'],
+    signersRevoked=['signers-retired','relay-recovered'],
+    pilotSecretsRetired=['mount-'+k+'-disable.response' for k in m['MOUNTS']],
+    effectiveRevocation=['effective-revocation'],billingReadback=['unlinked.json'])
+
+
 class Owner:
     def __init__(self,session,reader,folder,inputs,signers):
         self.session,self.reader,self.folder=session,reader,folder
@@ -862,9 +871,16 @@ class Owner:
         session.stop=self.scope['recoverBy']
 
     def retire_candidates_and_data(self,session):
-        self.documents.cleanup()
+        # Independent inverses can proceed once Jobs have settled and all tags are removed.
+        pending=[]
+        try:self.documents.cleanup()
+        except Exception:pending.append('documents')
         for role,base in self.scope['baselines'].items():
-            restore_revision(session,self.reader,role,base,self.scope['recoverBy'])
+            try:restore_revision(session,self.reader,role,base,self.scope['recoverBy'])
+            except Exception:pending.append(role)
+        if pending:
+            save(self.out/'retirement-hold',dict(unresolved=pending))
+            raise ValueError('RETIREMENT_INCOMPLETE')
         save(self.out/'traffic-final',verify_traffic(self.reader,self.plan,self.scope['baselines']))
 
     def revocation(self):
@@ -874,16 +890,9 @@ class Owner:
             if k.startswith('projects/_/buckets/')}))
 
     def settlement(self):
-        fields=dict(ledger=['settled-ledger','hosted-acceptance','probe-09-retired'],traffic=['traffic-final'],
-            iam=['controls-revoked','builder-recovered'],candidatesAbsent=['retired-'+r for r in ROLES],
-            objectsAbsent=['retire-fixture.verified','retire-activation.verified','source.absent'],
-            usersAbsent=['seller.absent','buyer.absent'],documentsAbsent=['documents.absent'],
-            signersRevoked=['signers-retired','relay-recovered'],
-            pilotSecretsRetired=['mount-'+k+'-disable.response' for k in m['MOUNTS']],
-            effectiveRevocation=['effective-revocation'],billingReadback=['unlinked.json'])
         billing=read(self.out/'unlinked.json')
         need(h['b']['off'](billing) and billing['projectId']==P,'UNLINK_UNVERIFIED')
-        files={k:{name:sha((self.out/name).read_bytes()) for name in names} for k,names in fields.items()}
+        files={k:{name:sha((self.out/name).read_bytes()) for name in names} for k,names in G8_FILES.items()}
         journal=dict(files=files,decision=self.scope['decisionHash'],account=self.session.account,
                      operator=self.session.operator,packet=self.pin,utc=now().isoformat(),cost=self.cost())
         pin=save(self.out/'awaiting-charges.json',journal)
@@ -898,6 +907,8 @@ def finish(out,plan):
     need(auth['scope']==journal['decision'] and auth['phrase']=='STEP05 '+auth['scope'][:16] and
          decision['packet']==journal['packet'] and read(out/'hosted-acceptance')['decision']==auth['scope']
          and h['b']['off'](read(out/'unlinked.json')),'G8_AUTHORITY')
+    need(set(journal['files'])==set(G8_FILES) and all(set(journal['files'][k])==set(names)
+         for k,names in G8_FILES.items()),'G8_COVERAGE')
     for entries in journal['files'].values():
         for name,pin in entries.items():
             need(Path(name).name==name and sha((out/name).read_bytes())==pin,'G8_DRIFT')

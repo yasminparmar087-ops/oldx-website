@@ -86,6 +86,24 @@ class TestOwner(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'INDIRECT_CONTROL'):
                 o['reviewed'](dict(review={}),plan,'uid',end)
 
+    def test_retire_independent_after_data_error(self):
+        from unittest.mock import Mock
+        owner=object.__new__(o['Owner'])
+        owner.scope=dict(baselines=dict.fromkeys(o['ROLES']),recoverBy=o['now']())
+        owner.reader=Mock()
+        owner.documents=Mock()
+        owner.documents.cleanup.side_effect=ValueError('SEED_OWNERSHIP')
+        calls=[]
+        def restore(session,reader,role,base,until):
+            calls.append(role)
+            if role=='reader':raise ValueError('REVISION_REPLACED')
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(owner.retire_candidates_and_data.__globals__,restore_revision=restore):
+            owner.out=Path(tmp)
+            with self.assertRaisesRegex(ValueError,'RETIREMENT_INCOMPLETE'):owner.retire_candidates_and_data(None)
+            self.assertEqual(calls,list(o['ROLES']))
+            self.assertEqual(o['read'](owner.out/'retirement-hold')['unresolved'],['documents','reader'])
+            self.assertFalse((owner.out/'traffic-final').exists())
+
     def test_delayed_settlement(self):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)
@@ -95,10 +113,17 @@ class TestOwner(unittest.TestCase):
             save(out/'approval.json',dict(scope=pin,phrase='STEP05 '+pin[:16]))
             save(out/'unlinked.json',dict(projectId=o['P'],billingEnabled=False))
             save(out/'hosted-acceptance',dict(decision=pin))
-            fields='ledger traffic iam candidatesAbsent objectsAbsent usersAbsent documentsAbsent signersRevoked pilotSecretsRetired effectiveRevocation billingReadback'.split()
-            files={key:{key:save(out/key,dict(field=key))} for key in fields}
+            files={key:{name:(o['sha']((out/name).read_bytes()) if (out/name).exists()
+                               else save(out/name,dict(field=key))) for name in names}
+                   for key,names in o['G8_FILES'].items()}
             journal=save(out/'awaiting-charges.json',dict(files=files,decision=pin,packet='pin',operator='operator',
                 account='account',utc='2020-01-01T00:00:00Z',cost=dict(settledGrossINR='300',INRperUSD='80')))
+            original=(out/'awaiting-charges.json').read_bytes()
+            incomplete=o['read'](out/'awaiting-charges.json')
+            del incomplete['files']['ledger']['probe-09-retired']
+            (out/'awaiting-charges.json').write_bytes(o['encode'](incomplete))
+            with self.assertRaisesRegex(ValueError,'G8_COVERAGE'):o['finish'](out,plan)
+            (out/'awaiting-charges.json').write_bytes(original)
             with self.assertRaisesRegex(ValueError,'DELAYED_GROSS_PENDING'):o['finish'](out,plan)
             report=save(out/'report',dict(gross='400'))
             save(out/'charges.json',dict(journal=journal,operator='operator',project=o['P'],account='account',settled=True,

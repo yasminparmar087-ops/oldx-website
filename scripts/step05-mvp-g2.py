@@ -103,7 +103,8 @@ def files(paths,errors):
 def database(db,now):
     built=datetime.fromisoformat(db['built'].replace('Z','+00:00'))
     until=built+timedelta(hours=48)
-    ok=db.get('valid') is True and str(db['schemaVersion']).lstrip('v')=='6.1.10'
+    # Grype's third component is a compatible addition. Keep model 6, revision 1 and floor 10.
+    ok=db.get('valid') is True and re.fullmatch(r'v?6\.1\.[1-9][0-9]+',str(db.get('schemaVersion')))
     return dict(built=db['built'],exclusiveEnd=until.isoformat(),
                 status='current' if ok and built<=now<until else
                 'expired' if ok and now>=until else 'review')

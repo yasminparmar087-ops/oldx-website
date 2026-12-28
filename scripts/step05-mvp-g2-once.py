@@ -33,7 +33,7 @@ def load(name,pin):
 
 command=load('mvp-g2-command','3a4c1a40fd10c8b1b155cde7311a8994688488edcb3fa4f44ec43a86c415cffa')
 recovery=load('mvp-g2-recovery','ceac6de5607b9d9234b2baaed2155b0193aba6730e01794e71590a241a81c789')
-g=load('mvp-g2','e526ac1fe255d4a3e90521b5f315ad10c313c759f65c6e47ddb38708979600cc')
+g=load('mvp-g2','049c22108104606d442b7cdfea229af0f6d2b097f32e30fe3dd33d610bdbb783')
 v=load('v2-verify-four-role-build','b6261a7924b49d1c5368ac95fbe66cbb043a11d0e25c2cfa68e8a316504773d3')
 c=load('v2-collect-final-base',v['PINS']['step05-v2-collect-final-base.py'])
 overlay=load('v2-reconcile-final-base',v['PINS']['step05-v2-reconcile-final-base.py'])

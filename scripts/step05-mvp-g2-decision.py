@@ -236,7 +236,7 @@ def main():
     os.umask(0o077)
     need(os.geteuid()==0,'PRIVATE_OWNER')
     g={'__name__':'offline'}
-    exec(checked(HERE/'step05-mvp-g2.py','e526ac1fe255d4a3e90521b5f315ad10c313c759f65c6e47ddb38708979600cc'),g)
+    exec(checked(HERE/'step05-mvp-g2.py','049c22108104606d442b7cdfea229af0f6d2b097f32e30fe3dd33d610bdbb783'),g)
     path,=Path.home().glob('step05-review-*/g2-review-4pd8kp07.json')
     root=path.parent
     discovery=read(path,DISCOVERY)

@@ -17,6 +17,19 @@ def descriptor(raw):
 
 
 class Evidence(unittest.TestCase):
+    def test_grype_schema_and_freshness(self):
+        def status(schema,age=1,valid=True):
+            db=dict(valid=valid,schemaVersion=schema,built=(now-timedelta(hours=age)).isoformat())
+            return v['database'](db,now)['status']
+        for schema in ('6.1.10','v6.1.11','6.1.12'):
+            self.assertEqual(status(schema),'current')
+        for schema in ('6.1.9','6.1.010','6.2.10','7.1.10','vv6.1.10','6.1.11-rc1',None):
+            self.assertEqual(status(schema),'review')
+        self.assertEqual(status('6.1.11',valid=False),'review')
+        self.assertEqual(status('6.1.11',valid=1),'review')
+        self.assertEqual(status('6.1.11',age=-1),'review')
+        self.assertEqual(status('6.1.11',age=48),'expired')
+
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

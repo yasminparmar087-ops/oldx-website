@@ -201,9 +201,8 @@ def effective_checks(reader,plan,phase,out,until):
     return results
 
 
-def policies(reader,plan):
-    return {key:m['policy_read'](reader,dict(api=m['endpoint'](key))) for key in
-            sorted({g['policy'] for g in m['required'](plan)})}
+def policies(reader,resources):
+    return {key:m['policy_read'](reader,dict(api=m['endpoint'](key))) for key in sorted(resources)}
 
 
 def roles(reader,support):
@@ -710,9 +709,7 @@ class Owner:
         self.session.connect()
         self.reader.connect()
         self.verify_off()
-        current=self.controls('prelink')
-        definitions,_=roles(self.reader,scope['roleSupport'])
-        m['compile_changes'](self.plan,current,definitions,scope['start'],scope['end'])
+        self.controls('prelink')
         need(optional(self.reader,'https://firestore.googleapis.com/v1/'+decision['integration']['permanentLedgerReadOnly'])
              is None,'LEDGER_ALREADY_USED')
         self.lease=BuilderLease(self)
@@ -720,6 +717,13 @@ class Owner:
         self.session.forward_guard=lambda:self.guard(scope['end'])
         need(self.session.state()==('DISABLED' if scope['temporaryDNS'] else 'ENABLED'),'DNS_DRIFT')
         return scope
+
+    def verify_linked_policies(self):
+        scope=self.scope
+        self.guard(scope['buildExpiry'])
+        current=self.controls('postlink')
+        definitions,_=roles(self.reader,scope['roleSupport'])
+        m['compile_changes'](self.plan,current,definitions,scope['start'],scope['end'])
 
     def verify_off(self):
         live=verify_traffic(self.reader,self.plan,self.scope['baselines'])
@@ -732,11 +736,15 @@ class Owner:
         scope=self.scope
         review=reviewed(self.inputs,self.plan,self.session.operator,scope['recoverBy'])
         principals=verify_principals(self.reader,self.plan['target'])
-        current=policies(self.reader,self.plan)
+        # reviewed() requires all eleven approved pins even before linking.
+        expected=review['policies']
+        if phase=='prelink':
+            expected={k:pin for k,pin in expected.items() if '/cryptoKeys/' not in k and '/secrets/' not in k}
+        current=policies(self.reader,expected)
         if phase=='revoked':
             need(all(m['restored_policy'](self.scope['policies'][k],v) for k,v in current.items()),'IAM_RECOVERY')
         elif phase!='readback':
-            need({k:digest(m['normalized'](v)) for k,v in current.items()}==review['policies'],'POLICY_DRIFT')
+            need({k:digest(m['normalized'](v)) for k,v in current.items()}==expected,'POLICY_DRIFT')
         save(self.out/('controls-'+phase),dict(identities=principals,policies=current,review=digest(review)))
         return current
 

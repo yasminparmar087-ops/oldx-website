@@ -64,6 +64,68 @@ class TestOwner(unittest.TestCase):
         self.assertTrue(all(name.split('/')[-2] in {'marketplace'+k+'_v1' for k in docs.collections}
                             for name in docs.records))
 
+    def test_staged_policy_coverage_and_drift(self):
+        from unittest.mock import Mock
+        plan,before,defs,start,end=fixture()
+        owner=object.__new__(o['Owner'])
+        owner.scope=dict(start=start,end=end,buildExpiry=end,recoverBy=end,roleSupport={})
+        owner.plan,owner.inputs,owner.session,owner.reader=plan,{},Mock(),Mock()
+        owner.guard=Mock()
+        pins={k:o['digest'](m['normalized'](v)) for k,v in before.items()}
+        urls={m['endpoint'](k)['read']:k for k in before}
+        seen=[]
+        def fetch(url,*args):
+            seen.append(urls[url])
+            return before[urls[url]]
+        owner.reader.call.side_effect=fetch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(owner.controls.__globals__,
+                reviewed=lambda *_:dict(policies=pins),verify_principals=lambda *_:{},
+                roles=lambda *_:(defs,None)):
+            owner.out=Path(tmp)
+            owner.controls('prelink')
+            self.assertEqual(len(seen),7)
+            self.assertTrue(all('/secrets/' not in k and '/cryptoKeys/' not in k for k in seen))
+            deferred=set(before)-set(seen)
+            self.assertEqual(len(deferred),4)
+            seen.clear()
+            owner.verify_linked_policies()
+            self.assertEqual(set(seen),set(before))
+            for key in deferred|{m['PROJECT']}:
+                with self.subTest(key=key),patch.dict(before[key],version=3):
+                    with self.assertRaisesRegex(ValueError,'POLICY_DRIFT'):
+                        if key in deferred:owner.verify_linked_policies()
+                        else:owner.controls('prelink')
+
+    def test_linked_check_precedes_dns_and_rolls_back(self):
+        from unittest.mock import Mock
+        for failure in (None,'POLICY_DRIFT','READ_DENIED'):
+            with self.subTest(failure=failure),tempfile.TemporaryDirectory() as tmp:
+                calls=[]
+                session,owner=Mock(),Mock()
+                session.out,session.account=Path(tmp),'billingAccounts/test'
+                scope=dict(account=session.account,link=dict(billingAccountName=session.account),
+                    unlink=dict(billingAccountName=''),dispatch=fixture()[-1],recoverBy=fixture()[-1],temporaryDNS=True)
+                session.call.side_effect=[dict(name=session.account,open=True,currencyCode='INR')]+[
+                    dict(projectId=m['P'],billingEnabled=False)]*2
+                session.write.side_effect=lambda *args:calls.append('link')
+                session.wait_link.return_value=dict(billingEnabled=True,billingAccountName=session.account)
+                session.budget_read.side_effect=lambda:calls.append('budget')
+                session.state.return_value='DISABLED'
+                session.change_dns.side_effect=lambda *_:calls.append('dns')
+                def check():
+                    calls.append('policies')
+                    if failure:raise ValueError(failure)
+                owner.verify_linked_policies.side_effect=check
+                owner.settle.side_effect=lambda *_:calls.append('settle')
+                session.recover.side_effect=lambda *_:calls.append('recover')
+                if failure:
+                    with self.assertRaisesRegex(ValueError,failure):
+                        m['prepare_repair_billing'](session,scope,owner)
+                    self.assertEqual(calls,['link','budget','policies','settle','recover'])
+                else:
+                    m['prepare_repair_billing'](session,scope,owner)
+                    self.assertEqual(calls,['link','budget','policies','dns'])
+
     def test_partial_build_and_recovery_guard(self):
         from unittest.mock import Mock
         session=SimpleNamespace(forward_guard=lambda:1)

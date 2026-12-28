@@ -1185,7 +1185,7 @@ def retire_roles(session,until):
     return unresolved
 
 
-def prepare_billing(session,scope):
+def prepare_billing(session,scope,*,verify_linked=None):
     # Reuse the original alert and recipients. Only the exact, newly approved
     # link may be made. No API activation or OFF deployment is implied.
     b=h['b']
@@ -1201,9 +1201,22 @@ def prepare_billing(session,scope):
     session.write('link',b['LINK'],'PUT',scope['link'])
     h['save'](session.out/'link.verified',session.wait_link(True))
     session.budget_read()
+    if verify_linked is not None:
+        verify_linked()
     if scope['temporaryDNS']:
         gate(session.state()=='DISABLED' and not (session.out/'dns-enable.intent').exists(),'DNS_PREIMAGE')
         session.change_dns(True)
+
+
+def prepare_repair_billing(session,scope,owner):
+    # No builder or work exists yet. A failed policy read must still unlink
+    # even if retiring the local signers fails. Keep later settlement gates intact.
+    try:
+        prepare_billing(session,scope,verify_linked=owner.verify_linked_policies)
+    except BaseException:
+        try:owner.settle(session,[])
+        finally:session.recover(scope)
+        raise
 
 
 def settle_probes(session,jobs,pending,until):
@@ -1453,7 +1466,7 @@ def relay_decision(session,packet,pin,proposal,subnet):
 
 def live_batch(session,observer,owner,folder,pin,*,proposal=None):
     """Use the same authenticated owner and billing session through G8."""
-    required_methods=('authorize_repair builder_lease cost accept_changed_images '
+    required_methods=('authorize_repair verify_linked_policies builder_lease cost accept_changed_images '
                       'admit effective approved_probe sign before_dispatch verify_durable_results '
                       'settle retire_candidates_and_data settlement').split()
     gate(observer is not session and callable(getattr(observer,'call',None)) and
@@ -1495,9 +1508,9 @@ def live_batch(session,observer,owner,folder,pin,*,proposal=None):
     a['c']['cost'](scope['cost'])
     session.stop=scope['end']
     session.recover_by=scope['recoverBy']
+    prepare_repair_billing(session,scope,owner)
     handoff=False
     try:
-        prepare_billing(session,scope)
         with owner.builder_lease(session,packet,scope):
             build=submit_repair(session,folder,pin,release,scope['start'],scope['buildExpiry'],owner.cost)
             def check():

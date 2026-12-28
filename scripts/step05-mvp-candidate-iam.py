@@ -1349,7 +1349,7 @@ def submit_repair(session,folder,pin,release,start,expiry,monitor):
     transport=session.sessions[0]
     def check():
         gate(start<=now()<expiry<=session.stop and not (out/'STOP').exists(),'BUILD_WINDOW')
-        a['c']['cost'](monitor())
+        a['c']['cost'](monitor(),repair_packet=pin)
         gate(now()<expiry,'BUILD_WINDOW')
     check()
     h['save'](folder/'build.claim',dict(packet=pin,journal=str(out)))
@@ -1454,7 +1454,7 @@ def relay_decision(session,packet,pin,proposal,subnet):
     window={k:relay['stamp'](proposal[k]) for k in ('start','buildExpiry','dispatch','end','recoverBy')}
     gate(proposal['start']<proposal['buildExpiry'] and proposal['recoverBy']-proposal['start']<=timedelta(hours=5)
          and now()<proposal['buildExpiry'],'RELAY_AUTHORITY_WINDOW')
-    a['c']['cost'](proposal['cost'])
+    a['c']['cost'](proposal['cost'],repair_packet=pin)
     gate(0<Decimal(str(proposal['cost']['relayGrossAndRemainingUSD']))<=Decimal(spec['capUSD']),'RELAY_COST')
     checked=dict(proposal,relayHash=digest(spec))
     decision=dict(packet=pin,resources=spec,window=window,channel=bind(checked,packet,pin),
@@ -1505,7 +1505,7 @@ def live_batch(session,observer,owner,folder,pin,*,proposal=None):
          and scope['end']-scope['dispatch']<=timedelta(minutes=20),'REPAIR_AUTHORITY')
     bind=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner-channel.py')))['bound_channel']
     channel_pin=bind(scope,packet,pin)
-    a['c']['cost'](scope['cost'])
+    a['c']['cost'](scope['cost'],repair_packet=pin)
     session.stop=scope['end']
     session.recover_by=scope['recoverBy']
     prepare_repair_billing(session,scope,owner)
@@ -1515,7 +1515,7 @@ def live_batch(session,observer,owner,folder,pin,*,proposal=None):
             build=submit_repair(session,folder,pin,release,scope['start'],scope['buildExpiry'],owner.cost)
             def check():
                 gate(now()<scope['buildExpiry'] and not (session.out/'STOP').exists(),'BUILD_WINDOW')
-                a['c']['cost'](owner.cost())
+                a['c']['cost'](owner.cost(),repair_packet=pin)
             collect_repair_evidence(session,release,build,base,check)
         proof=verify_host(session.out,repair_pin=pin)
         gate(proof['job']==build['id'] and proof['packet']==pin,'G2_BINDING')
@@ -1552,7 +1552,7 @@ def candidate_batch(session,observer,owner,*,linked=None):
          and scope['start']<=now()<scope['dispatch']<scope['end']<=scope['recoverBy']
          and scope['end']-scope['dispatch']<=timedelta(minutes=20)
          and scope['recoverBy']-scope['start']<=timedelta(hours=5),'CANDIDATE_AUTHORITY')
-    a['c']['cost'](scope['cost'])
+    a['c']['cost'](scope['cost'],repair_packet=scope.get('repairPacket') if linked else None)
     gate(type(scope['temporaryDNS']) is bool and session.account==scope['account'],'OPERATION_SCOPE')
     session.stop=scope['end']
     baselines=scope['baselines']

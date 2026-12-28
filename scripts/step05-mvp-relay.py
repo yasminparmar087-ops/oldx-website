@@ -111,7 +111,7 @@ class Relay:
     def guard(self):
         need(self.now()<self.scope['end'] and not (self.s.out/'STOP').exists(),'RELAY_STOP')
         row=self.owner.cost()
-        self.api['a']['c']['cost'](row)
+        self.api['a']['c']['cost'](row,repair_packet=self.scope['repairPacket'])
         need(0<Decimal(str(row['relayGrossAndRemainingUSD']))<=Decimal(self.p['capUSD']),'RELAY_COST')
 
     def optional(self,url):

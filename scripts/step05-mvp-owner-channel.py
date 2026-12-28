@@ -326,7 +326,7 @@ class OwnerChannel:
 def dispatch(api,session,owner,scope,signed,jobs,register,relay):
     def check():
         require(not (session.out/'STOP').exists(),'STOP')
-        api['a']['c']['cost'](owner.cost())
+        api['a']['c']['cost'](owner.cost(),repair_packet=scope['repairPacket'])
     ch=OwnerChannel(session,scope,signed,check,api['h']['save'])
     index=len(jobs)
     public=ch.open(relay)

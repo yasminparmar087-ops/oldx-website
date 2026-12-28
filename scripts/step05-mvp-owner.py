@@ -603,12 +603,16 @@ class Signers:
             proc.stdout.close()
 
 
-def validated_cost(row):
-    c['cost'](row)
+def gross_field(row):
+    return 'reportedGrossINR' if 'carryForward' in row else 'settledGrossINR'
+
+
+def validated_cost(row,packet=None):
+    c['cost'](row,repair_packet=packet)
     rate=Decimal(str(row['INRperUSD']))
     extra=Decimal(str(row['relayGrossAndRemainingUSD']))
     need(0<extra<=Decimal('0.10') and Decimal(str(row['forecastINR']))>=rate*extra
-         and Decimal(str(row['settledGrossINR']))>=Decimal('277.52'),'COST_SCOPE')
+         and Decimal(str(row[gross_field(row)]))>=Decimal('277.52'),'COST_SCOPE')
     return row
 
 
@@ -687,12 +691,13 @@ class Owner:
         if path.exists():
             update=json.loads(private(path))
             need(update['decision']==self.scope['decisionHash'],'COST_UPDATE')
-            fresh=validated_cost(update['cost'])
-            for k in ('settledGrossINR','standbyAndLagINR','forecastINR','relayGrossAndRemainingUSD'):
+            fresh=validated_cost(update['cost'],self.pin)
+            need(fresh.get('carryForward')==row.get('carryForward'),'CARRY_DRIFT')
+            for k in (gross_field(row),'standbyAndLagINR','forecastINR','relayGrossAndRemainingUSD'):
                 need(Decimal(str(fresh[k]))>=Decimal(str(row[k])),'COST_DECREASE')
             need(fresh['INRperUSD']==row['INRperUSD'],'RATE_DRIFT')
             row=fresh
-        return validated_cost(row)
+        return validated_cost(row,self.pin)
 
     def authorize_repair(self,packet,pin,decision,consent_pin):
         scope=self.scope
@@ -928,8 +933,16 @@ def finish(out,plan):
          row['pending']==0 and instant(journal['utc'])<instant(row['through'])<=now() and
          0<=Decimal(str(row['relayGrossUSD']))<=Decimal('0.10'),'LAGGED_CHARGES')
     report=receipt(row['report'])
-    need(sha(report)!=x['CSV'] and Decimal(str(row['grossINR']))>=Decimal(str(journal['cost']['settledGrossINR'])),
-         'GROSS_REPORT')
+    cost=journal['cost']
+    approved=decision.get('integration',{}).get('cost',{})
+    need(approved.get('carryForward')==cost.get('carryForward'),'CARRY_DRIFT')
+    gross=Decimal(str(row['grossINR']))
+    if 'carryForward' in cost:
+        validated_cost(cost,journal['packet'])
+        prior=Decimal(str(row.get('priorDelayedINR','-1')))
+        need(prior.is_finite() and 0<=prior<=c['CARRY_LIMIT'] and
+             gross>=Decimal('279.97')+prior,'PRIOR_SETTLEMENT')
+    need(sha(report)!=x['CSV'] and gross>=Decimal(str(cost[gross_field(cost)])),'GROSS_REPORT')
     total=Decimal(str(row['grossINR']))/Decimal(str(journal['cost']['INRperUSD']))
     state=read(out/'unlinked.json')
     event=dict(project=state['projectId'],billingEnabled=state['billingEnabled'],
@@ -1054,6 +1067,10 @@ def main():
         prev=journal/'session-7781233562'
         path,=prev.glob('closure-'+h['f']['PIN']+'*.json')
         closure=h['bound'](path,path.stem[8:])
+        if 'carryForward' in inputs['cost']:
+            need(inputs['cost']['carryForward']['admission']==path.stem[8:] and
+                 closure['scope']=='admission only' and closure['hosted']=='NOT_RUN' and
+                 closure['billingOff'] and closure['temporaryDnsRestored'],'CARRY_ADMISSION')
         report=h['bound'](prev/'provider-readback.json',closure['files']['provider-readback.json'])
         subnet=h['bound'](prev/'subnet.json',report['records']['subnet'])['value']
         out=Path(tempfile.mkdtemp(prefix='live-',dir=folder))

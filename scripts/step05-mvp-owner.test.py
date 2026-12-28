@@ -166,12 +166,40 @@ class TestOwner(unittest.TestCase):
             self.assertEqual(o['read'](owner.out/'retirement-hold')['unresolved'],['documents','reader'])
             self.assertFalse((owner.out/'traffic-final').exists())
 
+    def carry_cost(self):
+        return dict(reportedGrossINR='279.97',standbyAndLagINR='279.97',forecastINR='289.22',
+            INRperUSD='80',trialRemainingINR='2000',relayGrossAndRemainingUSD='0.10',
+            settled=False,sameTrial=True,alertsVerified=True,unlinkAuthority=True,
+            carryForward=dict(admission='a'*64,limitINR='279.97'))
+
+    def test_carry_scope_and_limits(self):
+        row=self.carry_cost()
+        scope=o['digest'](['a'*64,'pin'])
+        with patch.dict(o['c']['cost'].__globals__,CARRY_SCOPE=scope):
+            o['validated_cost'](row,'pin')
+            for packet in (None,'other'):
+                with self.assertRaises(ValueError):o['validated_cost'](row,packet)
+            for change in (dict(settled=True),dict(settledGrossINR=300),dict(standbyAndLagINR='279.96'),
+                           dict(forecastINR='400.06'),dict(trialRemainingINR='809.18'),
+                           dict(carryForward=dict(row['carryForward'],limitINR='279.98')),
+                           dict(carryForward=dict(row['carryForward'],admission='b'*64)),
+                           dict(unlinkAuthority=False),dict(sameTrial=False),dict(alertsVerified=False)):
+                with self.subTest(change=change),self.assertRaises(ValueError):
+                    o['validated_cost'](dict(row,**change),'pin')
+
     def test_delayed_settlement(self):
+        self.check_settlement(dict(settledGrossINR='300',INRperUSD='80'))
+
+    def test_carry_final_settlement(self):
+        with patch.dict(o['c']['cost'].__globals__,CARRY_SCOPE=o['digest'](['a'*64,'pin'])):
+            self.check_settlement(self.carry_cost())
+
+    def check_settlement(self,cost):
         with tempfile.TemporaryDirectory() as tmp:
             out=Path(tmp)
             save=o['save']
             plan=dict(target=dict(project=o['P']))
-            pin=save(out/'repair-scope.json',dict(packet='pin'))
+            pin=save(out/'repair-scope.json',dict(packet='pin',integration=dict(cost=cost)))
             save(out/'approval.json',dict(scope=pin,phrase='STEP05 '+pin[:16]))
             save(out/'unlinked.json',dict(projectId=o['P'],billingEnabled=False))
             save(out/'hosted-acceptance',dict(decision=pin))
@@ -179,7 +207,7 @@ class TestOwner(unittest.TestCase):
                                else save(out/name,dict(field=key))) for name in names}
                    for key,names in o['G8_FILES'].items()}
             journal=save(out/'awaiting-charges.json',dict(files=files,decision=pin,packet='pin',operator='operator',
-                account='account',utc='2020-01-01T00:00:00Z',cost=dict(settledGrossINR='300',INRperUSD='80')))
+                account='account',utc='2020-01-01T00:00:00Z',cost=cost))
             original=(out/'awaiting-charges.json').read_bytes()
             incomplete=o['read'](out/'awaiting-charges.json')
             del incomplete['files']['ledger']['probe-09-retired']
@@ -192,6 +220,16 @@ class TestOwner(unittest.TestCase):
                 pending=0,through='2020-01-02T00:00:00Z',grossINR='400',relayGrossUSD='.05',
                 report=dict(path=str(out/'report'),sha256=report)))
             with patch.dict(o['finish'].__globals__,private=Path.read_bytes):
+                if 'carryForward' in cost:
+                    p=out/'charges.json'
+                    row=o['read'](p)
+                    for update in ({},dict(priorDelayedINR='279.98',grossINR='600'),
+                                   dict(priorDelayedINR='121'),dict(priorDelayedINR='0',pending=1),
+                                   dict(priorDelayedINR='0',settled=False),dict(priorDelayedINR='0',grossINR='1201')):
+                        p.write_bytes(o['encode'](dict(row,**update)))
+                        with self.subTest(update=update),self.assertRaises(ValueError):o['finish'](out,plan)
+                        self.assertFalse((out/'settlement.json').exists())
+                    p.write_bytes(o['encode'](dict(row,priorDelayedINR='120.03')))
                 self.assertEqual(o['finish'](out,plan)['finalGrossUSD'],'5')
 
 if __name__=='__main__':unittest.main()

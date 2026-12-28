@@ -108,12 +108,31 @@ def access(target,evidence):
     return json.loads(result.stdout)
 
 
-def cost(row):
-    values=[Decimal(str(row[k])) for k in ('settledGrossINR','standbyAndLagINR','forecastINR','INRperUSD','trialRemainingINR')]
+# SHA256 of the canonical [admission closure digest, repair packet digest].
+# This exception is unavailable to other packets and ordinary admission checks.
+CARRY_SCOPE='918f47dca0e0239d1f00f57dae93683c440134b3a949945fa2dae976cb3b75bf'
+CARRY_LIMIT=Decimal('279.97')
+
+
+def cost(row,*,repair_packet=None):
+    gross_key='settledGrossINR'
+    if 'carryForward' in row:
+        carry=row['carryForward']
+        gate(row.get('settled') is False and 'settledGrossINR' not in row and
+             isinstance(carry,dict) and set(carry)=={'admission','limitINR'} and
+             sha(encode([carry['admission'],repair_packet]))==CARRY_SCOPE and
+             carry['limitINR']==str(CARRY_LIMIT),'CARRY_SCOPE')
+        gross_key='reportedGrossINR'
+    else:
+        gate(row['settled'] is True,'COST_HOLD')
+    values=[Decimal(str(row[k])) for k in (gross_key,'standbyAndLagINR','forecastINR','INRperUSD','trialRemainingINR')]
     gross,lag,forecast,rate,trial=values
     gate(all(v.is_finite() and v>=0 for v in values) and min(rate,forecast)>0
          and gross+lag+forecast<12*rate and trial>=forecast+lag+3*rate
-         and all(row[k] is True for k in ('settled','sameTrial','alertsVerified','unlinkAuthority')),'COST_HOLD')
+         and all(row[k] is True for k in ('sameTrial','alertsVerified','unlinkAuthority')),'COST_HOLD')
+    if 'carryForward' in row:
+        # Reserve the entire approved prior lag inside the existing lag bound.
+        gate(gross>=Decimal('279.97') and lag>=CARRY_LIMIT,'CARRY_RESERVE')
 
 
 def schedule(start):

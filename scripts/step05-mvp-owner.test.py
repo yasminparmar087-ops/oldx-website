@@ -8,6 +8,42 @@ o=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner.py')))
 m=o['m']
 fixture=runpy.run_path(str(Path(__file__).with_name('step05-mvp-candidate-iam.test.py')))['CandidateIamTest']().fixture
 class TestOwner(unittest.TestCase):
+    def test_recovery_billing_read_backoff(self):
+        import json
+        from unittest.mock import MagicMock,call
+        session=object.__new__(o['LiveSession'])
+        session.recovering=True
+        session.api={'decode':json.loads}
+        transport=MagicMock()
+        session.sessions=(transport,)
+        link=o['h']['b']['LINK']
+        def response(status,body,headers=None):
+            context=MagicMock()
+            context.__enter__.return_value=SimpleNamespace(status_code=status,
+                content=json.dumps(body).encode(),headers=headers or {})
+            return context
+        limited=response(429,{'error':{'details':[{'@type':'type.googleapis.com/google.rpc.ErrorInfo',
+            'metadata':{'quota_limit':'read-limit','consumer':'private'}}]}},{'Retry-After':'80'})
+        with tempfile.TemporaryDirectory() as tmp,patch.object(o['time'],'sleep') as sleep:
+            session.out=Path(tmp)
+            session.recover_by=o['now']()+o['dt'].timedelta(minutes=10)
+            transport.get.side_effect=[limited,limited,response(200,dict(billingEnabled=False))]
+            self.assertFalse(session.call(link)['billingEnabled'])
+            self.assertEqual(sleep.call_args_list,[call(80),call(130)])
+            self.assertEqual(o['read'](next(session.out.glob('billing-read-429-*')))['quota'],
+                             dict(quota_limit='read-limit'))
+            transport.get.side_effect=[limited]*3
+            with self.assertRaisesRegex(ValueError,'CONTROL_HTTP_429'):session.call(link)
+            transport.get.side_effect=[limited]
+            session.recover_by=o['now']()+o['dt'].timedelta(seconds=75)
+            with self.assertRaisesRegex(ValueError,'RECOVERY_EXPIRED'):session.call(link)
+            with patch.object(o['h']['Hosted'],'call',side_effect=ValueError('CONTROL_HTTP_429')) as parent:
+                with self.assertRaisesRegex(ValueError,'CONTROL_HTTP_429'):session.call(link,'PUT',{})
+                session.recovering=False
+                with self.assertRaisesRegex(ValueError,'CONTROL_HTTP_429'):session.call(link)
+                self.assertEqual(parent.call_count,2)
+            self.assertEqual(sleep.call_count,4)
+
     def test_hosted_retained_receipts_no_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)

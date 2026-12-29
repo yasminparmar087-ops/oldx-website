@@ -1132,8 +1132,42 @@ def configure(owner,job,off,subnet,work):
 
 class LiveSession(h['Hosted']):
     forward_guard=None
+    recovering=False
+
+    def recovery_billing_state(self,url):
+        # Only the idempotent billing read may back off. Never replay a PUT.
+        for attempt,delay in enumerate((65,130,None)):
+            need(now()+dt.timedelta(seconds=20)<self.recover_by,'RECOVERY_EXPIRED')
+            with self.sessions[0].get(url,allow_redirects=False,timeout=(5,15)) as response:
+                if response.status_code!=429:
+                    need(response.status_code==200,'CONTROL_HTTP_'+str(response.status_code))
+                    return self.api['decode'](response.content)
+                try:
+                    error=json.loads(response.content)['error']
+                    details=next((v for v in error.get('details',[]) if
+                        v.get('@type')=='type.googleapis.com/google.rpc.ErrorInfo'),{})
+                    metadata=details.get('metadata',{})
+                    quota={k:metadata[k] for k in ('service','quota_metric','quota_limit','quota_location',
+                           'quota_unit','quota_limit_value') if isinstance(metadata.get(k),str)}
+                except (ValueError,KeyError,TypeError,AttributeError):
+                    quota={}
+                retry=response.headers.get('Retry-After','')
+            save(self.out/('billing-read-429-'+secrets.token_hex(8)+'.json'),
+                 dict(api='cloudbilling.googleapis.com',method='GetProjectBillingInfo',quota=quota,
+                      attempt=attempt+1,utc=now().isoformat()))
+            need(delay is not None,'CONTROL_HTTP_429')
+            if retry:
+                if re.fullmatch('[0-9]{1,8}',retry):
+                    delay=max(delay,int(retry))
+                else:
+                    from email.utils import parsedate_to_datetime
+                    delay=max(delay,(parsedate_to_datetime(retry)-now()).total_seconds())
+            need(now()+dt.timedelta(seconds=delay+20)<self.recover_by,'RECOVERY_EXPIRED')
+            time.sleep(delay)
 
     def call(self,url,method='GET',body=None):
+        if self.recovering and method=='GET' and url==h['b']['LINK'] and body is None:
+            return self.recovery_billing_state(url)
         if self.forward_guard:self.forward_guard()
         if url.startswith(x['a']['DNS']):
             need(method=='GET','DNS_READ_ONLY')
@@ -1144,6 +1178,7 @@ class LiveSession(h['Hosted']):
 
     def recover(self,scope):
         self.forward_guard=None
+        self.recovering=True
         try:h['f']['restore'](self,self.out/'troubleshooter',scope['recoverBy'])
         finally:super().recover(scope)
 

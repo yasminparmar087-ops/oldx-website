@@ -8,6 +8,34 @@ o=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner.py')))
 m=o['m']
 fixture=runpy.run_path(str(Path(__file__).with_name('step05-mvp-candidate-iam.test.py')))['CandidateIamTest']().fixture
 class TestOwner(unittest.TestCase):
+    def test_rejected_builder_create_requires_confirmed_absence(self):
+        from unittest.mock import Mock
+        for status,after,clear in [(400,ValueError('CONTROL_HTTP_404'),True),
+                                   (400,{'etag':'other'},False),(503,None,False),
+                                   (400,ValueError('CONTROL_HTTP_403'),False)]:
+            with self.subTest(status=status,after=after),tempfile.TemporaryDirectory() as tmp:
+                lease=object.__new__(o['BuilderLease'])
+                lease.out=Path(tmp)
+                lease.uid='test-builder'
+                lease.pending=set()
+                lease.undo=[]
+                lease.until=o['now']()+o['dt'].timedelta(minutes=5)
+                lease.o=SimpleNamespace(guard=Mock(),scope={'buildExpiry':lease.until})
+                lease.identity=Mock()
+                lease.s=Mock()
+                lease.s.call.side_effect=[ValueError('CONTROL_HTTP_404'),after]
+                lease.s.write.side_effect=ValueError('CONTROL_HTTP_'+str(status))
+                with self.assertRaisesRegex(ValueError,'CONTROL_HTTP_'+('403' if '403' in str(after) else str(status))):
+                    lease.role(dict(roleId='Step05SourceGet'))
+                lease.s.write.assert_called_once()
+                self.assertEqual((lease.out/'builder-Step05SourceGet.rejected').exists(),clear)
+                if clear:
+                    lease.close()
+                    lease.identity.assert_called_once_with(True)
+                else:
+                    with self.assertRaisesRegex(ValueError,'BUILDER_RECOVERY'):
+                        lease.close()
+
     def test_expansion_and_drift(self):
         plan,before,defs,start,end=fixture()
         changes=m['compile_changes'](plan,before,defs,start,end)

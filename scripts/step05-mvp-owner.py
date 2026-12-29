@@ -283,7 +283,15 @@ class BuilderLease:
                  sorted(current['includedPermissions'])==sorted(rd['role']['includedPermissions']),'BUILDER_ROLE_PREIMAGE')
             result=self.write(rid,url+':undelete','POST',dict(etag=current['etag']))
         else:
-            result=self.write(rid,IAM+'projects/'+P+'/roles','POST',rd)
+            try:
+                result=self.write(rid,IAM+'projects/'+P+'/roles','POST',rd)
+            except ValueError as exc:
+                # A rejected create has no inverse only after confirmed absence.
+                # Keep ambiguous writes pending and never retry the POST.
+                if str(exc)=='CONTROL_HTTP_400' and rid in self.pending and optional(self.s,url) is None:
+                    save(self.out/('builder-'+rid+'.rejected'),dict(status=400,absent=True,utc=now().isoformat()))
+                    self.pending.remove(rid)
+                raise
         need(result['name']==name and result['etag'] and result['stage']=='GA' and
              sorted(result['includedPermissions'])==sorted(rd['role']['includedPermissions']),'BUILDER_ROLE')
         def remove():

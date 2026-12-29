@@ -278,20 +278,16 @@ class BuilderLease:
         name='projects/'+P+'/roles/'+rid
         url=IAM+name
         current=optional(self.s,url)
-        if current:
-            need(current.get('deleted') and current['etag'] and current['name']==name and
-                 sorted(current['includedPermissions'])==sorted(rd['role']['includedPermissions']),'BUILDER_ROLE_PREIMAGE')
-            result=self.write(rid,url+':undelete','POST',dict(etag=current['etag']))
-        else:
-            try:
-                result=self.write(rid,IAM+'projects/'+P+'/roles','POST',rd)
-            except ValueError as exc:
-                # A rejected create has no inverse only after confirmed absence.
-                # Keep ambiguous writes pending and never retry the POST.
-                if str(exc)=='CONTROL_HTTP_400' and rid in self.pending and optional(self.s,url) is None:
-                    save(self.out/('builder-'+rid+'.rejected'),dict(status=400,absent=True,utc=now().isoformat()))
-                    self.pending.remove(rid)
-                raise
+        need(current is None,'BUILDER_ROLE_PREIMAGE')
+        try:
+            result=self.write(rid,IAM+'projects/'+P+'/roles','POST',rd)
+        except ValueError as exc:
+            # A rejected create has no inverse only after confirmed absence.
+            # Keep ambiguous writes pending and never retry the POST.
+            if str(exc)=='CONTROL_HTTP_400' and rid in self.pending and optional(self.s,url) is None:
+                save(self.out/('builder-'+rid+'.rejected'),dict(status=400,absent=True,utc=now().isoformat()))
+                self.pending.remove(rid)
+            raise
         need(result['name']==name and result['etag'] and result['stage']=='GA' and
              sorted(result['includedPermissions'])==sorted(rd['role']['includedPermissions']),'BUILDER_ROLE')
         def remove():
@@ -421,7 +417,16 @@ def builder_spec(scope,packet,original):
     for row in rows:row['addOnly']['condition']['expression']=expr
     src=packet['build']['source']['storageSource']
     rows[0]['addOnly']['condition']['expression']+=' && resource.name == "projects/_/buckets/'+src['bucket']+'/objects/'+src['object']+'"'
-    return dict(roles=[original['setup'][i]['body'] for i in (3,4,5)],bindings=[r['addOnly'] for r in rows],
+    # Deleted IDs can remain reserved after GET returns 404. Bind fresh IDs
+    # into the private proposal once, before consent, never during dispatch.
+    roles=[copy.deepcopy(original['setup'][i]['body']) for i in (3,4,5)]
+    suffix='_'+secrets.token_hex(10)
+    for role,row in zip(roles,rows,strict=True):
+        binding=row['addOnly']
+        need(binding['role']=='projects/'+P+'/roles/'+role['roleId'],'BUILDER_ROLE_REFERENCE')
+        role['roleId']+=suffix
+        binding['role']+=suffix
+    return dict(roles=roles,bindings=[r['addOnly'] for r in rows],
                 builder=packet['build']['serviceAccount'],source=src,images=packet['build']['images'],
                 cleanup=['cancel owned unfinished build','disable retained UID','restore ETags','retire roles','remove generation'])
 

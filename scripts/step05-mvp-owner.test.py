@@ -8,6 +8,33 @@ o=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner.py')))
 m=o['m']
 fixture=runpy.run_path(str(Path(__file__).with_name('step05-mvp-candidate-iam.test.py')))['CandidateIamTest']().fixture
 class TestOwner(unittest.TestCase):
+    def test_builder_proposal_uses_fresh_paired_ids_only(self):
+        names=['Step05SourceGet','Step05ImageIO','Step05BuildLog']
+        original=dict(setup=[None]*3+[dict(body=dict(roleId=n,role=dict(title=n))) for n in names])
+        rows=[dict(addOnly=dict(role='projects/'+o['P']+'/roles/'+n,condition=dict(title=n))) for n in names]
+        packet=dict(build=dict(source=dict(storageSource=dict(bucket='b',object='o')),images=[],serviceAccount='sa'))
+        start=o['now']().replace(microsecond=0)
+        scope=dict(start=start,buildExpiry=start+o['dt'].timedelta(minutes=105))
+        with patch.dict(o['builder_spec'].__globals__,module=lambda name:dict(lease_rows=lambda doc:copy.deepcopy(rows))):
+            spec=o['builder_spec'](scope,packet,original)
+            other=o['builder_spec'](scope,packet,original)
+        for i,name in enumerate(names):
+            role=spec['roles'][i]
+            self.assertRegex(role['roleId'],'^'+name+'_[a-f0-9]{20}$')
+            self.assertNotEqual(role['roleId'],other['roles'][i]['roleId'])
+            self.assertEqual(spec['bindings'][i]['role'],'projects/'+o['P']+'/roles/'+role['roleId'])
+            self.assertEqual(original['setup'][i+3]['body'],dict(roleId=name,role=role['role']))
+
+    def test_builder_refuses_occupied_or_deleted_id(self):
+        from unittest.mock import Mock
+        lease=object.__new__(o['BuilderLease'])
+        lease.s=Mock()
+        for deleted in (True,False):
+            lease.s.call.return_value=dict(deleted=deleted)
+            with self.assertRaisesRegex(ValueError,'BUILDER_ROLE_PREIMAGE'):
+                lease.role(dict(roleId='Step05SourceGet_test'))
+        lease.s.write.assert_not_called()
+
     def test_rejected_builder_create_requires_confirmed_absence(self):
         from unittest.mock import Mock
         for status,after,clear in [(400,ValueError('CONTROL_HTTP_404'),True),

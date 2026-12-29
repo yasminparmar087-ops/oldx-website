@@ -73,7 +73,15 @@ class TestOwner(unittest.TestCase):
                     owner='owner',packet='packet',decision='ACCEPT',executionAllowed=False,
                     until=until.isoformat(),security='security'))
             until=o['now']()+o['dt'].timedelta(hours=4)
-            with patch.dict(gate.__globals__,HOSTED_G2_PIN=bind(until)):
+            g2=bind(until)
+            failed=root/'live-stopped'
+            failed.mkdir()
+            put('hosted.claim',dict(prior=g2,journal=str(failed)))
+            put('live-stopped/unlinked.json',dict(projectId=o['P'],billingEnabled=False))
+            put('live-stopped/dns-restored.json',dict(state='DISABLED'))
+            recovered=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                                  for f in [root/'hosted.claim',*failed.iterdir()]})
+            with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)
@@ -88,7 +96,9 @@ class TestOwner(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError,'G2_HOLD'):gate(root)
                 (prior/'source.absent').write_bytes(b'{}')
                 with self.assertRaisesRegex(ValueError,'HOSTED_EVIDENCE_DRIFT'):gate(root)
-                put('hosted.claim',{})
+                put('live-stopped/candidate.claim',{})
+                with self.assertRaisesRegex(ValueError,'HOSTED_RECOVERY_DRIFT'):gate(root)
+                put('final-hosted.claim',{})
                 with self.assertRaisesRegex(ValueError,'HOSTED_HOLD'):gate(root)
 
     def test_replacement_one_use_and_cost(self):

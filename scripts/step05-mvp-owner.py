@@ -660,10 +660,27 @@ def replacement_inputs(folder):
 
 
 HOSTED_G2_PIN='a1e690af4b0692acc9ac1745fa84368469c26257097d355358a089663fa9109c'
+RECOVERED_HOSTED='d3abc727e05d8b83d79aaf64773bd2091e723aa7934693920eaa43aa689e5141'
+
+
+def recovered_hosted(folder):
+    claim=folder/'hosted.claim'
+    previous=json.loads(private(claim))
+    journal=Path(previous['journal'])
+    need(journal.parent==folder and journal.resolve()==journal and journal.name.startswith('live-')
+         and previous['prior']==HOSTED_G2_PIN and not (folder/'final-hosted.claim').exists(),
+         'CONSUMED_NO_REPLAY')
+    files=[claim,*journal.rglob('*')]
+    need(not any(f.is_symlink() for f in files) and
+         digest({str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()})==RECOVERED_HOSTED
+         and h['b']['off'](read(journal/'unlinked.json')) and read(journal/'dns-restored.json')['state']=='DISABLED'
+         and not (journal/'candidate.claim').exists(),'HOSTED_RECOVERY_DRIFT')
+    return RECOVERED_HOSTED
 
 
 def hosted_inputs(folder):
-    need(HOSTED_G2_PIN and not (folder/'hosted.claim').exists(),'HOSTED_HOLD')
+    need(not (folder/'final-hosted.claim').exists(),'HOSTED_HOLD')
+    previous=recovered_hosted(folder)
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -681,7 +698,7 @@ def hosted_inputs(folder):
     need(evidence['owner']==inputs['operator'] and evidence['decision']=='ACCEPT' and
          evidence['executionAllowed'] is False and set(evidence['images'])==set(ROLES)
          and now()+dt.timedelta(minutes=195)<instant(evidence['until']),'G2_HOLD')
-    return dict(inputs,retainedBuild=dict(receipt=HOSTED_G2_PIN,job=evidence['job'],
+    return dict(inputs,retainedBuild=dict(receipt=HOSTED_G2_PIN,job=evidence['job'],recoveredAttempt=previous,
         proof=evidence['files']['offline-8187806931/proof.json'],
         images=evidence['images'],until=evidence['until'],security=evidence['security'],
         priorRecovery={k:evidence['files'][journal.name+'/'+k] for k in ('source.absent','builder-recovered')}))
@@ -793,8 +810,8 @@ class Owner:
         save(self.out/'approval.json',auth)
         need(digest(execution_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
         hosted='retainedBuild' in self.inputs
-        save(self.folder/('hosted.claim' if hosted else 'replacement.claim'),
-             dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=HOSTED_G2_PIN if hosted else PRIOR_ATTEMPT))
+        save(self.folder/('final-hosted.claim' if hosted else 'replacement.claim'),
+             dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=RECOVERED_HOSTED if hosted else PRIOR_ATTEMPT))
         scope.update(decisionHash=consent_pin,relayHash=digest(decision['resources']))
         self.session.connect()
         self.reader.connect()
@@ -1196,7 +1213,10 @@ def main():
     with ExitStack() as stack:
         lock=stack.enter_context((folder/'owner.lock').open('a'))
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        claim=folder/'hosted.claim'
+        claim=folder/'final-hosted.claim'
+        if not claim.exists() and (folder/'hosted.claim').exists() and (
+                Path(read(folder/'hosted.claim')['journal'])/'awaiting-charges.json').exists():
+            claim=folder/'hosted.claim'
         if not claim.exists() and (folder/'build.claim').exists() and (
                 Path(read(folder/'build.claim')['journal'])/'awaiting-charges.json').exists():
             claim=folder/'build.claim'

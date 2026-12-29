@@ -1507,8 +1507,10 @@ def live_batch(session,observer,owner,folder,pin,*,proposal=None):
     bind=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner-channel.py')))['bound_channel']
     channel_pin=bind(scope,packet,pin)
     a['c']['cost'](scope['cost'],repair_packet=pin)
-    session.stop=scope['end']
-    session.recover_by=scope['recoverBy']
+    # Admission reads the secret preimages through the independent observer.
+    # Its deadline must be installed before Owner.admit calls empty_mounts.
+    session.stop=observer.stop=scope['end']
+    session.recover_by=observer.recover_by=scope['recoverBy']
     prepare_repair_billing(session,scope,owner)
     handoff=False
     try:

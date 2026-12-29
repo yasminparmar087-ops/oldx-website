@@ -8,6 +8,36 @@ o=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner.py')))
 m=o['m']
 fixture=runpy.run_path(str(Path(__file__).with_name('step05-mvp-candidate-iam.test.py')))['CandidateIamTest']().fixture
 class TestOwner(unittest.TestCase):
+    def test_replacement_one_use_and_cost(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            journal=folder/'live-prior'
+            journal.mkdir()
+            def put(path,data):
+                path.write_text(json.dumps(data))
+                path.chmod(0o600)
+            inputs=dict(account='test',packet='p',cost=self.carry_cost())
+            put(folder/'owner.json',inputs)
+            claim=folder/'owner.claim'
+            put(claim,dict(journal=str(journal)))
+            put(journal/'repair-scope.json',dict(integration=dict(inputs=o['digest'](inputs),cost=inputs['cost'])))
+            put(journal/'unlinked.json',dict(billingEnabled=False))
+            pin=o['digest']({str(f.relative_to(folder)):o['sha'](f.read_bytes()) for f in [claim,*journal.iterdir()]})
+            fn=o['replacement_inputs']
+            with patch.dict(fn.__globals__,PRIOR_ATTEMPT=pin),patch.dict(
+                    o['c']['cost'].__globals__,CARRY_SCOPE=o['digest'](['a'*64,'p'])):
+                result=fn(folder)
+                self.assertEqual(result['cost'],inputs['cost'])
+                self.assertTrue(result['replacement']['settlementPending'])
+                put(folder/'owner.json',dict(inputs,cost=dict(inputs['cost'],standbyAndLagINR='0')))
+                with self.assertRaisesRegex(ValueError,'INPUT_DRIFT'):fn(folder)
+                put(folder/'owner.json',inputs)
+                put(journal/'new.intent',{})
+                with self.assertRaisesRegex(ValueError,'PRIOR_ATTEMPT_DRIFT'):fn(folder)
+                put(folder/'replacement.claim',{})
+                with self.assertRaisesRegex(ValueError,'CONSUMED_NO_REPLAY'):fn(folder)
+
     def test_builder_proposal_uses_fresh_paired_ids_only(self):
         names=['Step05SourceGet','Step05ImageIO','Step05BuildLog']
         original=dict(setup=[None]*3+[dict(body=dict(roleId=n,role=dict(title=n))) for n in names])

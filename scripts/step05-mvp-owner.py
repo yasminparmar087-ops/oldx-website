@@ -629,6 +629,36 @@ def validated_cost(row,packet=None):
     return row
 
 
+PRIOR_ATTEMPT='3e7e6609e1feba0aec2c89992eccf369aa4a6b75adc2b27c5c4db6ced1402717'
+
+
+def prior_attempt(folder):
+    claim=folder/'owner.claim'
+    record=json.loads(private(claim))
+    journal=Path(record['journal'])
+    need(journal.parent==folder and journal.resolve()==journal and journal.name.startswith('live-')
+         and not (folder/'build.claim').exists() and not (folder/'replacement.claim').exists(),
+         'CONSUMED_NO_REPLAY')
+    files=[claim,*journal.rglob('*')]
+    need(not any(f.is_symlink() for f in files) and
+         digest({str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()})==PRIOR_ATTEMPT,
+         'PRIOR_ATTEMPT_DRIFT')
+    return journal
+
+
+def replacement_inputs(folder):
+    journal=prior_attempt(folder)
+    inputs=json.loads(private(folder/'owner.json'))
+    prior=read(journal/'repair-scope.json')
+    need(prior['integration']['inputs']==digest(inputs),'INPUT_DRIFT')
+    cost=validated_cost(inputs['cost'],inputs['packet'])
+    need(cost==prior['integration']['cost'] and 'carryForward' in cost,'REPLACEMENT_COST')
+    # One combined allowance. The original admission lag stays fully reserved.
+    return dict(inputs,replacement=dict(prior=PRIOR_ATTEMPT,
+        forecastScope='Dec 29 stopped attempt including delayed charges plus replacement and recovery',
+        settlementPending=True))
+
+
 def receipt(ref):
     raw=private(Path(ref['path']))
     need(sha(raw)==ref['sha256'],'EVIDENCE_DRIFT')
@@ -717,12 +747,17 @@ class Owner:
         need(self.packet==packet and pin==self.pin and digest(decision)==consent_pin and
              decision['integration']==scope['integration'],'SCOPE_DRIFT')
         self.guard(scope['start']+dt.timedelta(minutes=10))
-        need(digest(json.loads(private(self.folder/'owner.json')))==decision['integration']['inputs'],'INPUT_DRIFT')
+        need(digest(replacement_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
         print('One staging batch. Monitor gross and create STOP in',self.out,'on drift. Product/Production OFF.')
+        print('Confirm only if the retained trial and rate remain conservative and the combined INR',
+              scope['cost']['forecastINR'],'covers the stopped Dec 29 attempt including delayed charges,',
+              'this replacement and recovery. The earlier admission reserve remains separate.',
+              'Confirm availability through recovery. If uncertain press Enter for HOLD.',flush=True)
         auth=x['approve'](self.out,'STEP05',decision,scope['start']+dt.timedelta(minutes=10))
         need(auth['scope']==consent_pin,'OWNER_AUTHORITY')
         save(self.out/'approval.json',auth)
-        save(self.folder/'owner.claim',dict(packet=pin,decision=consent_pin,journal=str(self.out)))
+        need(digest(replacement_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
+        save(self.folder/'replacement.claim',dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT))
         scope.update(decisionHash=consent_pin,relayHash=digest(decision['resources']))
         self.session.connect()
         self.reader.connect()
@@ -1013,7 +1048,7 @@ def configure(owner,job,off,subnet,work):
                  for entry in d['acceptedFindings'].values()),'FINDING_DISPOSITION')
     docs=Documents(s,owner.reader,scope)
     scope['integration']=dict(inputs=digest(d),operator=s.operator,account=s.account,runner=sha(Path(__file__).read_bytes()),
-        builder=scope['builder'],cost=scope['cost'],dns=scope['temporaryDNS'],link=scope['link'],unlink=scope['unlink'],
+        builder=scope['builder'],cost=scope['cost'],replacement=d['replacement'],dns=scope['temporaryDNS'],link=scope['link'],unlink=scope['unlink'],
         policyTroubleshooter='enable only if disabled and restore without dependent disable',
         controls=d['review'],signerPins=owner.signers.pins,isolatedWorkers=['controller','observation','lifecycle'],
         iam=packet['grants'],roles=packet['roleDefinitions'],baseline=packet['baseline'],
@@ -1065,10 +1100,7 @@ def main():
             finish(out,dict(target=dict(project=P)))
             print('G8 evidence reconciled. Review required. Product and Production OFF.')
             return
-        need(not (folder/'owner.claim').exists(),'CONSUMED_NO_REPLAY')
-        path=folder/'owner.json'
-        need(path.is_file(),'PRIVATE_OWNER_EVIDENCE_REQUIRED')
-        inputs=json.loads(private(path))
+        inputs=replacement_inputs(folder)
         need(subprocess.check_output(['node','-v'],timeout=10).strip()==b'v24.22.3','NODE_VERSION')
         journal,job,plan,operator,request,_,op=x['prior'](home)
         trial,_=h['retained'](journal,op)

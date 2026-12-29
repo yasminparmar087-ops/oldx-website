@@ -1478,7 +1478,8 @@ def live_batch(session,observer,owner,folder,pin,*,proposal=None):
     release=json.loads(path.read_bytes())
     gate(digest(release)==packet['release'] and h['sha']((folder/'source.tgz').read_bytes())==packet['archive'],
          'RELEASE_DRIFT')
-    gate(not (folder/'build.claim').exists() and packet['operator']==session.operator
+    retained=proposal.get('retainedBuild') if proposal else None
+    gate((folder/'build.claim').exists()==(retained is not None) and packet['operator']==session.operator
          and packet['account']==session.account and packet['targetSha256']==digest(session.plan['target'])
          and packet['revision']=='09bb0f9fb857fdc5fc10cceb86e6a14578968db0','REPAIR_DRIFT')
     verify_host=runpy.run_path(str(Path(__file__).with_name('step05-mvp-build.py')))['verify_host']
@@ -1511,14 +1512,19 @@ def live_batch(session,observer,owner,folder,pin,*,proposal=None):
     prepare_repair_billing(session,scope,owner)
     handoff=False
     try:
-        with owner.builder_lease(session,packet,scope):
-            build=submit_repair(session,folder,pin,release,scope['start'],scope['buildExpiry'],owner.cost)
-            def check():
-                gate(now()<scope['buildExpiry'] and not (session.out/'STOP').exists(),'BUILD_WINDOW')
-                a['c']['cost'](owner.cost(),repair_packet=pin)
-            collect_repair_evidence(session,release,build,base,check)
-        proof=verify_host(session.out,repair_pin=pin)
-        gate(proof['job']==build['id'] and proof['packet']==pin,'G2_BINDING')
+        if retained is None:
+            with owner.builder_lease(session,packet,scope):
+                build=submit_repair(session,folder,pin,release,scope['start'],scope['buildExpiry'],owner.cost)
+                def check():
+                    gate(now()<scope['buildExpiry'] and not (session.out/'STOP').exists(),'BUILD_WINDOW')
+                    a['c']['cost'](owner.cost(),repair_packet=pin)
+                collect_repair_evidence(session,release,build,base,check)
+            proof=verify_host(session.out,repair_pin=pin)
+            gate(proof['job']==build['id'] and proof['packet']==pin,'G2_BINDING')
+        else:
+            gate(scope['integration']['retainedBuild']==retained and scope['builder'] is None,'REUSE_SCOPE')
+            proof=owner.retained_proof(retained)
+            gate(proof['packet']==pin and proof['job']==retained['job'],'G2_BINDING')
         images=repair_images(session.plan,release,proof['subjects'])
         gate(owner.accept_changed_images(proof,images) is True,'G2_SECURITY_HOLD')
         h['save'](session.out/'repair-accepted',dict(packet=pin,images=images,job=proof['job']))

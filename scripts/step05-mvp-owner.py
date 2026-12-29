@@ -659,6 +659,38 @@ def replacement_inputs(folder):
         settlementPending=True))
 
 
+HOSTED_G2_PIN='a1e690af4b0692acc9ac1745fa84368469c26257097d355358a089663fa9109c'
+
+
+def hosted_inputs(folder):
+    need(HOSTED_G2_PIN and not (folder/'hosted.claim').exists(),'HOSTED_HOLD')
+    root=folder/'offline-8187806931'
+    evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
+    for name,pin in evidence['files'].items():
+        path=folder/name
+        need(path.is_relative_to(folder) and sha(private(path))==pin,'HOSTED_EVIDENCE_DRIFT')
+    inputs=json.loads(private(folder/'owner.json'))
+    claim=read(folder/'build.claim')
+    journal=Path(claim['journal'])
+    need(journal.parent==folder and journal.resolve()==journal and
+         claim['packet']==inputs['packet']==evidence['packet'] and
+         read(folder/'replacement.claim')['journal']==str(journal) and
+         read(journal/'builder-recovered')['disabled']==inputs['builderUid'] and
+         read(journal/'source.absent')['generation']==read(journal/'source.response')['generation'] and
+         h['b']['off'](read(root/'remaining-188'/'unlinked.json')),'BUILD_RECOVERY')
+    need(evidence['owner']==inputs['operator'] and evidence['decision']=='ACCEPT' and
+         evidence['executionAllowed'] is False and set(evidence['images'])==set(ROLES)
+         and now()+dt.timedelta(minutes=195)<instant(evidence['until']),'G2_HOLD')
+    return dict(inputs,retainedBuild=dict(receipt=HOSTED_G2_PIN,job=evidence['job'],
+        proof=evidence['files']['offline-8187806931/proof.json'],
+        images=evidence['images'],until=evidence['until'],security=evidence['security'],
+        priorRecovery={k:evidence['files'][journal.name+'/'+k] for k in ('source.absent','builder-recovered')}))
+
+
+def execution_inputs(folder):
+    return hosted_inputs(folder) if (folder/'build.claim').exists() else replacement_inputs(folder)
+
+
 def receipt(ref):
     raw=private(Path(ref['path']))
     need(sha(raw)==ref['sha256'],'EVIDENCE_DRIFT')
@@ -747,17 +779,22 @@ class Owner:
         need(self.packet==packet and pin==self.pin and digest(decision)==consent_pin and
              decision['integration']==scope['integration'],'SCOPE_DRIFT')
         self.guard(scope['start']+dt.timedelta(minutes=10))
-        need(digest(replacement_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
+        need(digest(execution_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
         print('One staging batch. Monitor gross and create STOP in',self.out,'on drift. Product/Production OFF.')
+        if 'retainedBuild' in self.inputs:
+            print('One no-build rehearsal. Setup 75 minutes, hosted 20, recovery 100.',
+                  'USD 12 stop, USD 3 recovery reserve, USD 15 ceiling. Verify unlink and settle delayed charges.')
         print('Confirm only if the retained trial and rate remain conservative and the combined INR',
-              scope['cost']['forecastINR'],'covers the stopped Dec 29 attempt including delayed charges,',
-              'this replacement and recovery. The earlier admission reserve remains separate.',
+              scope['cost']['forecastINR'],'covers all Dec 29 activity including delayed charges,',
+              'this window and recovery. The earlier admission reserve remains separate.',
               'Confirm availability through recovery. If uncertain press Enter for HOLD.',flush=True)
         auth=x['approve'](self.out,'STEP05',decision,scope['start']+dt.timedelta(minutes=10))
         need(auth['scope']==consent_pin,'OWNER_AUTHORITY')
         save(self.out/'approval.json',auth)
-        need(digest(replacement_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
-        save(self.folder/'replacement.claim',dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT))
+        need(digest(execution_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
+        hosted='retainedBuild' in self.inputs
+        save(self.folder/('hosted.claim' if hosted else 'replacement.claim'),
+             dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=HOSTED_G2_PIN if hosted else PRIOR_ATTEMPT))
         scope.update(decisionHash=consent_pin,relayHash=digest(decision['resources']))
         self.session.connect()
         self.reader.connect()
@@ -812,8 +849,24 @@ class Owner:
             self.lease.close()
         session.forward_guard=lambda:self.guard(scope['end'])
 
+    def retained_proof(self,retained):
+        need(retained==self.inputs['retainedBuild'] and retained['receipt']==HOSTED_G2_PIN
+             and self.scope['recoverBy']<instant(retained['until']),'G2_REUSE')
+        journal=Path(read(self.folder/'build.claim')['journal'])
+        # Preserve original timestamps and explicitly attribute these G8 receipts to the prior build.
+        for name,pin in retained['priorRecovery'].items():
+            need(save(self.out/name,h['bound'](journal/name,pin))==pin,'RECOVERY_DRIFT')
+        proof=h['bound'](self.folder/'offline-8187806931'/'proof.json',retained['proof'])
+        need(proof['executionAllowed'] is False and proof['job']==read(journal/'builder-settled')['id'],'BUILD_DRIFT')
+        return proof
+
     def accept_changed_images(self,proof,images):
-        self.security=security_scan(self,images)
+        if 'retainedBuild' in self.inputs:
+            retained=self.inputs['retainedBuild']
+            need(images==retained['images'] and self.scope['recoverBy']<instant(retained['until']),'G2_IMAGES')
+            self.security=retained['security']
+        else:
+            self.security=security_scan(self,images)
         self.scope.update(images=images,verifiedSubjects=proof['subjects'])
         return True
 
@@ -1017,15 +1070,28 @@ def configure(owner,job,off,subnet,work):
     original=h['bound'](job/'packet.json',hold['packet'])
     owner.report=h['bound'](job.parent/'g2-review-4pd8kp07.json',g['REPORT'])
     db=d['database']
-    owner.tools=RepairTools(work,owner.report,Path(db['path']),db['sha256'])
+    reuse=d.get('retainedBuild')
+    if reuse:
+        import pwd
+        from types import SimpleNamespace
+        user=pwd.getpwnam('bajuto-dev')
+        owner.tools=SimpleNamespace(until=instant(reuse['until']),cmd=['/usr/bin/unshare','--net','--',
+            '/usr/bin/setpriv','--reuid='+str(user.pw_uid),'--regid='+str(user.pw_gid),
+            '--clear-groups','--no-new-privs','--'])
+        need(m['repair_images'](s.plan,release,h['bound'](folder/'offline-8187806931'/'proof.json',reuse['proof'])['subjects'])
+             ==reuse['images'],'G2_IMAGES')
+    else:
+        owner.tools=RepairTools(work,owner.report,Path(db['path']),db['sha256'])
     start=now().replace(microsecond=0)
     at=lambda n:start+dt.timedelta(minutes=n)
     target=s.plan['target']
     run=target['run']
     photo=sha(encode([run,packet['archive']]))[:32]
-    owner.review=reviewed(d,s.plan,s.operator,at(300))
-    need(d['operator']==s.operator and d['account']==s.account and owner.tools.until>at(200) and
-         instant(d['validThrough'])>=at(300) and receipt(d['billing']) and receipt(d['alerts']) and
+    dispatch=75 if reuse else 180
+    recovery=at(dispatch+120)
+    owner.review=reviewed(d,s.plan,s.operator,recovery)
+    need(d['operator']==s.operator and d['account']==s.account and owner.tools.until>at(dispatch+20) and
+         instant(d['validThrough'])>=recovery and receipt(d['billing']) and receipt(d['alerts']) and
          receipt(d['recovery']) and receipt(d['retainedSecurity']) and
          re.fullmatch('[1-9][0-9]{20}',d['builderUid']) and type(d['temporaryDNS']) is bool,'OWNER_EVIDENCE')
     pem=receipt(d['kmsPublic'])
@@ -1035,20 +1101,20 @@ def configure(owner,job,off,subnet,work):
     owner.signers.start(owner.tools)
     signing=dict(sourceRevision=release['routeBaseRevision'],repairRevision=REV,managedPhotoId=photo,
                  publicKeys=dict(owner.signers.keys,kms=pem.decode()),signerPins=owner.signers.pins)
-    scope=owner.scope=dict(start=start,buildExpiry=at(105),dispatch=at(180),end=at(200),recoverBy=at(300),
+    scope=owner.scope=dict(start=start,buildExpiry=at(70 if reuse else 105),dispatch=at(dispatch),end=at(dispatch+20),recoverBy=recovery,
         repairPacket=owner.pin,packet=digest(s.plan),target=target,operator=s.operator,account=s.account,project=P,
         limits=packet['limits'],run=run,relayImage=d['relayImage'],subnetCIDR=subnet['ipCidrRange'],
         cost=owner.cost(),channel=dict(signer=vm['PUB'],bodies=bodies(run,photo)),moderator=d['moderator'],
         temporaryDNS=d['temporaryDNS'],link=dict(billingAccountName=s.account),unlink=dict(billingAccountName=''),
         baselines=off['services'],repairRelease=release,signing=signing,roleSupport=owner.review['roleSupport'])
-    scope['builder']=builder_spec(scope,packet,original)
+    scope['builder']=None if reuse else builder_spec(scope,packet,original)
     need(all(re.fullmatch('[a-f0-9]{64}',k) for k in d['acceptedFindings'])
          and all(entry['decision']=='ACCEPT' and entry['owner']==s.operator and entry['mitigation'] and
                  instant(entry['until'])>=scope['end'] and set(entry['roles'])<=set(m['REPAIR_ROLES'])
                  for entry in d['acceptedFindings'].values()),'FINDING_DISPOSITION')
     docs=Documents(s,owner.reader,scope)
     scope['integration']=dict(inputs=digest(d),operator=s.operator,account=s.account,runner=sha(Path(__file__).read_bytes()),
-        builder=scope['builder'],cost=scope['cost'],replacement=d['replacement'],dns=scope['temporaryDNS'],link=scope['link'],unlink=scope['unlink'],
+        builder=scope['builder'],cost=scope['cost'],dns=scope['temporaryDNS'],link=scope['link'],unlink=scope['unlink'],
         policyTroubleshooter='enable only if disabled and restore without dependent disable',
         controls=d['review'],signerPins=owner.signers.pins,isolatedWorkers=['controller','observation','lifecycle'],
         iam=packet['grants'],roles=packet['roleDefinitions'],baseline=packet['baseline'],
@@ -1057,6 +1123,10 @@ def configure(owner,job,off,subnet,work):
         seed=docs.records,cleanupPrefix=docs.prefix,permanentLedgerReadOnly=docs.ledger,
         testJob=ROOT+'jobs/step05-probe-'+run,users=['synthetic-c2-'+run+'-'+k for k in ('seller','buyer')],
         recovery=d['recovery'],limits=packet['limits'],product=False,production=False)
+    if reuse:
+        scope['retainedBuild']=scope['integration']['retainedBuild']=reuse
+    else:
+        scope['integration']['replacement']=d['replacement']
     return scope
 
 
@@ -1091,7 +1161,10 @@ def main():
     with ExitStack() as stack:
         lock=stack.enter_context((folder/'owner.lock').open('a'))
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        claim=folder/'build.claim'
+        claim=folder/'hosted.claim'
+        if not claim.exists() and (folder/'build.claim').exists() and (
+                Path(read(folder/'build.claim')['journal'])/'awaiting-charges.json').exists():
+            claim=folder/'build.claim'
         if claim.exists():
             record=read(claim)
             out=Path(record['journal'])
@@ -1100,7 +1173,7 @@ def main():
             finish(out,dict(target=dict(project=P)))
             print('G8 evidence reconciled. Review required. Product and Production OFF.')
             return
-        inputs=replacement_inputs(folder)
+        inputs=execution_inputs(folder)
         need(subprocess.check_output(['node','-v'],timeout=10).strip()==b'v24.22.3','NODE_VERSION')
         journal,job,plan,operator,request,_,op=x['prior'](home)
         trial,_=h['retained'](journal,op)

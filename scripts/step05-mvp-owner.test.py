@@ -8,6 +8,53 @@ o=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner.py')))
 m=o['m']
 fixture=runpy.run_path(str(Path(__file__).with_name('step05-mvp-candidate-iam.test.py')))['CandidateIamTest']().fixture
 class TestOwner(unittest.TestCase):
+    def test_hosted_retained_receipts_no_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            prior=root/'live-old'
+            current=root/'live-new'
+            private=root/'offline-8187806931'
+            coverage=private/'coverage-8188982896'
+            for path in (prior,current,coverage,private/'remaining-188'):
+                path.mkdir(parents=True)
+            files={}
+            def put(name,data):
+                files[name]=o['save'](root/name,data)
+                (root/name).chmod(0o600)
+            put('owner.json',dict(builderUid='u',operator='owner',packet='packet'))
+            for name in ('build.claim','replacement.claim'):
+                put(name,dict(journal=str(prior),packet='packet'))
+            put('live-old/builder-recovered',dict(disabled='u'))
+            put('live-old/builder-settled',dict(id='job'))
+            for name in ('source.response','source.absent'):
+                put('live-old/'+name,dict(generation='1'))
+            put('offline-8187806931/remaining-188/unlinked.json',dict(projectId=o['P'],billingEnabled=False))
+            put('offline-8187806931/proof.json',dict(job='job',subjects={},executionAllowed=False))
+            images={role:role for role in o['ROLES']}
+            gate=o['hosted_inputs']
+            def bind(until):
+                return o['save'](coverage/'hosted-g2.json',dict(files=files,images=images,job='job',
+                    owner='owner',packet='packet',decision='ACCEPT',executionAllowed=False,
+                    until=until.isoformat(),security='security'))
+            until=o['now']()+o['dt'].timedelta(hours=4)
+            with patch.dict(gate.__globals__,HOSTED_G2_PIN=bind(until)):
+                owner=object.__new__(o['Owner'])
+                owner.folder,owner.out=root,current
+                owner.inputs=o['execution_inputs'](root)
+                owner.scope=dict(recoverBy=until-o['dt'].timedelta(minutes=1))
+                proof=owner.retained_proof(owner.inputs['retainedBuild'])
+                self.assertTrue(owner.accept_changed_images(proof,images))
+                self.assertEqual(owner.security,'security')
+                self.assertFalse((current/'submit.intent').exists())
+                with self.assertRaisesRegex(ValueError,'G2_IMAGES'):
+                    owner.accept_changed_images(proof,dict(images,reader='other'))
+                with patch.dict(gate.__globals__,now=lambda:until-o['dt'].timedelta(minutes=195)):
+                    with self.assertRaisesRegex(ValueError,'G2_HOLD'):gate(root)
+                (prior/'source.absent').write_bytes(b'{}')
+                with self.assertRaisesRegex(ValueError,'HOSTED_EVIDENCE_DRIFT'):gate(root)
+                put('hosted.claim',{})
+                with self.assertRaisesRegex(ValueError,'HOSTED_HOLD'):gate(root)
+
     def test_replacement_one_use_and_cost(self):
         import json
         with tempfile.TemporaryDirectory() as tmp:

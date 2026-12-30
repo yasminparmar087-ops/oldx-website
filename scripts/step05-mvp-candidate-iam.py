@@ -96,8 +96,8 @@ def endpoint(resource):
 def role_requirements(*,original_packet=False):
     # A preexisting role with exactly these permissions may be reused.
     # Custom-role availability and support require current provider verification.
-    # The retained build packet predates the deletion of the first seven IDs.
-    prefix='Step05Pilot' if original_packet else 'Step05PilotR2'
+    # The retained build packet predates both sets of deleted role IDs.
+    prefix='Step05Pilot' if original_packet else 'Step05PilotR3'
     return {kind:dict(suggestedRole=('roles/run.servicesInvoker' if kind=='Invoke'
                                     else PROJECT+'/roles/'+prefix+kind),
                        permissions=sorted(perms)) for kind,perms in ROLES.items()}
@@ -1318,9 +1318,13 @@ def retire_objects(session,observer,objects,until):
                 gate(now()+timedelta(seconds=40)<until and storage_state(observer,resource)==created,'OBJECT_DRIFT')
                 h['save'](intent,request)
                 # Storage deletion returns an empty 204. Never retry a missing response.
-                with session.sessions[0].request('DELETE',request['url'],allow_redirects=False,timeout=(5,15)) as r:
-                    gate(r.status_code==204,'OBJECT_DELETE_UNKNOWN')
-                h['save'](session.out/(label+'.response'),dict(status=204))
+                try:
+                    with session.sessions[0].request('DELETE',request['url'],allow_redirects=False,timeout=(5,15)) as r:
+                        gate(r.status_code==204,'OBJECT_DELETE_UNKNOWN')
+                except Exception as exc:
+                    if type(exc).__name__ not in ('ReadTimeout','TimeoutError'):raise
+                    # Fall through to the generation and replacement checks below.
+                else:h['save'](session.out/(label+'.response'),dict(status=204))
             else:
                 gate(json.loads(intent.read_bytes())==request,'OBJECT_DELETE_DRIFT')
             try:
@@ -1686,6 +1690,7 @@ def candidate_batch(session,observer,owner,*,linked=None):
 def recover_candidates(session,observer,owner,scope,linked,relay,jobs,pending,channel,
                        baselines,objects,changes):
     if linked is not None:session.forward_guard=None
+    session.stop=observer.stop=scope['recoverBy']
     # Settle failed/pending jobs and unknown writes before dependent cleanup.
     relay_hold=False
     if relay:

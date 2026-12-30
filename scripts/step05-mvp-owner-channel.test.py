@@ -95,6 +95,7 @@ class ChannelTests(unittest.TestCase):
         obj.current=lambda:None
         obj.tokens={}
         obj.users={}
+        obj.end=200
         class Config:
             status_code=200
             def __enter__(self):return self
@@ -115,12 +116,82 @@ class ChannelTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,patch('time.time',return_value=12):
             obj.session=SimpleNamespace(out=Path(tmp))
             obj.save=lambda p,data:p.write_text(json.dumps(data))
-            with patch('time.time',side_effect=[12,12,12,13]):
+            with patch('time.time',side_effect=[12]*6+[13]):
                 obj.sessions()
             self.assertEqual(set(obj.tokens),{'seller','buyer','revoked'})
             self.assertEqual(len(saved),2)
             obj.retire()
             self.assertFalse(saved or obj.tokens)
             self.assertFalse(any('fake-session' in p.read_text() for p in Path(tmp).iterdir()))
+
+    def test_auth_timeout_readback(self):
+        from unittest.mock import MagicMock
+        obj=m['OwnerChannel'].__new__(m['OwnerChannel'])
+        obj.end=200
+        obj.recover=500
+        obj.current=lambda:None
+        obj.auth=MagicMock()
+        obj.plain=MagicMock()
+        obj.save=lambda p,data:p.write_text(json.dumps(data))
+        def response(**data):
+            r=MagicMock(status_code=200)
+            r.__enter__.return_value=r
+            r.json.return_value=data
+            return r
+        with tempfile.TemporaryDirectory() as tmp,patch('time.time',return_value=12),patch('time.sleep'):
+            obj.session=SimpleNamespace(out=Path(tmp))
+            user=dict(localId='u',validSince='12',createdAt='10000')
+            obj.auth.post.side_effect=[TimeoutError(),TimeoutError(),response(users=[user])]
+            self.assertEqual(obj.revoke('u'),12)
+            self.assertEqual([v.args[0].split(':')[-1] for v in obj.auth.post.call_args_list],
+                             ['update','lookup','lookup'])
+            fetch=MagicMock(side_effect=[TimeoutError(),'certificate'])
+            self.assertEqual(obj.certificate_request(fetch)('https://example.invalid/certs'),'certificate')
+            obj.plain.post.side_effect=TimeoutError()
+            with self.assertRaises(TimeoutError):
+                obj.post(m['AUTH']+'accounts:signInWithCustomToken?key=PRIVATE',dict(token='PRIVATE'),public=True)
+            obj.plain.post.assert_called_once()
+            obj.users={'seller':'u'}
+            obj.tokens={}
+            obj.save(obj.session.out/'seller.create.intent',dict(uid='u'))
+            obj.save(obj.session.out/'seller.created',dict(uid='u',createdAt='10000'))
+            obj.end=10
+            obj.auth.post.side_effect=[response(users=[user]),response(),response(users=[user]),
+                                       TimeoutError(),response(users=[])]
+            obj.retire()
+            self.assertTrue((obj.session.out/'seller.absent').exists())
+            self.assertFalse(any('PRIVATE' in p.read_text() for p in Path(tmp).iterdir()))
+
+    def test_auth_create_timeout(self):
+        from unittest.mock import MagicMock
+        obj=m['OwnerChannel'].__new__(m['OwnerChannel'])
+        obj.target=dict(run='r'+'a'*24)
+        obj.life={k+'Uid':'synthetic-c2-'+obj.target['run']+'-'+k for k in ('buyer','seller')}
+        obj.users={};obj.tokens={};obj.end=200
+        obj.current=lambda:None
+        obj.save=lambda p,data:p.write_text(json.dumps(data))
+        obj.auth=MagicMock()
+        reply=MagicMock(status_code=200)
+        reply.__enter__.return_value=reply
+        reply.json.return_value=dict(client=dict(apiKey='x'*32),signIn={})
+        obj.auth.get.side_effect=[TimeoutError(),reply]
+        created={}
+        def post(url,body,recovery=False):
+            if url.endswith(':lookup'):
+                uid=body['localId'][0]
+                return dict(users=[created[uid]] if uid in created else [])
+            self.assertTrue(url.endswith(':signUp'))
+            uid=body['localId']
+            self.assertNotIn(uid,created)
+            created[uid]=dict(localId=uid,createdAt='12000',validSince='1')
+            raise TimeoutError()
+        obj.post=post
+        obj.issue=MagicMock(side_effect=TimeoutError())
+        with tempfile.TemporaryDirectory() as tmp,patch('time.time',return_value=12),patch('time.sleep'):
+            obj.session=SimpleNamespace(out=Path(tmp))
+            with self.assertRaises(TimeoutError):obj.sessions()
+            self.assertEqual(obj.auth.get.call_count,2)
+            self.assertEqual(len(list(Path(tmp).glob('*.created'))),2)
+            obj.issue.assert_called_once()
 
 if __name__=='__main__':unittest.main()

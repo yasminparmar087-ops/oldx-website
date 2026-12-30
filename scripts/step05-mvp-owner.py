@@ -194,7 +194,7 @@ def retry_delay(header,minimum):
     return max(minimum,(parsedate_to_datetime(header)-now()).total_seconds())
 
 
-def bounded_read(send,out,label,until,guard=None):
+def bounded_read(send,out,label,until,guard=None,endpoint=None):
     # Only for read-only operations, including troubleshoot and getIamPolicy.
     for attempt in range(3):
         if guard:guard()
@@ -203,7 +203,8 @@ def bounded_read(send,out,label,until,guard=None):
             response=send()
         except Exception as exc:
             if type(exc).__name__ not in ('ReadTimeout','TimeoutError'):raise
-            save(out/(label+'-timeout-'+secrets.token_hex(6)),dict(attempt=attempt+1,utc=now().isoformat()))
+            save(out/(label+'-timeout-'+secrets.token_hex(6)),dict(attempt=attempt+1,utc=now().isoformat(),
+                 endpoint=endpoint,error=type(exc).__name__))
             if attempt==2:raise
             delay=(5,15)[attempt]
         else:
@@ -229,7 +230,7 @@ def effective_checks(reader,plan,phase,out,until):
         def send():
             context['request']=dict(receiveTime=vm['stamp'](now().replace(microsecond=0)))
             return reader.quota.post(url,json=query,timeout=(5,15),allow_redirects=False)
-        with bounded_read(send,out,'effective-'+phase+'-'+str(index),until) as response:
+        with bounded_read(send,out,'effective-'+phase+'-'+str(index),until,endpoint='POST '+url) as response:
             if response.status_code!=200:
                 status=reason=None
                 try:
@@ -1110,6 +1111,7 @@ class Owner:
 
     def settle(self,session,jobs):
         self.session.forward_guard=None
+        session.stop=self.reader.stop=self.scope['recoverBy']
         self.signers.close()
         if (self.out/'submit.intent').exists():
             need((self.out/'builder-settled').exists(),'BUILD_PENDING')
@@ -1122,7 +1124,6 @@ class Owner:
             save(self.out/'settled-ledger',observed)
         save(self.out/'signers-retired',dict(processes={role:p.returncode for role,p in self.signers.workers.items()},
                                             pins=self.signers.pins))
-        session.stop=self.reader.stop=self.scope['recoverBy']
 
     def retire_candidates_and_data(self,session):
         # Independent inverses can proceed once Jobs have settled and all tags are removed.
@@ -1275,6 +1276,19 @@ class LiveSession(h['Hosted']):
     forward_guard=None
     recovering=False
 
+    def service_read(self,send,url,deadline):
+        return bounded_read(send,self.out,'service-read',deadline,self.forward_guard,'GET '+url)
+
+    def change_dns(self,enable):
+        try:return super().change_dns(enable)
+        except Exception as exc:
+            if type(exc).__name__ not in ('ReadTimeout','TimeoutError'):raise
+            label='dns-'+('enable' if enable else 'disable')
+            need((self.out/(label+'.intent')).exists(),'DNS_INTENT')
+            state=self.state()
+            need(state==('ENABLED' if enable else 'DISABLED'),'DNS_OUTCOME_UNKNOWN')
+            save(self.out/(label+'.verified'),dict(reconciled=True,state=state))
+
     @staticmethod
     def confirmed_off(state):
         return h['b']['off'](state) and state.get('billingEnabled') is False
@@ -1408,24 +1422,26 @@ class LiveSession(h['Hosted']):
         if self.forward_guard:self.forward_guard()
         if method=='PUT' and url.startswith('https://storage.googleapis.com/storage/v1/b/') and url.endswith('/iam'):
             return self.storage_policy(url,body)
-        if ((method=='GET' and (url.startswith(IAM) or 'getIamPolicy' in url or '/iam?' in url))
-                or (method=='POST' and url.endswith(':getIamPolicy'))):
-            send=lambda:self.sessions[0].request(method,url,json=body,timeout=(5,15),allow_redirects=False)
-            with bounded_read(send,self.out,'iam-read',self.stop,self.forward_guard) as response:
+        dns=url.startswith(x['a']['DNS'])
+        if dns:need(method=='GET','DNS_READ_ONLY')
+        if method=='GET' or (method=='POST' and url.endswith((':getIamPolicy',':testIamPermissions',
+                                                              ':batchGet',':runQuery','/entries:list'))):
+            # Retain the transport selected by Command.call, including the
+            # explicit user project for DNS, Service Usage and Budgets.
+            transport=self.quota if dns or url.startswith((h['b']['SERVICE'],h['b']['BUDGET'])) else self.sessions[0]
+            send=lambda:transport.request(method,url,json=body,timeout=(5,15),allow_redirects=False)
+            with bounded_read(send,self.out,'provider-read',self.stop,self.forward_guard,
+                              method+' '+url.split('?')[0]) as response:
                 if response.status_code!=200 and response.status_code!=404:
-                    g['save'](self.out/('iam-error-'+secrets.token_hex(6)+'.raw'),response.content)
+                    g['save'](self.out/('provider-error-'+secrets.token_hex(6)+'.raw'),response.content)
                 need(response.status_code==200,'CONTROL_HTTP_'+str(response.status_code))
                 return self.api['decode'](response.content)
-        if url.startswith(x['a']['DNS']):
-            need(method=='GET','DNS_READ_ONLY')
-            with self.quota.get(url,allow_redirects=False,timeout=(5,15)) as result:
-                need(result.status_code==200,'DNS_HTTP')
-                return result.json()
         return super().call(url,method,body)
 
     def recover(self,scope):
         self.forward_guard=None
         self.recovering=True
+        self.stop=scope['recoverBy']
         try:h['f']['restore'](self,self.out/'troubleshooter',scope['recoverBy'])
         finally:
             if ((self.out/'link.intent').exists() and not (self.out/'link.response').exists()

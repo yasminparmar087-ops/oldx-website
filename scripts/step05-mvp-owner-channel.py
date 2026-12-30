@@ -16,6 +16,14 @@ def require(ok,label):
     if not ok: raise ValueError(label)
 
 
+def read_timeout(exc):
+    # google-auth wraps requests timeouts when fetching verification keys.
+    while exc is not None:
+        if type(exc).__name__ in ('ReadTimeout','TimeoutError'):return True
+        exc=exc.__cause__
+    return False
+
+
 def raw(obj):
     return json.dumps(obj,separators=(',',':'),sort_keys=True).encode()
 
@@ -153,11 +161,34 @@ class OwnerChannel:
         self.check()
         require(self.life['startsAtMs']<=time.time()*1000<self.life['expiresAtMs'],'CHANNEL_TIMEOUT')
 
+    def exchange(self,operation,send,*,read=False,recovery=False):
+        # Only operation names are safe here. URLs can contain Firebase keys.
+        deadline=self.recover if recovery else self.end
+        for attempt in range(3):
+            if not recovery:self.current()
+            require(time.time()+17<deadline,'RECOVERY_EXPIRED' if recovery else 'CHANNEL_TIMEOUT')
+            try:return send()
+            except Exception as exc:
+                if not read_timeout(exc):raise
+                self.save(self.session.out/('timeout-'+secrets.token_hex(6)),
+                          dict(operation=operation,attempt=attempt+1,recovery=recovery))
+                if not read or attempt==2:raise
+                delay=(2,5)[attempt]
+                require(time.time()+delay+17<deadline,'CHANNEL_TIMEOUT')
+                time.sleep(delay)
+
+    def certificate_request(self,request):
+        def fetch(url,method='GET',**kwargs):
+            require(method=='GET','CERTIFICATE_METHOD')
+            kwargs['timeout']=(5,12)
+            return self.exchange('verification-keys',lambda:request(url=url,method=method,**kwargs),read=True)
+        return fetch
+
     def post(self,url,body,*,public=False,recovery=False):
-        if recovery: require(time.time()<self.recover,'RECOVERY_EXPIRED')
-        else: self.current()
-        # Never pass Auth material through the persistent operation journal.
-        with (self.plain if public else self.auth).post(url,json=body,allow_redirects=False,timeout=(5,12)) as r:
+        operation=url.split('?')[0].rsplit(':',1)[-1]
+        send=lambda:(self.plain if public else self.auth).post(url,json=body,allow_redirects=False,timeout=(5,12))
+        with self.exchange(operation,send,read=url in (ADMIN+'lookup','https://firestore.googleapis.com/v1/'+DB+':batchGet'),
+                           recovery=recovery) as r:
             require(r.status_code==200,'OWNER_HTTP')
             return r.json()
 
@@ -168,7 +199,9 @@ class OwnerChannel:
 
     def revoke(self,uid,recovery=False):
         cutoff=int(time.time())
-        self.post(ADMIN+'update',dict(localId=uid,validSince=str(cutoff)),recovery=recovery)
+        try:self.post(ADMIN+'update',dict(localId=uid,validSince=str(cutoff)),recovery=recovery)
+        except Exception as exc:
+            if not read_timeout(exc):raise
         require(int(self.lookup(uid,recovery)['validSince'])>=cutoff,'REVOCATION')
         return cutoff
 
@@ -185,15 +218,16 @@ class OwnerChannel:
         custom=message+'.'+b64(base64.b64decode(sig['signedBlob'],validate=True))
         token=self.post(AUTH+'accounts:signInWithCustomToken?key='+key,
                         dict(token=custom,returnSecureToken=True),public=True)['idToken']
-        claims=verify_firebase_token(token,Request(session=self.plain),audience=P)
+        claims=verify_firebase_token(token,self.certificate_request(Request(session=self.plain)),audience=P)
         require(claims['iss']=='https://securetoken.google.com/'+P and claims['sub']==uid and
                 claims['exp']>self.end and claims['firebase']['sign_in_provider']=='custom','SESSION_DRIFT')
         return token,claims['auth_time']
 
     def sessions(self):
         self.current()
-        with self.auth.get('https://identitytoolkit.googleapis.com/admin/v2/projects/'+P+'/config',
-                           timeout=(5,12),allow_redirects=False) as r:
+        send=lambda:self.auth.get('https://identitytoolkit.googleapis.com/admin/v2/projects/'+P+'/config',
+                                  timeout=(5,12),allow_redirects=False)
+        with self.exchange('auth-config',send,read=True) as r:
             require(r.status_code==200,'AUTH_CONFIG')
             config=r.json()
         key=config['client']['apiKey']
@@ -203,11 +237,19 @@ class OwnerChannel:
         for role in ('seller','buyer'):
             uid='synthetic-c2-'+self.target['run']+'-'+role
             require(self.life[role+'Uid']==uid and not self.lookup(uid),'USER_COLLISION')
-            self.save(self.session.out/(role+'.create.intent'),dict(uid=uid))
-            result=self.post(AUTH+'accounts:signUp',dict(targetProjectId=P,localId=uid))
-            require(result['localId']==uid,'CREATE_ID')
+            started=int(time.time()*1000)
+            self.save(self.session.out/(role+'.create.intent'),dict(uid=uid,started=started))
+            row=None
+            try:
+                result=self.post(AUTH+'accounts:signUp',dict(targetProjectId=P,localId=uid))
+                require(result['localId']==uid,'CREATE_ID')
+            except Exception as exc:
+                if not read_timeout(exc):raise
+                row=self.lookup(uid)
+                require(row and started<=int(row['createdAt'])<=int(time.time()*1000)
+                        and not any(row.get(k) for k in ('email','phoneNumber','providerUserInfo')),'CREATE_UNKNOWN')
             self.users[role]=uid
-            row=self.lookup(uid)
+            if row is None:row=self.lookup(uid)
             self.save(self.session.out/(role+'.created'),dict(uid=uid,createdAt=row['createdAt']))
         uid=self.users['seller']
         self.tokens['revoked'],old=self.issue(uid,key)
@@ -235,7 +277,9 @@ class OwnerChannel:
                 require(prior==dict(uid=uid,createdAt=self.lookup(uid,True)['createdAt']),'USER_OWNERSHIP')
                 self.revoke(uid,True)
                 self.save(self.session.out/(role+'.delete.intent'),dict(uid=uid))
-                self.post(ADMIN+'delete',dict(localId=uid),recovery=True)
+                try:self.post(ADMIN+'delete',dict(localId=uid),recovery=True)
+                except Exception as exc:
+                    if not read_timeout(exc):raise
                 require(self.lookup(uid,True) is None,'USER_REMAINS')
                 self.save(self.session.out/(role+'.absent'),dict(uid=uid,absent=True))
             except Exception:
@@ -257,7 +301,7 @@ class OwnerChannel:
         from google.oauth2.id_token import verify_oauth2_token
         from google.auth.transport.requests import Request
         require(hello['execution']==execution,'EXECUTION_DRIFT')
-        claims=verify_oauth2_token(hello['assertion'],Request(session=self.plain),audience=audience)
+        claims=verify_oauth2_token(hello['assertion'],self.certificate_request(Request(session=self.plain)),audience=audience)
         require(claims['sub']==self.target['uids']['client'] and claims['email_verified'] is True and
                 claims['email']=='oldx-step05-v2-client@'+P+'.iam.gserviceaccount.com' and
                 abs(time.time()-claims['iat'])<90,'CLIENT_IDENTITY')

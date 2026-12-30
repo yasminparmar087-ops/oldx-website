@@ -8,6 +8,101 @@ o=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner.py')))
 m=o['m']
 fixture=runpy.run_path(str(Path(__file__).with_name('step05-mvp-candidate-iam.test.py')))['CandidateIamTest']().fixture
 class TestOwner(unittest.TestCase):
+    def test_no_build_read_timeouts(self):
+        import json
+        from unittest.mock import MagicMock
+        s=object.__new__(o['LiveSession'])
+        s.api={'decode':json.loads}
+        sdk=s.quota=MagicMock()
+        auth=MagicMock()
+        s.sessions=(auth,)
+        s.stop=o['now']()+o['dt'].timedelta(minutes=5)
+        def response(status=200):
+            obj=MagicMock(status_code=status,content=b'{}')
+            obj.__enter__.return_value=obj
+            return obj
+        plan,*_=fixture()
+        resource=next(k for p,k,v in m['probe_cases'](plan['target'],'publisher','fixture-create'))
+        with tempfile.TemporaryDirectory() as tmp,patch.object(o['time'],'sleep'):
+            s.out=Path(tmp)
+            auth.request.side_effect=[TimeoutError(),response(404)]
+            self.assertTrue(m['storage_state'](s,resource)['absent'])
+            self.assertEqual(auth.request.call_count,2)
+            self.assertIn('/o/',o['read'](next(s.out.glob('provider-read-timeout-*')))['endpoint'])
+            sdk.request.side_effect=[TimeoutError(),response()]
+            s.call(o['x']['a']['DNS']+'policies')
+            self.assertEqual(sdk.request.call_count,2)
+            sdk.request.side_effect=[TimeoutError(),response()]
+            o['h']['f']['call'](s,s.out,'test-service',o['h']['f']['SERVICE'],deadline=s.stop)
+            self.assertEqual(sdk.request.call_count,4)
+            auth.request.side_effect=TimeoutError()
+            auth.reset_mock()
+            with self.assertRaises(TimeoutError):s.call('https://example.invalid/commit','POST',{})
+            auth.request.assert_called_once()
+
+    def test_cleanup_iam_deadline(self):
+        import json
+        from unittest.mock import MagicMock,Mock
+        session=object.__new__(o['LiveSession'])
+        observer=object.__new__(o['LiveSession'])
+        session.stop=observer.stop=o['now']()-o['dt'].timedelta(seconds=1)
+        end=o['now']()+o['dt'].timedelta(minutes=3)
+        relay=Mock()
+        def close():
+            for client in (session,observer):
+                self.assertEqual(client.stop,end)
+                client.call(o['IAM']+'roles/test')
+            raise ValueError('checked')
+        relay.close.side_effect=close
+        with tempfile.TemporaryDirectory() as tmp,patch.object(o['time'],'sleep'):
+            for client in (session,observer):
+                client.out=Path(tmp)
+                client.api={'decode':json.loads}
+                client.sessions=(MagicMock(),)
+                reply=MagicMock(status_code=200,content=b'{}')
+                reply.__enter__.return_value=reply
+                client.sessions[0].request.side_effect=[TimeoutError(),reply]
+            fn=m['recover_candidates']
+            with patch.dict(fn.__globals__,settle_probes=Mock(side_effect=ValueError('END_TEST'))):
+                with self.assertRaisesRegex(ValueError,'END_TEST'):
+                    fn(session,observer,None,dict(recoverBy=end),True,relay,[],None,None,{}, {},{})
+            for client in (session,observer):self.assertEqual(client.sessions[0].request.call_count,2)
+
+    def test_service_disable_timeout(self):
+        from unittest.mock import MagicMock
+        import json
+        s=object.__new__(o['LiveSession'])
+        s.quota=MagicMock()
+        api=o['h']['f']
+        def state(name):
+            reply=MagicMock(status_code=200)
+            reply.__enter__.return_value=reply
+            reply.content=json.dumps(dict(name=api['NAME'],state=name)).encode()
+            return reply
+        with tempfile.TemporaryDirectory() as tmp,patch.object(o['time'],'sleep'):
+            s.out=Path(tmp)
+            for k,v in [('enable.intent',{}),('enable.json',dict(status=200)),('enable.verified',{})]:
+                o['save'](s.out/k,v)
+            s.quota.request.side_effect=[TimeoutError(),state('ENABLED'),TimeoutError(),state('DISABLED')]
+            api['restore'](s,s.out,o['now']()+o['dt'].timedelta(minutes=4))
+            self.assertEqual([v.args[0] for v in s.quota.request.call_args_list],['GET','GET','POST','GET'])
+            self.assertTrue(o['read'](s.out/'disable.verified')['reconciled'])
+
+    def test_dns_disable_timeout(self):
+        from unittest.mock import MagicMock
+        s=object.__new__(o['LiveSession'])
+        with tempfile.TemporaryDirectory() as tmp:
+            s.out=Path(tmp)
+            def write(label,*args):
+                o['save'](s.out/(label+'.intent'),{})
+                raise TimeoutError()
+            s.write=MagicMock(side_effect=write)
+            s.state=MagicMock(return_value='DISABLED')
+            s.change_dns(False)
+            s.write.assert_called_once()
+            s.state.assert_called_once()
+            self.assertTrue(o['read'](s.out/'dns-disable.verified')['reconciled'])
+
     def test_recovery_billing_read_backoff(self):
         import json
         from unittest.mock import MagicMock,call

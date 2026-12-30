@@ -26,7 +26,10 @@ def call(session,out,label,url,method='GET',body=None,deadline=None):
     gate(now()+timedelta(seconds=22)<deadline,'TIME_LIMIT')
     if method!='GET':
         save(out/(label+'.intent'),dict(url=url,method=method,body=body,utc=now().isoformat()))
-    with session.quota.request(method,url,json=body,timeout=(5,15),allow_redirects=False) as r:
+    send=lambda:session.quota.request(method,url,json=body,timeout=(5,15),allow_redirects=False)
+    request=(session.service_read(send,url,deadline) if method=='GET' and hasattr(session,'service_read')
+             else send())
+    with request as r:
         raw=r.content
         gate(len(raw)<=16*1024**2,'RESPONSE_SIZE')
         try:
@@ -81,9 +84,16 @@ def restore(session,out,deadline):
         save(out/'enable.verified',op)
     gate(state(session,out,'before-disable',deadline)=='ENABLED','API_DRIFT')
     gate(not (out/'disable.intent').exists(),'DISABLE_OUTCOME_UNCERTAIN')
-    row=call(session,out,'disable',SERVICE+':disable','POST',
-             {'disableDependentServices':False},deadline)
-    op=operation(session,out,'disable',row,deadline)
+    try:
+        row=call(session,out,'disable',SERVICE+':disable','POST',
+                 {'disableDependentServices':False},deadline)
+        op=operation(session,out,'disable',row,deadline)
+    except Exception as exc:
+        if type(exc).__name__ not in ('ReadTimeout','TimeoutError'):raise
+        # The disable may have committed. Reconcile once, never resubmit.
+        gate(state(session,out,'restored',deadline)=='DISABLED','DISABLE_OUTCOME_UNCERTAIN')
+        save(out/'disable.verified',dict(reconciled=True,state='DISABLED'))
+        return
     gate(state(session,out,'restored',deadline)=='DISABLED','RESTORE_HOLD')
     save(out/'disable.verified',op)
     print('Policy Troubleshooter API restored DISABLED',flush=True)

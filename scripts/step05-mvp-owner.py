@@ -175,8 +175,14 @@ def queries(plan):
     result=[]
     for uid,permission,resource in plan['rights']:
         service=permission.split('.')[0]
-        result.append(dict(accessTuple=dict(principal=emails[uid],permission=permission,
-            fullResourceName='//'+service+'.googleapis.com/'+resource)))
+        item=dict(principal=emails[uid],permission=permission)
+        if service=='secretmanager':
+            # Match the retained successful G4 Secret calibration.
+            resource=resource.replace('projects/'+P+'/', 'projects/'+N+'/',1)
+            item['conditionContext']=dict(resource=dict(service='secretmanager.googleapis.com',
+                name=resource,type='secretmanager.googleapis.com/Secret'))
+        item['fullResourceName']='//'+service+'.googleapis.com/'+resource
+        result.append(dict(accessTuple=item))
     need(len(result)==26,'ACCESS_COUNT')
     return result
 
@@ -189,9 +195,26 @@ def effective_checks(reader,plan,phase,out,until):
     for index,query in enumerate(queries(plan)):
         if query['accessTuple']['permission'].startswith('storage.'):continue
         need(now()+dt.timedelta(seconds=20)<until,'IAM_DEADLINE')
-        query['accessTuple']['conditionContext']=dict(request=dict(receiveTime=vm['stamp'](now().replace(microsecond=0))))
-        with reader.quota.post(TROUBLE,json=query,timeout=(5,15),allow_redirects=False) as response:
-            need(response.status_code==200,'EFFECTIVE_HTTP')
+        context=query['accessTuple'].setdefault('conditionContext',{})
+        url=h['f']['URL'] if 'resource' in context else TROUBLE
+        context['request']=dict(receiveTime=vm['stamp'](now().replace(microsecond=0)))
+        with reader.quota.post(url,json=query,timeout=(5,15),allow_redirects=False) as response:
+            if response.status_code!=200:
+                status=reason=None
+                try:
+                    error=response.json()['error']
+                    status=error.get('status')
+                    reason=next((v.get('reason') for v in error.get('details',[])
+                        if v.get('@type')=='type.googleapis.com/google.rpc.ErrorInfo'),None)
+                except (ValueError,KeyError,TypeError,AttributeError):
+                    pass
+                def label(value):
+                    return value if isinstance(value,str) and re.fullmatch('[A-Z][A-Z0-9_]{0,79}',value) else None
+                retry=response.headers.get('Retry-After','')
+                save(out/('effective-'+phase+'-'+str(index)+'-error.json'),
+                     dict(url=url,query=query,status=response.status_code,error=label(status),
+                          reason=label(reason),retryAfter=retry if re.fullmatch('[0-9]{1,8}',retry) else None))
+                need(False,'EFFECTIVE_HTTP_'+str(response.status_code))
             body=response.json()
         state=h['f']['conclusive'](query,dict(status=200,body=body))
         save(out/('effective-'+phase+'-'+str(index)),dict(query=query,body=body))

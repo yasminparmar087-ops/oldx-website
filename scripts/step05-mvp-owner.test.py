@@ -201,6 +201,17 @@ class TestOwner(unittest.TestCase):
         quota=MagicMock()
         state='CAN_ACCESS'
         def post(url,json,**options):
+            item=json['accessTuple']
+            context=item['conditionContext']
+            self.assertIn('receiveTime',context['request'])
+            if item['permission']=='secretmanager.versions.access':
+                self.assertIn('/v3beta/',url)
+                name=context['resource']['name']
+                self.assertTrue(name.startswith('projects/'+o['N']+'/secrets/'))
+                self.assertEqual(item['fullResourceName'],'//secretmanager.googleapis.com/'+name)
+                self.assertEqual(context['resource']['type'],'secretmanager.googleapis.com/Secret')
+            else:
+                self.assertEqual(url,o['TROUBLE'])
             response=MagicMock()
             response.__enter__.return_value=response
             response.status_code=200
@@ -212,6 +223,25 @@ class TestOwner(unittest.TestCase):
             self.assertEqual(len(o['effective_checks'](SimpleNamespace(quota=quota),plan,'readback',*args)),19)
             with self.assertRaisesRegex(ValueError,'EFFECTIVE_REVOKED_HOLD'):
                 o['effective_checks'](SimpleNamespace(quota=quota),plan,'revoked',*args)
+
+    def test_effective_error_receipt(self):
+        from unittest.mock import MagicMock
+        plan,*_=fixture()
+        reader=MagicMock()
+        response=reader.quota.post.return_value.__enter__.return_value
+        response.status_code=400
+        response.headers={'Retry-After':'12'}
+        response.json.return_value=dict(error=dict(status='INVALID_ARGUMENT',message='omit me',
+            details=[{'@type':'type.googleapis.com/google.rpc.ErrorInfo','reason':'INVALID_RESOURCE'}]))
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError,'EFFECTIVE_HTTP_400'):
+                o['effective_checks'](reader,plan,'projected',Path(tmp),o['now']()+o['dt'].timedelta(minutes=2))
+            reader.quota.post.assert_called_once()
+            path,=Path(tmp).glob('*-error.json')
+            row=o['read'](path)
+            self.assertEqual((row['status'],row['error'],row['reason'],row['retryAfter']),
+                (400,'INVALID_ARGUMENT','INVALID_RESOURCE','12'))
+            self.assertNotIn('omit me',path.read_text())
 
     def test_worker_separation(self):
         from cryptography.hazmat.primitives import serialization,hashes

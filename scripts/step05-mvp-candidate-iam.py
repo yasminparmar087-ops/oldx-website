@@ -1185,7 +1185,7 @@ def retire_roles(session,until):
     return unresolved
 
 
-def prepare_billing(session,scope,*,verify_linked=None):
+def prepare_billing(session,scope,*,verify_linked=None,claim=None):
     # Reuse the original alert and recipients. Only the exact, newly approved
     # link may be made. No API activation or OFF deployment is implied.
     b=h['b']
@@ -1198,6 +1198,7 @@ def prepare_billing(session,scope,*,verify_linked=None):
          acct.get('currencyCode','INR')=='INR' and b['off'](session.call(b['LINK'])),'TRIAL_DRIFT')
     session.precheck_recipients()
     gate(b['off'](session.call(b['LINK'])) and now()+timedelta(seconds=60)<scope['dispatch'],'LINK_DRIFT')
+    if claim is not None:claim()
     session.write('link',b['LINK'],'PUT',scope['link'])
     h['save'](session.out/'link.verified',session.wait_link(True))
     session.budget_read()
@@ -1212,7 +1213,7 @@ def prepare_repair_billing(session,scope,owner):
     # No builder or work exists yet. A failed policy read must still unlink
     # even if retiring the local signers fails. Keep later settlement gates intact.
     try:
-        prepare_billing(session,scope,verify_linked=owner.verify_linked_policies)
+        prepare_billing(session,scope,verify_linked=owner.verify_linked_policies,claim=owner.claim_after_billing_reads)
     except BaseException:
         try:owner.settle(session,[])
         finally:session.recover(scope)

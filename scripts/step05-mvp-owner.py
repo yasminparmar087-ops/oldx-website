@@ -858,9 +858,7 @@ class Owner:
         need(auth['scope']==consent_pin,'OWNER_AUTHORITY')
         save(self.out/'approval.json',auth)
         need(digest(execution_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
-        hosted='retainedBuild' in self.inputs
-        save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),
-             dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=RECOVERED_QUOTA if hosted else PRIOR_ATTEMPT))
+        self.pending_claim=(pin,consent_pin,decision['integration']['inputs'])
         self.session.billing_dispatch=scope['dispatch']
         scope.update(decisionHash=consent_pin,relayHash=digest(decision['resources']))
         self.session.connect()
@@ -874,6 +872,19 @@ class Owner:
         self.session.forward_guard=lambda:self.guard(scope['end'])
         need(self.session.state()==('DISABLED' if scope['temporaryDNS'] else 'ENABLED'),'DNS_DRIFT')
         return scope
+
+    def claim_after_billing_reads(self):
+        pin,consent_pin,inputs=self.pending_claim
+        self.guard(self.scope['dispatch']-dt.timedelta(seconds=60))
+        need(digest(execution_inputs(self.folder))==inputs,'INPUT_DRIFT')
+        # Recheck the cached recipient deadline after any quota wait.
+        s=self.session
+        s.recipients(*h['b']['verify_budget'](s.prior_alert,s.alert))
+        save(self.out/'billing-ready.json',dict(utc=now().isoformat(),decision=consent_pin,
+             accountOpen=True,billingEnabled=False))
+        hosted='retainedBuild' in self.inputs
+        save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),
+             dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=RECOVERED_QUOTA if hosted else PRIOR_ATTEMPT))
 
     def verify_linked_policies(self):
         scope=self.scope
@@ -1214,7 +1225,7 @@ class LiveSession(h['Hosted']):
         if write:
             need(body==dict(billingAccountName=self.account if linking else ''),'BILLING_SCOPE')
         for attempt,delay in enumerate((65,None) if write else (65,130,None)):
-            if linking and self.forward_guard:self.forward_guard()
+            if not self.recovering and self.forward_guard:self.forward_guard()
             margin=60 if linking else 20
             need(now()+dt.timedelta(seconds=margin)<deadline,'RECOVERY_EXPIRED')
             transport=self.sessions[0]
@@ -1230,12 +1241,17 @@ class LiveSession(h['Hosted']):
                     metadata=details.get('metadata',{})
                     quota={k:metadata[k] for k in ('service','quota_metric','quota_limit','quota_location',
                            'quota_unit','quota_limit_value') if isinstance(metadata.get(k),str)}
+                    consumer=metadata.get('consumer')
+                    if isinstance(consumer,str) and re.fullmatch(r'projects/[0-9]{1,20}',consumer):
+                        quota['consumer']=consumer
                 except (ValueError,KeyError,TypeError,AttributeError):
                     quota={}
                 retry=response.headers.get('Retry-After','')
             label=('link' if linking else 'unlink') if write else 'read'
+            method='UpdateProjectBillingInfo' if write else ('GetProjectBillingInfo' if url==h['b']['LINK']
+                    else 'GetIamPolicy' if ':getIamPolicy' in url else 'GetBillingAccount')
             save(self.out/('billing-'+label+'-429-'+secrets.token_hex(8)+'.json'),
-                 dict(api='cloudbilling.googleapis.com',method='UpdateProjectBillingInfo' if write else 'GetProjectBillingInfo',
+                 dict(api='cloudbilling.googleapis.com',method=method,recovery=self.recovering,
                       quota=quota,retryAfter=retry[:64],attempt=attempt+1,utc=now().isoformat()))
             if delay is None and write and not linking:
                 state=self.recovery_billing_state(url,deadline)
@@ -1266,8 +1282,11 @@ class LiveSession(h['Hosted']):
         if method=='PUT' and url==h['b']['LINK']:
             need(isinstance(body,dict),'BILLING_SCOPE')
             return self.billing_request(url,body,self.recover_by if self.recovering else self.billing_dispatch)
-        if self.recovering and method=='GET' and url==h['b']['LINK'] and body is None:
-            return self.recovery_billing_state(url)
+        if method=='GET' and body is None and url.startswith(h['b']['BILL']):
+            if self.recovering:
+                return self.recovery_billing_state(url)
+            deadline=self.stop if (self.out/'link.verified').exists() else self.billing_dispatch
+            return self.billing_request(url,None,deadline)
         if self.forward_guard:self.forward_guard()
         if url.startswith(x['a']['DNS']):
             need(method=='GET','DNS_READ_ONLY')

@@ -41,9 +41,22 @@ class TestOwner(unittest.TestCase):
                 session.account='billingAccounts/test'
                 with self.assertRaisesRegex(ValueError,'BILLING_SCOPE'):session.call(link,'PUT',{})
                 session.recovering=False
+                session.billing_dispatch=o['now']()+o['dt'].timedelta(minutes=10)
+                transport.get.side_effect=[limited]*3
                 with self.assertRaisesRegex(ValueError,'CONTROL_HTTP_429'):session.call(link)
-                self.assertEqual(parent.call_count,1)
-            self.assertEqual(sleep.call_count,4)
+                parent.assert_not_called()
+            self.assertEqual(sleep.call_count,6)
+            session.forward_guard=MagicMock()
+            transport.get.side_effect=[response(429,{'error':{'details':[{
+                '@type':'type.googleapis.com/google.rpc.ErrorInfo','metadata':{
+                    'consumer':'projects/123456','quota_limit':'StandardQuotaPerMinutePerProject'}}]}}),
+                response(200,dict(open=True))]
+            self.assertTrue(session.call(o['h']['b']['BILL']+session.account)['open'])
+            self.assertEqual(session.forward_guard.call_count,2)
+            row,=[o['read'](p) for p in session.out.glob('billing-read-429-*')
+                  if o['read'](p)['method']=='GetBillingAccount']
+            self.assertEqual(row['quota']['consumer'],'projects/123456')
+            self.assertFalse(row['recovery'])
 
     def test_billing_put_quota_reconciliation(self):
         import json
@@ -381,7 +394,7 @@ class TestOwner(unittest.TestCase):
 
     def test_linked_check_precedes_dns_and_rolls_back(self):
         from unittest.mock import Mock
-        for failure in (None,'POLICY_DRIFT','READ_DENIED'):
+        for failure in (None,'POLICY_DRIFT','READ_DENIED','CONTROL_HTTP_429'):
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as tmp:
                 calls=[]
                 session,owner=Mock(),Mock()
@@ -390,6 +403,17 @@ class TestOwner(unittest.TestCase):
                     unlink=dict(billingAccountName=''),dispatch=fixture()[-1],recoverBy=fixture()[-1],temporaryDNS=True)
                 session.call.side_effect=[dict(name=session.account,open=True,currencyCode='INR')]+[
                     dict(projectId=m['P'],billingEnabled=False)]*2
+                owner.claim_after_billing_reads.side_effect=lambda:calls.append('claim')
+                if failure=='CONTROL_HTTP_429':
+                    session.call.side_effect=[dict(name=session.account,open=True,currencyCode='INR'),
+                        dict(projectId=m['P'],billingEnabled=False),ValueError(failure)]
+                    with self.assertRaisesRegex(ValueError,failure):
+                        m['prepare_repair_billing'](session,scope,owner)
+                    owner.settle.assert_called_once_with(session,[])
+                    session.recover.assert_called_once_with(scope)
+                    owner.claim_after_billing_reads.assert_not_called()
+                    session.write.assert_not_called()
+                    continue
                 session.write.side_effect=lambda *args:calls.append('link')
                 session.wait_link.return_value=dict(billingEnabled=True,billingAccountName=session.account)
                 session.budget_read.side_effect=lambda:calls.append('budget')
@@ -404,10 +428,10 @@ class TestOwner(unittest.TestCase):
                 if failure:
                     with self.assertRaisesRegex(ValueError,failure):
                         m['prepare_repair_billing'](session,scope,owner)
-                    self.assertEqual(calls,['link','budget','policies','settle','recover'])
+                    self.assertEqual(calls,['claim','link','budget','policies','settle','recover'])
                 else:
                     m['prepare_repair_billing'](session,scope,owner)
-                    self.assertEqual(calls,['link','budget','policies','dns'])
+                    self.assertEqual(calls,['claim','link','budget','policies','dns'])
 
     def test_partial_build_and_recovery_guard(self):
         from unittest.mock import Mock

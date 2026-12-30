@@ -174,6 +174,30 @@ class ProbePreparationTest(CandidateIamTest):
             m['probe_job'](plan,'client','off-health',m['now']()-timedelta(seconds=1))
 
 class ProbeLifecycleTest(CandidateIamTest):
+    def test_pre_run_drift_and_independent_failures(self):
+        import tempfile,json
+        from types import SimpleNamespace
+        from unittest.mock import patch,Mock
+        name=m['JOB_ROOT']+'step05-probe-r'+'a'*24
+        ready=dict(name=name,uid='owned',etag='ready',executionCount=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            session=SimpleNamespace(out=root,call=Mock(),write=Mock())
+            m['h']['save'](root/'probe-00-ready',ready)
+            m['h']['save'](root/'probe-00-create.intent',{})
+            fn=m['settle_probes']
+            with patch.dict(fn.__globals__,job_readback=lambda request,row,*args:row):
+                for change in (dict(etag='different'),dict(executionCount=1),
+                               dict(latestCreatedExecution=dict(name='foreign'))):
+                    session.call.return_value=dict(ready,**change)
+                    with self.assertRaisesRegex(ValueError,'JOB_RECOVERY_DRIFT'):
+                        fn(session,[],dict(name=name),m['now']()+timedelta(minutes=2))
+                    session.write.assert_not_called()
+            for phase,reason in [('execution','JOB_NAME'),('candidate-recovery','JOB_RECOVERY_DRIFT')]:
+                m['record_failure'](session,phase,ValueError(reason))
+            for phase,reason in [('execution','JOB_NAME'),('candidate-recovery','JOB_RECOVERY_DRIFT')]:
+                self.assertEqual(json.loads((root/(phase+'-failure.json')).read_bytes())['reason'],reason)
+
     def test_owned_job_run_reuse_retire(self):
         import tempfile,json
         plan,_,_,start,end=self.fixture()
@@ -211,11 +235,12 @@ class ProbeLifecycleTest(CandidateIamTest):
                         result=copy.deepcopy(self.live)
                     elif method=='POST':
                         ename=name+'/executions/'+name.rsplit('/',1)[1]+'-e'+str(len(self.writes))
-                        result=dict(name=ename,uid='execution-'+str(len(self.writes)),job=name,
+                        result=dict(name=ename,uid='execution-'+str(len(self.writes)),job=name.rsplit('/',1)[1],
                             taskCount=1,parallelism=1,completionTime='settled',succeededCount=1,
                             template=copy.deepcopy(self.live['template']['template']))
+                        result['template'].pop('vpcAccess')
                         self.executions[m['RUN_V2']+ename]=copy.deepcopy(result)
-                        self.live['latestCreatedExecution']=dict(name=ename,completionTime='settled')
+                        self.live['latestCreatedExecution']=dict(name=ename.rsplit('/',1)[1],completionTime='settled')
                         self.live['executionCount']+=1
                     else:
                         result=dict(uid=self.live['uid'],deleteTime='deleted')
@@ -238,7 +263,8 @@ class ProbeLifecycleTest(CandidateIamTest):
                         rows=[dict(role='mediator',http=200,sha256='a'*64,state='OFF',productReady=False)],
                         writeProbesRun=False,journeyRun=False,independentObservationRequired=True)
             entry=dict(resource=dict(type='cloud_run_job',labels=dict(project_id=P,location='asia-south1',
-                          job_name=name.rsplit('/',1)[1])),labels=dict(execution_name=ename,task_index='0',task_attempt='0'),
+                          job_name=name.rsplit('/',1)[1])),labels={'run.googleapis.com/execution_name':ename,
+                          'run.googleapis.com/task_index':'0','run.googleapis.com/task_attempt':'0'},
                        logName='projects/'+P+'/logs/run.googleapis.com%2Fstdout',insertId='mock-log',jsonPayload=output)
             logs=dict(entries=[entry])
             receipt=m['verify_probe_log'](one,logs)
@@ -246,7 +272,7 @@ class ProbeLifecycleTest(CandidateIamTest):
             self.assertFalse(receipt['independentStateVerified'])
             self.assertFalse(receipt['hostedJourneyVerified'])
             bad=copy.deepcopy(logs)
-            bad['entries'][0]['labels']['execution_name']='wrong-execution'
+            bad['entries'][0]['labels']['run.googleapis.com/execution_name']='wrong-execution'
             with self.assertRaisesRegex(ValueError,'PROBE_LOG_IDENTITY'):
                 m['verify_probe_log'](one,bad)
             bad=copy.deepcopy(logs)
@@ -257,7 +283,13 @@ class ProbeLifecycleTest(CandidateIamTest):
                 m['verify_probe_log'](one,dict(entries=[]))
             with self.assertRaisesRegex(ValueError,'PROBE_LOG_COVERAGE'):
                 m['verify_probe_log'](one,dict(entries=[entry,entry]))
-            self.assertIn('labels.execution_name="'+ename+'"',m['probe_log_request'](one)['filter'])
+            self.assertIn('labels."run.googleapis.com/execution_name"="'+ename+'"',m['probe_log_request'](one)['filter'])
+            bad=copy.deepcopy(one)
+            bad['job']['latestCreatedExecution']['name']='projects/foreign/locations/x/jobs/j/executions/'+ename
+            with self.assertRaisesRegex(ValueError,'JOB_NETWORK_PARENT'):m['verify_probe_log'](bad,logs)
+            bad=copy.deepcopy(one)
+            bad['job']['template']['template']['vpcAccess']['egress']='PRIVATE_RANGES_ONLY'
+            with self.assertRaisesRegex(ValueError,'JOB_VPC'):m['verify_probe_log'](bad,logs)
 
             with self.assertRaisesRegex(ValueError,'JOB_COLLISION'):
                 m['run_probe_job'](session,first,pin(first),2,end)
@@ -283,7 +315,7 @@ class ProbeLifecycleTest(CandidateIamTest):
         op=PROJECT+'/locations/asia-south1/operations/known'
         ready=dict(req['body'],name=name,uid='job',generation='1',observedGeneration='1',
                    etag='ready',terminalCondition=dict(state='CONDITION_SUCCEEDED'))
-        live=dict(ready,executionCount=1,latestCreatedExecution=dict(name=ename),etag='after')
+        live=dict(ready,executionCount=1,latestCreatedExecution=dict(name='owned'),etag='after')
         ex=dict(name=ename,uid='ex',etag='pending',job=name,taskCount=1,parallelism=1,
                 template=ready['template']['template'])
         operation=dict(name=op,metadata=dict(name=ename,uid='ex'))
@@ -305,6 +337,13 @@ class ProbeLifecycleTest(CandidateIamTest):
             session=SimpleNamespace(out=Path(tmp),call=call,write=write)
             for key,value in [('ready',ready),('run.intent',dict(url=url+':run',method='POST',body=dict(etag='ready'))),('run.response',operation)]:
                 m['h']['save'](session.out/('probe-00-'+key),value)
+            for key,value in [('executionCount',2),('latestCreatedExecution',dict(name='foreign'))]:
+                original=live[key]
+                live[key]=value
+                with self.assertRaisesRegex(ValueError,'JOB_RECOVERY_DRIFT'):
+                    m['recover_probe_job'](session,req,0,end)
+                live[key]=original
+                self.assertFalse(writes)
             ex['uid']='foreign'
             with self.assertRaisesRegex(ValueError,'JOB_EXECUTION_REPLACED'):
                 m['recover_probe_job'](session,req,0,end)

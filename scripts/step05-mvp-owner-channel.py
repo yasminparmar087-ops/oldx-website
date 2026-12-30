@@ -392,11 +392,11 @@ def dispatch(api,session,owner,scope,signed,jobs,register,relay):
                 name.replace('projects/888378486197/','projects/'+P+'/',1)) and ref['uid'],'EXECUTION_NAME')
         execution=session.call(api['RUN_V2']+name)
         require(execution['uid']==ref['uid'] and execution['name']==name and
-                api['job_name'](execution['job'])==root and not execution.get('completionTime') and
+                not execution.get('completionTime') and
                 execution['taskCount']==execution['parallelism']==1,'EXECUTION_DRIFT')
-        api['task_matches'](task,execution['template'])
         live=api['job_readback'](request,session.call(api['RUN_V2']+root),ready['uid'])
-        require(live['generation']==ready['generation'] and live['latestCreatedExecution']['name']==name and
+        api['execution_task'](request,execution,live)
+        require(live['generation']==ready['generation'] and api['execution_reference'](root,live['latestCreatedExecution']['name'],name) and
                 int(live['executionCount'])==int(ready.get('executionCount',0))+1,'JOB_DRIFT')
         ch.serve(relay,name.rsplit('/',1)[1])
     pin=owner.approved_probe(index,request)

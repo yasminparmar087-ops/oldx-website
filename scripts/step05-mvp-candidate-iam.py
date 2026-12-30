@@ -398,17 +398,40 @@ def job_readback(request,live,uid=None):
     task_matches(request['body']['template']['template'],template['template'])
     return live
 
-def execution_readback(request,execution):
+def execution_reference(root,ref,full):
+    # The Job's latestCreatedExecution can be a local ID. Never resolve a
+    # foreign path by suffix: anchor the full name to this exact parent.
+    root=job_name(root)
+    if not isinstance(full,str) or not isinstance(ref,str):return False
+    canonical=full.replace('projects/'+N+'/',PROJECT+'/',1)
+    return bool(re.fullmatch(re.escape(root)+r'/executions/[a-z0-9-]+',canonical)) and (
+        ref==canonical.rsplit('/',1)[1] or ref.replace('projects/'+N+'/',PROJECT+'/',1)==canonical)
+
+def execution_task(request,execution,job):
+    root=job_name(request['name'])
+    gate(execution_reference(root,execution['name'],execution['name']) and
+         (execution['job']==root.rsplit('/',1)[1] or job_name(execution['job'])==root),'JOB_PARENT')
+    task=execution['template']
+    if 'vpcAccess' not in task:
+        # The Execution projection omits Direct VPC. Require the exact
+        # validated Job snapshot that identifies this execution.
+        parent=job_readback(request,job)
+        gate(execution_reference(root,parent['latestCreatedExecution']['name'],execution['name']),
+             'JOB_NETWORK_PARENT')
+        task=dict(task,vpcAccess=parent['template']['template']['vpcAccess'])
+    task_matches(request['body']['template']['template'],task)
+
+def execution_readback(request,execution,job=None):
     root=job_name(request['name'])
     name=execution['name'].replace('projects/'+N+'/',PROJECT+'/',1)
     gate(re.fullmatch(re.escape(root)+r'/executions/[a-z0-9-]+',name) and
-         job_name(execution['job'])==root and execution.get('uid') and
+         execution.get('uid') and
          execution.get('taskCount')==execution.get('parallelism')==1 and
          execution.get('completionTime') and not execution.get('reconciling') and
          execution.get('runningCount',0)==0 and execution.get('retriedCount',0)==0
          and execution.get('succeededCount',0)==1 and execution.get('failedCount',0)==0
          and execution.get('cancelledCount',0)==0,'JOB_EXECUTION_HOLD')
-    task_matches(request['body']['template']['template'],execution['template'])
+    execution_task(request,execution,job)
     return execution
 
 def job_operation(session,operation,until):
@@ -459,14 +482,15 @@ def run_probe_job(session,request,request_sha,index,until,previous=None,*,starte
     else:
         old=previous['request']
         prior=previous['job']
-        execution=execution_readback(old,previous['execution'])
+        execution=execution_readback(old,previous['execution'],previous['job'])
         before=job_readback(old,session.call(url),prior['uid'])
         gate(before['etag']==prior['etag'] and
-             before.get('latestCreatedExecution',{}).get('name')==execution['name'] and
+             execution_reference(name,before.get('latestCreatedExecution',{}).get('name'),execution['name']) and
              before['latestCreatedExecution'].get('completionTime') and
              not before.get('reconciling'),'JOB_PRIOR_PENDING')
         # Read the exact previous execution again before changing identity.
-        execution_readback(old,session.call(RUN_V2+execution['name']))
+        gate(execution_readback(old,session.call(RUN_V2+execution['name']),before)['uid']==execution['uid'],
+             'JOB_EXECUTION_REPLACED')
         body=dict(copy.deepcopy(request['body']),name=name,etag=before['etag'])
         result=job_write(session,prefix+'patch',url+'?allowMissing=false','PATCH',body,until)
         live=job_readback(request,session.call(url),prior['uid'])
@@ -486,12 +510,12 @@ def run_probe_job(session,request,request_sha,index,until,previous=None,*,starte
     ename=result['name']
     gate(re.fullmatch(re.escape(name)+r'/executions/[a-z0-9-]+',
          ename.replace('projects/'+N+'/',PROJECT+'/',1)),'JOB_EXECUTION_SCOPE')
-    observed=execution_readback(request,session.call(RUN_V2+ename))
-    gate(observed['uid']==result['uid'],'JOB_EXECUTION_REPLACED')
     after=job_readback(request,session.call(url),live['uid'])
-    gate(int(after['executionCount'])==int(live.get('executionCount',0))+1 and
-         after.get('latestCreatedExecution',{}).get('name')==ename and
+    gate(after['generation']==live['generation'] and int(after['executionCount'])==int(live.get('executionCount',0))+1 and
+         execution_reference(name,after.get('latestCreatedExecution',{}).get('name'),ename) and
          after['latestCreatedExecution'].get('completionTime'),'JOB_EXECUTION_DRIFT')
+    observed=execution_readback(request,session.call(RUN_V2+ename),after)
+    gate(observed['uid']==result['uid'] and observed['name']==ename,'JOB_EXECUTION_REPLACED')
     receipt=dict(request=request,job=after,execution=observed,
                  executionSucceeded=True,probeResultsVerified=False)
     h['save'](session.out/(prefix+'settled'),receipt)
@@ -501,14 +525,14 @@ def retire_probe_job(session,previous,index,until):
     """Delete only the same owned Job after its known successful execution settled."""
     gate(type(index)==int and 0<=index<99,'JOB_INDEX')
     request=previous['request']
-    execution=execution_readback(request,previous['execution'])
+    execution=execution_readback(request,previous['execution'],previous['job'])
     name=job_name(request['name'])
     url=RUN_V2+name
     live=job_readback(request,session.call(url),previous['job']['uid'])
     gate(live['etag']==previous['job']['etag'] and
-         live.get('latestCreatedExecution',{}).get('name')==execution['name'] and
+         execution_reference(name,live.get('latestCreatedExecution',{}).get('name'),execution['name']) and
          live['latestCreatedExecution'].get('completionTime'),'JOB_RETIRE_DRIFT')
-    current=execution_readback(request,session.call(RUN_V2+execution['name']))
+    current=execution_readback(request,session.call(RUN_V2+execution['name']),live)
     gate(current['uid']==execution['uid'],'JOB_EXECUTION_REPLACED')
     delete_settled_job(session,live,index,until)
 
@@ -559,7 +583,7 @@ def probe_cases(target,actor,mode):
 
 def probe_log_request(settled):
     request=settled['request']
-    execution=execution_readback(request,settled['execution'])
+    execution=execution_readback(request,settled['execution'],settled['job'])
     job=job_name(request['name']).rsplit('/',1)[1]
     name=execution['name'].rsplit('/',1)[1]
     gate(re.fullmatch('[a-z0-9-]+',name) and name.startswith(job+'-'),'PROBE_LOG_NAME')
@@ -567,13 +591,13 @@ def probe_log_request(settled):
     filt=' AND '.join([
         'resource.type="cloud_run_job"','resource.labels.project_id="'+P+'"',
         'resource.labels.location="asia-south1"','resource.labels.job_name="'+job+'"',
-        'labels.execution_name="'+name+'"','labels.task_index="0"',
-        'labels.task_attempt="0"','logName="'+log+'"'])
+        'labels."run.googleapis.com/execution_name"="'+name+'"','labels."run.googleapis.com/task_index"="0"',
+        'labels."run.googleapis.com/task_attempt"="0"','logName="'+log+'"'])
     return dict(resourceNames=[PROJECT],filter=filt,pageSize=20,orderBy='timestamp desc')
 
 def verify_probe_log(settled,response):
     request=settled['request']
-    execution=execution_readback(request,settled['execution'])
+    execution=execution_readback(request,settled['execution'],settled['job'])
     gate(not response.get('nextPageToken') and len(response.get('entries',[]))==1,'PROBE_LOG_COVERAGE')
     entry=response['entries'][0]
     job=job_name(request['name']).rsplit('/',1)[1]
@@ -582,8 +606,8 @@ def verify_probe_log(settled,response):
     gate(entry['resource']['type']=='cloud_run_job' and all(
         entry['resource']['labels'].get(k)==v for k,v in
         {'project_id':P,'location':'asia-south1','job_name':job}.items()) and
-        labels.get('execution_name')==name and labels.get('task_index')=='0' and
-        labels.get('task_attempt')=='0' and entry['logName']=='projects/'+P+'/logs/run.googleapis.com%2Fstdout'
+        labels.get('run.googleapis.com/execution_name')==name and labels.get('run.googleapis.com/task_index')=='0' and
+        labels.get('run.googleapis.com/task_attempt')=='0' and entry['logName']=='projects/'+P+'/logs/run.googleapis.com%2Fstdout'
         and entry.get('insertId'),'PROBE_LOG_IDENTITY')
     task=request['body']['template']['template']
     payload=json.loads(task['containers'][0]['args'][-1])
@@ -648,6 +672,7 @@ def recover_probe_job(session,request,index,until):
     gate(intent['url']==url+':run' and intent['method']=='POST' and
          intent['body']==dict(etag=ready['etag']),'JOB_RUN_INTENT')
     operation=load('run.response')
+    original=operation.get('metadata',{})
     op=operation['name']
     gate(re.fullmatch(r'projects/(?:'+P+'|'+N+r')/locations/asia-south1/operations/[A-Za-z0-9._-]+',op),
          'JOB_OPERATION_SCOPE')
@@ -658,15 +683,17 @@ def recover_probe_job(session,request,index,until):
     ename=ref.get('name','')
     gate(re.fullmatch(re.escape(name)+r'/executions/[a-z0-9-]+',
         ename.replace('projects/'+N+'/',PROJECT+'/',1)) and ref.get('uid'),'JOB_UNKNOWN_EXECUTION')
+    if original.get('uid'):
+        gate(original['uid']==ref['uid'] and original.get('name')==ename,'JOB_EXECUTION_REPLACED')
     def observe():
         live=job_readback(request,session.call(url),ready['uid'])
         gate(live['generation']==ready['generation'] and
              int(live['executionCount'])==int(ready.get('executionCount',0))+1 and
-             live['latestCreatedExecution']['name']==ename,'JOB_RECOVERY_DRIFT')
+             execution_reference(name,live['latestCreatedExecution']['name'],ename),'JOB_RECOVERY_DRIFT')
         ex=session.call(RUN_V2+ename)
-        gate(ex['name']==ename and ex['uid']==ref['uid'] and job_name(ex['job'])==name
+        gate(ex['name']==ename and ex['uid']==ref['uid']
              and ex['taskCount']==ex['parallelism']==1,'JOB_EXECUTION_REPLACED')
-        task_matches(request['body']['template']['template'],ex['template'])
+        execution_task(request,ex,live)
         return live,ex
     live,ex=observe()
     if not ex.get('completionTime'):
@@ -1262,7 +1289,7 @@ def settle_probes(session,jobs,pending,until):
              and live.get('latestCreatedExecution')==ready.get('latestCreatedExecution'),'JOB_RECOVERY_DRIFT')
         if jobs:
             prior=jobs[-1]['execution']
-            gate(live['latestCreatedExecution']['name']==prior['name'] and
+            gate(execution_reference(ready['name'],live['latestCreatedExecution']['name'],prior['name']) and
                  live['latestCreatedExecution'].get('completionTime'),'JOB_RECOVERY_PENDING')
         else:
             gate(not live.get('latestCreatedExecution'),'JOB_RECOVERY_PENDING')
@@ -1565,6 +1592,16 @@ def live_batch(session,observer,owner,folder,pin,*,proposal=None):
             finally:session.recover(scope)
 
 
+def record_failure(session,phase,exc):
+    # Persist each failure before another exception can mask it. Never
+    # journal arbitrary exception text (it may contain authentication data).
+    reason=str(exc) if isinstance(exc,ValueError) and re.fullmatch('[A-Z_0-9]{2,80}',str(exc)) else type(exc).__name__
+    tb=exc.__traceback__
+    while tb and tb.tb_next:tb=tb.tb_next
+    h['save'](session.out/(phase+'-failure.json'),dict(reason=reason,utc=now().isoformat(),
+        function=tb.tb_frame.f_code.co_name if tb else None,line=tb.tb_lineno if tb else None))
+
+
 def candidate_batch(session,observer,owner,*,linked=None):
     """One in-process sequence for an authenticated owner integration.
 
@@ -1676,13 +1713,22 @@ def candidate_batch(session,observer,owner,*,linked=None):
              [row['status'] for row in journey]==[403,403,403,403,200,409,403,200,200,200,200,200,409,200,409]
              and now()<scope['end'],'JOURNEY_COVERAGE')
         owner.verify_durable_results(journey)
+    except BaseException as exc:
+        record_failure(session,'execution',exc)
+        raise
     finally:
         # Inverse writes have their own deadline and must remain possible after STOP.
         try:
             recover_candidates(session,observer,owner,scope,linked,relay,jobs,pending,channel,
                                baselines,objects,changes)
+        except BaseException as exc:
+            record_failure(session,'candidate-recovery',exc)
+            raise
         finally:
-            session.recover(scope)
+            try:session.recover(scope)
+            except BaseException as exc:
+                record_failure(session,'service-recovery',exc)
+                raise
     a['c']['verify_close'](plan,owner.settlement())
     return dict(status='REVIEW_REQUIRED',executionAllowed=False)
 

@@ -942,7 +942,7 @@ class Owner:
         s=self.session
         s.recipients(*h['b']['verify_budget'](s.prior_alert,s.alert))
         save(self.out/'billing-ready.json',dict(utc=now().isoformat(),decision=consent_pin,
-             accountOpen=True,billingEnabled=False))
+             accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
         if hosted:record.update(prior=RECOVERED_STORAGE,base=REHEARSAL_BASE)
@@ -1255,6 +1255,7 @@ def configure(owner,job,off,subnet,work):
     docs=Documents(s,owner.reader,scope)
     scope['integration']=dict(inputs=digest(d),operator=s.operator,account=s.account,runner=sha(Path(__file__).read_bytes()),
         builder=scope['builder'],cost=scope['cost'],dns=scope['temporaryDNS'],link=scope['link'],unlink=scope['unlink'],
+        billingQuotaProject=P,
         policyTroubleshooter='enable only if disabled and restore without dependent disable',
         controls=d['review'],signerPins=owner.signers.pins,isolatedWorkers=['controller','observation','lifecycle'],
         iam=packet['grants'],roles=m['role_requirements'](),baseline=packet['baseline'],
@@ -1290,7 +1291,10 @@ class LiveSession(h['Hosted']):
             if not self.recovering and self.forward_guard:self.forward_guard()
             margin=60 if linking else 20
             need(now()+dt.timedelta(seconds=margin)<deadline,'RECOVERY_EXPIRED')
-            transport=self.sessions[0]
+            # The default SDK transport shares the CLI consumer's quota.
+            # Pin the same synthetic consumer for admission, mutation and recovery.
+            transport=self.quota
+            need(transport.credentials.quota_project_id==P,'BILLING_QUOTA_PROJECT')
             options=dict(allow_redirects=False,timeout=(5,15))
             try:
                 request=transport.put(url,json=body,**options) if write else transport.get(url,**options)

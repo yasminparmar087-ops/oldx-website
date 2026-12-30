@@ -15,7 +15,9 @@ class TestOwner(unittest.TestCase):
         session.recovering=True
         session.api={'decode':json.loads}
         transport=MagicMock()
-        session.sessions=(transport,)
+        session.sessions=()
+        session.quota=transport
+        transport.credentials.quota_project_id=o['P']
         link=o['h']['b']['LINK']
         def response(status,body,headers=None):
             context=MagicMock()
@@ -57,6 +59,11 @@ class TestOwner(unittest.TestCase):
                   if o['read'](p)['method']=='GetBillingAccount']
             self.assertEqual(row['quota']['consumer'],'projects/123456')
             self.assertFalse(row['recovery'])
+            transport.reset_mock()
+            transport.credentials.quota_project_id=None
+            with self.assertRaisesRegex(ValueError,'BILLING_QUOTA_PROJECT'):
+                session.call(link)
+            transport.get.assert_not_called()
 
     def test_billing_put_quota_reconciliation(self):
         import json
@@ -64,7 +71,9 @@ class TestOwner(unittest.TestCase):
         s=object.__new__(o['LiveSession'])
         s.api={'decode':json.loads}
         t=MagicMock()
-        s.sessions=(t,)
+        s.sessions=()
+        s.quota=t
+        t.credentials.quota_project_id=o['P']
         s.account='billingAccounts/test'
         link=o['h']['b']['LINK']
         off=dict(projectId=o['P'],billingEnabled=False,billingAccountName='')

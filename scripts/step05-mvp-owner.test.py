@@ -106,9 +106,53 @@ class TestOwner(unittest.TestCase):
             s.out=Path(tmp)
             t.reset_mock()
             t.put.side_effect=TimeoutError()
+            t.get.side_effect=[reply(200,on)]
             with self.assertRaises(TimeoutError):s.call(link,'PUT',dict(billingAccountName=''))
             t.put.assert_called_once()
-            t.get.assert_not_called()
+            t.get.assert_called_once()
+        with tempfile.TemporaryDirectory() as tmp:
+            s.out=Path(tmp)
+            t.reset_mock()
+            t.get.side_effect=[TimeoutError(),reply(200,off)]
+            with patch.object(o['time'],'sleep') as sleep:
+                self.assertEqual(s.call(link,'PUT',dict(billingAccountName='')),off)
+                sleep.assert_called_once_with(5)
+                t.put.assert_called_once()
+
+    def test_storage_role_visibility(self):
+        import json
+        from unittest.mock import MagicMock
+        s=object.__new__(o['LiveSession'])
+        s.api={'decode':json.loads}
+        transport=MagicMock()
+        s.sessions=(transport,)
+        s.forward_guard=MagicMock()
+        s.billing_dispatch=o['now']()+o['dt'].timedelta(minutes=8)
+        role=m['role_requirements']()['ObjectCreate']['suggestedRole']
+        live=dict(name=role,etag='created')
+        body=dict(etag='initial',bindings=[dict(role=role)])
+        def response(code,data):
+            obj=MagicMock()
+            obj.status_code=code
+            obj.headers={}
+            obj.content=json.dumps(data).encode()
+            obj.json.return_value=data
+            return obj
+        rejected=response(400,dict(error=dict(message="Role ("+role+") does not exist in the resource's hierarchy.")))
+        for tag in ('initial','changed'):
+            with tempfile.TemporaryDirectory() as tmp,patch.object(o['time'],'sleep') as sleep:
+                s.out=Path(tmp)
+                o['save'](s.out/'role-ObjectCreate.verified',live)
+                transport.reset_mock()
+                transport.put.side_effect=[rejected,response(200,dict(etag='new'))]
+                s.call=MagicMock(side_effect=[live,dict(etag=tag)])
+                if tag=='initial':
+                    self.assertEqual(s.storage_policy('bucket',body)['etag'],'new')
+                    self.assertEqual(transport.put.call_count,2)
+                else:
+                    with self.assertRaisesRegex(ValueError,'IAM_PREIMAGE_DRIFT'):s.storage_policy('bucket',body)
+                    transport.put.assert_called_once()
+                sleep.assert_called_once_with(65)
 
     def test_hosted_retained_receipts_no_replay(self):
         with tempfile.TemporaryDirectory() as tmp:

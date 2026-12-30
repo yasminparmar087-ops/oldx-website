@@ -93,11 +93,13 @@ def endpoint(resource):
     return dict(read=url+':getIamPolicy?options.requestedPolicyVersion=3',readMethod='GET',readBody=None,
                 write=url+':setIamPolicy',writeMethod='POST')
 
-def role_requirements():
+def role_requirements(*,original_packet=False):
     # A preexisting role with exactly these permissions may be reused.
     # Custom-role availability and support require current provider verification.
+    # The retained build packet predates the deletion of the first seven IDs.
+    prefix='Step05Pilot' if original_packet else 'Step05PilotR2'
     return {kind:dict(suggestedRole=('roles/run.servicesInvoker' if kind=='Invoke'
-                                    else PROJECT+'/roles/Step05Pilot'+kind),
+                                    else PROJECT+'/roles/'+prefix+kind),
                        permissions=sorted(perms)) for kind,perms in ROLES.items()}
 
 def validate_roles(definitions):
@@ -212,7 +214,15 @@ def apply_policies(session,changes,approved_sha,stop):
         current=policy_read(session,change)
         gate(same_policy(current,change['before']),'IAM_PREIMAGE_DRIFT')
         api=change['api']
-        returned=session.write(label,api['write'],api['writeMethod'],change['writeBody'])
+        try:
+            returned=session.write(label,api['write'],api['writeMethod'],change['writeBody'])
+        except Exception as exc:
+            # Never resubmit a timed-out mutation. Only an exact new postimage
+            # can establish its outcome. Otherwise leave the intent for recovery.
+            if type(exc).__name__ not in ('ReadTimeout','TimeoutError'):raise
+            returned=policy_read(session,change)
+            verify_postimage(change,returned)
+            h['save'](session.out/(label+'.reconciled'),returned)
         verify_postimage(change,returned)
         readback=policy_read(session,change)
         gate(same_policy(returned,readback),'IAM_READBACK_DRIFT')
@@ -242,14 +252,19 @@ def restore_policies(session,changes,approved_sha,recover_by):
                 if not (path/(label+'.restored')).exists():
                     h['save'](path/(label+'.restored'),current)
                 continue
-            if not (path/(label+'.response')).exists():
+            receipt=path/(label+'.response')
+            if not receipt.exists():receipt=path/(label+'.reconciled')
+            if not receipt.exists():
                 gate(same_policy(change['before'],current),'IAM_WRITE_UNRESOLVED')
                 if not (path/(label+'.noeffect')).exists():
                     h['save'](path/(label+'.noeffect'),current)
                 continue
-            post=json.loads((path/(label+'.response')).read_bytes())
+            post=json.loads(receipt.read_bytes())
             body=inverse(change,post,current)
-            returned=session.write(label+'-undo',api['write'],api['writeMethod'],body)
+            try:returned=session.write(label+'-undo',api['write'],api['writeMethod'],body)
+            except Exception as exc:
+                if type(exc).__name__ not in ('ReadTimeout','TimeoutError'):raise
+                returned=policy_read(session,change)
             gate(restored_policy(change['before'],returned),'IAM_INVERSE_RESPONSE')
             final=policy_read(session,change)
             gate(same_policy(returned,final) and restored_policy(change['before'],final),'IAM_INVERSE_READBACK')
@@ -774,7 +789,7 @@ def repair_packet(plan,off,prior,release,owner,account):
         run=plan['target']['run'],targetSha256=release['targetSha256'],
         release=digest(release),revision=release['revision'],routeBaseRevision=prior['revision'],
         build=selected,archive=release['archiveSha256'],sourcePrecondition='ifGenerationMatch=0',
-        grants=groups,policyResources=policies,permissions=plan['rights'],roleDefinitions=role_requirements(),
+        grants=groups,policyResources=policies,permissions=plan['rights'],roleDefinitions=role_requirements(original_packet=True),
         essentialControls=plan['additionalChecks'],dns=plan['dnsAlternative'],
         limits=dict(alertsUSD=[6,12],stopUSD=12,reserveUSD=3,ceilingUSD=15,minutes=20,
                     requests=20,plannedRequests=15,signAttempts=6,statusReads=24,users=2,products=1,photos=1),
@@ -1542,8 +1557,8 @@ def live_batch(session,observer,owner,folder,pin,*,proposal=None):
         return candidate_batch(session,observer,owner,linked=(admitted,transfer))
     finally:
         if not handoff:
-            owner.settle(session,[])
-            session.recover(scope)
+            try:owner.settle(session,[])
+            finally:session.recover(scope)
 
 
 def candidate_batch(session,observer,owner,*,linked=None):
@@ -1659,40 +1674,47 @@ def candidate_batch(session,observer,owner,*,linked=None):
         owner.verify_durable_results(journey)
     finally:
         # Inverse writes have their own deadline and must remain possible after STOP.
-        if linked is not None:session.forward_guard=None
-        # Settle failed/pending jobs and unknown writes before dependent cleanup.
-        relay_hold=False
-        if relay:
-            try:
-                relay.close()
-            except Exception:
-                relay_hold=True
-        settle_probes(session,jobs,pending,scope['recoverBy'])
-        owner.settle(session,jobs)
-        user_hold=False
-        if channel:
-            try:
-                channel.retire()
-            except Exception:
-                user_hold=True
-        unresolved=restore_tags(session,baselines,scope['requests'],scope['recoverBy'])
-        gate(not unresolved,'UNRESOLVED_TRAFFIC')
-        retirement_error=None
-        try:owner.retire_candidates_and_data(session)
-        except Exception as exc:retirement_error=exc
-        generations=retire_objects(session,observer,objects,scope['recoverBy'])
-        mounts=disable_mounts(session,scope.get('mounts',{}),scope['recoverBy'])
-        policies=restore_policies(session,changes,scope['iamHash'],scope['recoverBy'])
-        roles=retire_roles(session,scope['recoverBy']) if not policies else ['IAM_UNRESOLVED']
         try:
-            gate(not generations and not mounts and not policies and not roles,'UNRESOLVED_RECOVERY')
-            if linked is not None:owner.revocation()
-        finally:session.recover(scope)
-        if retirement_error:raise retirement_error
-        gate(not user_hold,'USER_RECOVERY_HOLD')
-        gate(not relay_hold,'RELAY_RECOVERY_HOLD')
+            recover_candidates(session,observer,owner,scope,linked,relay,jobs,pending,channel,
+                               baselines,objects,changes)
+        finally:
+            session.recover(scope)
     a['c']['verify_close'](plan,owner.settlement())
     return dict(status='REVIEW_REQUIRED',executionAllowed=False)
+
+
+def recover_candidates(session,observer,owner,scope,linked,relay,jobs,pending,channel,
+                       baselines,objects,changes):
+    if linked is not None:session.forward_guard=None
+    # Settle failed/pending jobs and unknown writes before dependent cleanup.
+    relay_hold=False
+    if relay:
+        try:
+            relay.close()
+        except Exception:
+            relay_hold=True
+    settle_probes(session,jobs,pending,scope['recoverBy'])
+    owner.settle(session,jobs)
+    user_hold=False
+    if channel:
+        try:
+            channel.retire()
+        except Exception:
+            user_hold=True
+    unresolved=restore_tags(session,baselines,scope['requests'],scope['recoverBy'])
+    gate(not unresolved,'UNRESOLVED_TRAFFIC')
+    retirement_error=None
+    try:owner.retire_candidates_and_data(session)
+    except Exception as exc:retirement_error=exc
+    generations=retire_objects(session,observer,objects,scope['recoverBy'])
+    mounts=disable_mounts(session,scope.get('mounts',{}),scope['recoverBy'])
+    policies=restore_policies(session,changes,scope['iamHash'],scope['recoverBy'])
+    roles=retire_roles(session,scope['recoverBy']) if not policies else ['IAM_UNRESOLVED']
+    gate(not generations and not mounts and not policies and not roles,'UNRESOLVED_RECOVERY')
+    if linked is not None:owner.revocation()
+    if retirement_error:raise retirement_error
+    gate(not user_hold,'USER_RECOVERY_HOLD')
+    gate(not relay_hold,'RELAY_RECOVERY_HOLD')
 
 
 if __name__=='__main__':

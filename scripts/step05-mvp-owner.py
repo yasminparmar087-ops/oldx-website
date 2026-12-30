@@ -187,6 +187,35 @@ def queries(plan):
     return result
 
 
+def retry_delay(header,minimum):
+    if not header:return minimum
+    if re.fullmatch('[0-9]{1,8}',header):return max(minimum,int(header))
+    from email.utils import parsedate_to_datetime
+    return max(minimum,(parsedate_to_datetime(header)-now()).total_seconds())
+
+
+def bounded_read(send,out,label,until,guard=None):
+    # Only for read-only operations, including troubleshoot and getIamPolicy.
+    for attempt in range(3):
+        if guard:guard()
+        need(now()+dt.timedelta(seconds=20)<until,'READ_DEADLINE')
+        try:
+            response=send()
+        except Exception as exc:
+            if type(exc).__name__ not in ('ReadTimeout','TimeoutError'):raise
+            save(out/(label+'-timeout-'+secrets.token_hex(6)),dict(attempt=attempt+1,utc=now().isoformat()))
+            if attempt==2:raise
+            delay=(5,15)[attempt]
+        else:
+            if response.status_code!=429 or attempt==2:return response
+            with response:
+                save(out/(label+'-429-'+secrets.token_hex(6)),dict(attempt=attempt+1,
+                    utc=now().isoformat(),status=429,body=response.text,retryAfter=response.headers.get('Retry-After')))
+                delay=retry_delay(response.headers.get('Retry-After'),(65,130)[attempt])
+        need(now()+dt.timedelta(seconds=delay+20)<until,'READ_DEADLINE')
+        time.sleep(delay)
+
+
 def effective_checks(reader,plan,phase,out,until):
     # A bucket check cannot establish an exact object permission. Cover the
     # seven Storage edges with the authenticated per-actor probes separately.
@@ -197,8 +226,10 @@ def effective_checks(reader,plan,phase,out,until):
         need(now()+dt.timedelta(seconds=20)<until,'IAM_DEADLINE')
         context=query['accessTuple'].setdefault('conditionContext',{})
         url=h['f']['URL'] if 'resource' in context else TROUBLE
-        context['request']=dict(receiveTime=vm['stamp'](now().replace(microsecond=0)))
-        with reader.quota.post(url,json=query,timeout=(5,15),allow_redirects=False) as response:
+        def send():
+            context['request']=dict(receiveTime=vm['stamp'](now().replace(microsecond=0)))
+            return reader.quota.post(url,json=query,timeout=(5,15),allow_redirects=False)
+        with bounded_read(send,out,'effective-'+phase+'-'+str(index),until) as response:
             if response.status_code!=200:
                 status=reason=None
                 try:
@@ -211,6 +242,8 @@ def effective_checks(reader,plan,phase,out,until):
                 def label(value):
                     return value if isinstance(value,str) and re.fullmatch('[A-Z][A-Z0-9_]{0,79}',value) else None
                 retry=response.headers.get('Retry-After','')
+                if isinstance(response.content,bytes):
+                    g['save'](out/('effective-'+phase+'-'+str(index)+'-error.raw'),response.content)
                 save(out/('effective-'+phase+'-'+str(index)+'-error.json'),
                      dict(url=url,query=query,status=response.status_code,error=label(status),
                           reason=label(reason),retryAfter=retry if re.fullmatch('[0-9]{1,8}',retry) else None))
@@ -873,6 +906,7 @@ class Owner:
         need(digest(execution_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
         self.pending_claim=(pin,consent_pin,decision['integration']['inputs'])
         self.session.billing_dispatch=scope['dispatch']
+        self.session.stop=self.reader.stop=scope['dispatch']
         scope.update(decisionHash=consent_pin,relayHash=digest(decision['resources']))
         self.session.connect()
         self.reader.connect()
@@ -1074,7 +1108,7 @@ class Owner:
             save(self.out/'settled-ledger',observed)
         save(self.out/'signers-retired',dict(processes={role:p.returncode for role,p in self.signers.workers.items()},
                                             pins=self.signers.pins))
-        session.stop=self.scope['recoverBy']
+        session.stop=self.reader.stop=self.scope['recoverBy']
 
     def retire_candidates_and_data(self,session):
         # Independent inverses can proceed once Jobs have settled and all tags are removed.
@@ -1209,7 +1243,7 @@ def configure(owner,job,off,subnet,work):
         builder=scope['builder'],cost=scope['cost'],dns=scope['temporaryDNS'],link=scope['link'],unlink=scope['unlink'],
         policyTroubleshooter='enable only if disabled and restore without dependent disable',
         controls=d['review'],signerPins=owner.signers.pins,isolatedWorkers=['controller','observation','lifecycle'],
-        iam=packet['grants'],roles=packet['roleDefinitions'],baseline=packet['baseline'],
+        iam=packet['grants'],roles=m['role_requirements'](),baseline=packet['baseline'],
         candidates={r:name+'-p-'+run[1:] for r,name in ROLES.items()},
         restoreOff={r:name+'-r-'+run[1:] for r,name in ROLES.items()},
         seed=docs.records,cleanupPrefix=docs.prefix,permanentLedgerReadOnly=docs.ledger,
@@ -1244,7 +1278,28 @@ class LiveSession(h['Hosted']):
             need(now()+dt.timedelta(seconds=margin)<deadline,'RECOVERY_EXPIRED')
             transport=self.sessions[0]
             options=dict(allow_redirects=False,timeout=(5,15))
-            with (transport.put(url,json=body,**options) if write else transport.get(url,**options)) as response:
+            try:
+                request=transport.put(url,json=body,**options) if write else transport.get(url,**options)
+            except Exception as exc:
+                if type(exc).__name__ not in ('ReadTimeout','TimeoutError'):raise
+                save(self.out/('billing-timeout-'+secrets.token_hex(6)),dict(write=write,
+                     recovery=self.recovering,attempt=attempt+1,utc=now().isoformat()))
+                if write:
+                    # Never submit a second write after a timeout. A verified
+                    # unlink can close recovery. A link must stop forward work.
+                    if not linking:
+                        state=self.recovery_billing_state(url,deadline)
+                        save(self.out/'unlink-timeout-read.json',state)
+                        if self.confirmed_off(state):return state
+                    raise
+                if delay is None:raise
+                delay=(5,15)[attempt]
+                need(now()+dt.timedelta(seconds=delay+margin)<deadline,'RECOVERY_EXPIRED')
+                time.sleep(delay)
+                continue
+            with request as response:
+                if response.status_code!=200:
+                    g['save'](self.out/('billing-error-'+secrets.token_hex(6)+'.raw'),response.content)
                 if response.status_code!=429:
                     need(response.status_code==200,'CONTROL_HTTP_'+str(response.status_code))
                     return self.api['decode'](response.content)
@@ -1272,12 +1327,7 @@ class LiveSession(h['Hosted']):
                 save(self.out/'unlink-final-read.json',state)
                 if self.confirmed_off(state):return state
             need(delay is not None,'CONTROL_HTTP_429')
-            if retry:
-                if re.fullmatch('[0-9]{1,8}',retry):
-                    delay=max(delay,int(retry))
-                else:
-                    from email.utils import parsedate_to_datetime
-                    delay=max(delay,(parsedate_to_datetime(retry)-now()).total_seconds())
+            delay=retry_delay(retry,delay)
             need(now()+dt.timedelta(seconds=delay+margin)<deadline,'RECOVERY_EXPIRED')
             time.sleep(delay)
             if write:
@@ -1292,6 +1342,42 @@ class LiveSession(h['Hosted']):
                     need(self.linked(self.recovery_billing_state(url,deadline)),'ACCOUNT_DRIFT')
                 save(self.out/(label+'-retry.intent'),dict(body=body,url=url,utc=now().isoformat()))
 
+    def storage_policy(self,url,body):
+        # Cloud Storage may reject a role already visible through IAM. Only
+        # retry a definite rejection with the same approved policy and ETag.
+        deadline=self.billing_dispatch if self.forward_guard else self.stop
+        for attempt in range(3):
+            if self.forward_guard:self.forward_guard()
+            need(now()+dt.timedelta(seconds=45)<deadline,'IAM_WRITE_WINDOW')
+            path=self.out/('storage-policy-'+secrets.token_hex(8))
+            try:
+                response=self.sessions[0].put(url,json=body,allow_redirects=False,timeout=(5,15))
+            except Exception as exc:
+                save(path,dict(method='PUT',utc=now().isoformat(),request=digest(body),error=type(exc).__name__))
+                raise
+            with response:
+                code=response.status_code
+                if code==200:return self.api['decode'](response.content)
+                save(path,dict(method='PUT',url=url,request=digest(body),status=code,utc=now().isoformat(),
+                     retryAfter=response.headers.get('Retry-After'),raw=base64.b64encode(response.content).decode()))
+                need(attempt<2 and code in (400,429),'CONTROL_HTTP_'+str(code))
+                if code==400:
+                    message=response.json().get('error',{}).get('message','')
+                    role=next((k for k,v in m['role_requirements']().items() if k in ('ObjectCreate','ObjectGet')
+                        and message=="Role ("+v['suggestedRole']+") does not exist in the resource's hierarchy."
+                        and any(b['role']==v['suggestedRole'] for b in body['bindings'])),None)
+                    need(role and (self.out/('role-'+role+'.verified')).is_file(),'CONTROL_HTTP_400')
+                delay=retry_delay(response.headers.get('Retry-After'),(65,130)[attempt])
+            need(now()+dt.timedelta(seconds=delay+90)<deadline,'IAM_WRITE_WINDOW')
+            time.sleep(delay)
+            if code==400:
+                created=read(self.out/('role-'+role+'.verified'))
+                current=self.call(IAM+created['name'])
+                need(current==created and not current.get('deleted'),'ROLE_DRIFT')
+            current=self.call(url+'?optionsRequestedPolicyVersion=3')
+            need(current.get('etag') and current['etag']==body['etag'],'IAM_PREIMAGE_DRIFT')
+            save(path.with_suffix('.retry-intent'),dict(request=digest(body),preimage=digest(current)))
+
     def call(self,url,method='GET',body=None):
         if method=='PUT' and url==h['b']['LINK']:
             need(isinstance(body,dict),'BILLING_SCOPE')
@@ -1302,6 +1388,16 @@ class LiveSession(h['Hosted']):
             deadline=self.stop if (self.out/'link.verified').exists() else self.billing_dispatch
             return self.billing_request(url,None,deadline)
         if self.forward_guard:self.forward_guard()
+        if method=='PUT' and url.startswith('https://storage.googleapis.com/storage/v1/b/') and url.endswith('/iam'):
+            return self.storage_policy(url,body)
+        if ((method=='GET' and (url.startswith(IAM) or 'getIamPolicy' in url or '/iam?' in url))
+                or (method=='POST' and url.endswith(':getIamPolicy'))):
+            send=lambda:self.sessions[0].request(method,url,json=body,timeout=(5,15),allow_redirects=False)
+            with bounded_read(send,self.out,'iam-read',self.stop,self.forward_guard) as response:
+                if response.status_code!=200 and response.status_code!=404:
+                    g['save'](self.out/('iam-error-'+secrets.token_hex(6)+'.raw'),response.content)
+                need(response.status_code==200,'CONTROL_HTTP_'+str(response.status_code))
+                return self.api['decode'](response.content)
         if url.startswith(x['a']['DNS']):
             need(method=='GET','DNS_READ_ONLY')
             with self.quota.get(url,allow_redirects=False,timeout=(5,15)) as result:

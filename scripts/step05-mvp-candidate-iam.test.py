@@ -91,6 +91,8 @@ class CandidateIamRunnerTest(CandidateIamTest):
                     self.writes+=1
                     result['etag']='etag-'+str(self.writes)
                     self.state[row['api']['read']]=result
+                    if label in ('candidate-iam-00','candidate-iam-00-undo'):
+                        raise TimeoutError('response lost after commit')
                     m['h']['save'](self.out/(label+'.response'),result)
                     return copy.deepcopy(result)
             session=Fake()
@@ -99,6 +101,7 @@ class CandidateIamRunnerTest(CandidateIamTest):
             self.assertEqual(session.writes,0)
             m['apply_policies'](session,changes,pin,end)
             self.assertEqual(session.writes,11)
+            self.assertTrue((session.out/'candidate-iam-00.reconciled').is_file())
             with self.assertRaisesRegex(ValueError,'IAM_NO_REPLAY'):
                 m['apply_policies'](session,changes,pin,end)
             self.assertEqual(m['restore_policies'](session,changes,pin,end),[])

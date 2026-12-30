@@ -723,7 +723,9 @@ QUOTA_CLAIM='hosted-8216197491.claim'
 RECOVERED_QUOTA='b7430c4f05689f8e8af215c1b5bc248352fdf06fabfacd7a1314544d9e156981'
 PRELINK_CLAIM='hosted-8218017559.claim'
 RECOVERED_PRELINK='847c7f219ffafd255c6560966d866cb139a232800f72ed7131c4df2b8e240bcd'
-REHEARSAL_BASE='46cdbc6722efa3cfb34cb6f5cb286a9b6462e105'
+STORAGE_CLAIM='hosted-46cdbc67.claim'
+RECOVERED_STORAGE='70e4d6a17e964b7a9241ef72d11b02336016089178877ae0344f75fc2e41a8b3'
+REHEARSAL_BASE='5e5bc304a4f2f036657a3019b9b961e6879c6bc4'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -769,6 +771,18 @@ def hosted_inputs(folder):
     need(previous==RECOVERED_PRELINK and not any(f.is_symlink() for f in files)
          and LiveSession.confirmed_off(read(journal/'billing-reconciled.json')['state'])
          and not (journal/'link.intent').exists(),'PRELINK_RECOVERY_DRIFT')
+    claim=folder/STORAGE_CLAIM
+    stopped=json.loads(private(claim))
+    journal=Path(stopped['journal'])
+    need(stopped['prior']==previous and journal.parent==folder and journal.resolve()==journal
+         and journal.name.startswith('live-'),'STORAGE_CLAIM')
+    files=[claim,*journal.rglob('*')]
+    previous=digest({str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()})
+    need(previous==RECOVERED_STORAGE and not any(f.is_symlink() for f in files)
+         and LiveSession.confirmed_off(read(journal/'unlinked.json'))
+         and len(set(read(journal/'effective-revocation')['checks']))==19
+         and read(journal/'revocation-recovery/restored.json')['body']['state']=='DISABLED'
+         and not (journal/'hosted-acceptance').exists(),'STORAGE_RECOVERY_DRIFT')
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -931,7 +945,7 @@ class Owner:
              accountOpen=True,billingEnabled=False))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_PRELINK,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_STORAGE,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):

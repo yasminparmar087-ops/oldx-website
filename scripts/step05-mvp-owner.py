@@ -1480,12 +1480,28 @@ class LiveSession(h['Hosted']):
                 return self.api['decode'](response.content)
         return super().call(url,method,body)
 
+    def arm_cleanup_deadline(self,until,*,services=False):
+        # The owner CLI installs a SIGALRM handler that unwinds to the
+        # mandatory service recovery finally, even during provider backoff.
+        # Session.recover bounds DNS restoration to 150 seconds. Leave
+        # Troubleshooter its own interval ahead of DNS and emergency unlink.
+        cutoff=until-dt.timedelta(minutes=15,seconds=150 if services else 300)
+        seconds=int((cutoff-now()).total_seconds())
+        need(seconds>0,'EMERGENCY_UNLINK')
+        signal.alarm(seconds)
+        return cutoff
+
     def recover(self,scope):
         self.forward_guard=None
         self.recovering=True
         self.stop=scope['recoverBy']
-        try:h['f']['restore'](self,self.out/'troubleshooter',scope['recoverBy'])
+        try:
+            signal.alarm(0)
+            if (self.out/'troubleshooter/enable.intent').exists():
+                cutoff=self.arm_cleanup_deadline(self.stop,services=True)
+                h['f']['restore'](self,self.out/'troubleshooter',cutoff)
         finally:
+            signal.alarm(0)
             if ((self.out/'link.intent').exists() and not (self.out/'link.response').exists()
                     and not (self.out/'unlinked.json').exists() and not (self.out/'dns-enable.intent').exists()):
                 # No response proves ownership. Never unlink a surprising account.

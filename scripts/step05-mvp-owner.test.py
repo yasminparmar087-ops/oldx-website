@@ -8,6 +8,27 @@ o=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner.py')))
 m=o['m']
 fixture=runpy.run_path(str(Path(__file__).with_name('step05-mvp-candidate-iam.test.py')))['CandidateIamTest']().fixture
 class TestOwner(unittest.TestCase):
+    def test_cleanup_reserves_unlink_even_on_service_failure(self):
+        s=object.__new__(o['LiveSession'])
+        now=o['now']()
+        end=now+o['dt'].timedelta(minutes=100)
+        with tempfile.TemporaryDirectory() as tmp,patch.object(o['signal'],'alarm') as alarm, \
+             patch.dict(s.recover.__globals__,now=lambda:now), \
+             patch.object(o['h']['Hosted'],'recover') as unlink:
+            s.out=Path(tmp)
+            (s.out/'troubleshooter').mkdir()
+            (s.out/'troubleshooter/enable.intent').touch()
+            s.arm_cleanup_deadline(end)
+            alarm.assert_called_with(80*60)
+            def restore(session,out,until):
+                self.assertEqual((end-until).total_seconds(),15*60+150)
+                unlink.assert_not_called()
+                raise TimeoutError()
+            with patch.dict(o['h']['f'],restore=restore),self.assertRaises(TimeoutError):
+                s.recover(dict(recoverBy=end))
+            unlink.assert_called_once_with(dict(recoverBy=end))
+            alarm.assert_called_with(0)
+
     def test_quota_refresh_deadline(self):
         from unittest.mock import Mock
         s=object.__new__(o['LiveSession'])

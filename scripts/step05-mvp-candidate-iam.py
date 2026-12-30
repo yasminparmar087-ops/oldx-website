@@ -593,6 +593,14 @@ def probe_log_request(settled):
         'resource.labels.location="asia-south1"','resource.labels.job_name="'+job+'"',
         'labels."run.googleapis.com/execution_name"="'+name+'"','labels."run.googleapis.com/task_index"="0"',
         'labels."run.googleapis.com/task_attempt"="0"','logName="'+log+'"'])
+    # Bound the scan to the owned execution. Logging can return empty
+    # continuation pages even when the first page has the only row.
+    if execution.get('createTime'):
+        start=datetime.fromisoformat(execution['createTime'].replace('Z','+00:00'))
+        end=datetime.fromisoformat(execution['completionTime'].replace('Z','+00:00'))
+        gate(start<=end,'PROBE_LOG_WINDOW')
+        filt+=' AND timestamp>="'+(start-timedelta(minutes=1)).isoformat()+'"'
+        filt+=' AND timestamp<="'+(end+timedelta(minutes=1)).isoformat()+'"'
     return dict(resourceNames=[PROJECT],filter=filt,pageSize=20,orderBy='timestamp desc')
 
 def verify_probe_log(settled,response):
@@ -648,12 +656,27 @@ def verify_probe_log(settled,response):
                 logSha256=h['sha'](h['encode'](entry)),result=result,
                 probeResultsVerified=True,independentStateVerified=False,hostedJourneyVerified=False)
 
-def collect_probe_log(session,settled,index,until):
-    """One scoped Logging read; no replay of a Job on delayed logs."""
+def collect_probe_log(session,settled,index,until,*,recovery=False):
+    """Exhaust a bounded exact query without replaying a Job."""
     gate(type(index)==int and 0<=index<99 and now()+timedelta(seconds=20)<until,'PROBE_LOG_WINDOW')
     label='probe-%02d-log'%index
     gate(not (session.out/(label+'.json')).exists(),'PROBE_LOG_ALREADY_RECORDED')
-    response=session.call('https://logging.googleapis.com/v2/entries:list','POST',probe_log_request(settled))
+    query=probe_log_request(settled)
+    entries=[]
+    seen=set()
+    for page in range(12):
+        gate(now()+timedelta(seconds=20)<until,'PROBE_LOG_WINDOW')
+        raw=session.call('https://logging.googleapis.com/v2/entries:list','POST',query)
+        h['save'](session.out/(label+('-recovery' if recovery else '')+'-page-%02d'%page),raw)
+        entries.extend(raw.get('entries',[]))
+        gate(len(entries)<=1,'PROBE_LOG_COVERAGE')
+        token=raw.get('nextPageToken')
+        if not token:break
+        gate(isinstance(token,str) and token not in seen,'PROBE_LOG_PAGINATION')
+        seen.add(token)
+        query=dict(query,pageToken=token)
+    else:raise ValueError('PROBE_LOG_PAGINATION')
+    response=dict(entries=entries)
     receipt=verify_probe_log(settled,response)
     h['save'](session.out/(label+'.json'),response)
     h['save'](session.out/(label+'.verified'),receipt)
@@ -1315,17 +1338,29 @@ def retire_objects(session,observer,objects,until):
     unresolved=[]
     for kind,index in (('activation',1),('fixture',0)):
         prefix='probe-%02d-'%index
-        if kind not in objects:
-            if (session.out/(prefix+'run.intent')).exists():
-                unresolved.append(kind)
-            continue
+        if kind not in objects and not (session.out/(prefix+'run.intent')).exists():continue
         try:
             def load(suffix):
                 return json.loads((session.out/(prefix+suffix)).read_bytes())
             (_,resource,_),=probe_cases(target,'publisher',kind+'-create')
             initial=load('before')[resource]
             created=load('after')[resource]
-            log=load('log.verified')
+            if kind not in objects:
+                # A successful create may have failed at log collection before
+                # the caller could register its generation. Never infer it
+                # from object metadata alone.
+                settled=load('settled')
+                request=settled['request']
+                payload=json.loads(request['body']['template']['template']['containers'][0]['args'][-1])
+                gate(settled['executionSucceeded'] is True and request['actor']=='publisher'
+                     and request['mode']==kind+'-create' and payload['target']==target,'OBJECT_SCOPE')
+                if not (session.out/(prefix+'log.json')).exists():
+                    collect_probe_log(session,settled,index,until,recovery=True)
+                log=verify_probe_log(settled,load('log.json'))
+                objects[kind]=dict(generation=log['result']['rows'][0]['generation'],
+                                   sha256=payload['publication']['sha256'])
+            else:
+                log=load('log.verified')
             row,=log['result']['rows']
             generation=objects[kind]['generation']
             gate(initial==dict(resource=resource,absent=True) and log['actor']=='publisher' and
@@ -1719,6 +1754,7 @@ def candidate_batch(session,observer,owner,*,linked=None):
     finally:
         # Inverse writes have their own deadline and must remain possible after STOP.
         try:
+            if linked is not None:session.arm_cleanup_deadline(scope['recoverBy'])
             recover_candidates(session,observer,owner,scope,linked,relay,jobs,pending,channel,
                                baselines,objects,changes)
         except BaseException as exc:
@@ -1761,8 +1797,11 @@ def recover_candidates(session,observer,owner,scope,linked,relay,jobs,pending,ch
     mounts=disable_mounts(session,scope.get('mounts',{}),scope['recoverBy'])
     policies=restore_policies(session,changes,scope['iamHash'],scope['recoverBy'])
     roles=retire_roles(session,scope['recoverBy']) if not policies else ['IAM_UNRESOLVED']
+    if generations or mounts or policies or roles:
+        h['save'](session.out/'unresolved-recovery.json',dict(
+            generations=generations,mounts=mounts,policies=policies,roles=roles))
+    if linked is not None and not policies and not roles:owner.revocation()
     gate(not generations and not mounts and not policies and not roles,'UNRESOLVED_RECOVERY')
-    if linked is not None:owner.revocation()
     if retirement_error:raise retirement_error
     gate(not user_hold,'USER_RECOVERY_HOLD')
     gate(not relay_hold,'RELAY_RECOVERY_HOLD')

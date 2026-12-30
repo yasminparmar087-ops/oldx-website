@@ -269,6 +269,22 @@ class ProbeLifecycleTest(CandidateIamTest):
             logs=dict(entries=[entry])
             receipt=m['verify_probe_log'](one,logs)
             self.assertTrue(receipt['probeResultsVerified'])
+            from unittest.mock import Mock
+            from types import SimpleNamespace
+            pages=Mock(side_effect=[dict(entries=[entry],nextPageToken='a'),
+                                    dict(nextPageToken='b'),{}])
+            reader=SimpleNamespace(out=Path(tmp),call=pages)
+            self.assertEqual(m['collect_probe_log'](reader,one,0,deadline),receipt)
+            original=pages.call_args_list[0].args[2]
+            for call,token in zip(pages.call_args_list[1:],('a','b')):
+                self.assertEqual(call.args[2],dict(original,pageToken=token))
+            reader.call=Mock(side_effect=[dict(entries=[entry],nextPageToken='a'),logs])
+            with self.assertRaisesRegex(ValueError,'PROBE_LOG_COVERAGE'):
+                m['collect_probe_log'](reader,one,1,deadline)
+            self.assertFalse((Path(tmp)/'probe-01-log.verified').exists())
+            reader.call=Mock(return_value=dict(nextPageToken='cycle'))
+            with self.assertRaisesRegex(ValueError,'PROBE_LOG_PAGINATION'):
+                m['collect_probe_log'](reader,one,2,deadline)
             self.assertFalse(receipt['independentStateVerified'])
             self.assertFalse(receipt['hostedJourneyVerified'])
             bad=copy.deepcopy(logs)
@@ -888,6 +904,37 @@ class SigningBatchTest(unittest.TestCase):
         self.assertEqual(m['retire_roles'](self.session,end),[])
         self.assertEqual(writes,['POST','DELETE'])
 
+    def test_unregistered_create_requires_verified_execution_log(self):
+        import json
+        from unittest.mock import Mock,patch
+        fixture=m['fixture_payload']()
+        (_,resource,_),=m['probe_cases'](self.target,'publisher','fixture-create')
+        payload=dict(target=self.target,publication=fixture)
+        req=dict(actor='publisher',mode='fixture-create',body=dict(template=dict(
+            template=dict(containers=[dict(args=[json.dumps(payload)])]))))
+        settled=dict(executionSucceeded=True,request=req)
+        created=dict(generation='82',etag='owned')
+        for key,value in [('run.intent',{}),('settled',settled),
+                          ('before',{resource:dict(resource=resource,absent=True)}),
+                          ('after',{resource:created}),('log.json',dict(entries=[]))]:
+            m['h']['save'](self.session.out/('probe-00-'+key),value)
+        fn=m['retire_objects']
+        observer=Mock()
+        self.session.sessions=[Mock()]
+        row=dict(permission='storage.objects.create',outcome='OK',resource=resource,
+                 contentSha256=fixture['sha256'],generation='82')
+        verified=dict(actor='publisher',mode='fixture-create',executionUid='exec',
+                      probeResultsVerified=True,result=dict(subject=self.target['uids']['publisher'],rows=[row]))
+        verifier=Mock(side_effect=[ValueError('PROBE_LOG_COVERAGE'),verified])
+        with patch.dict(fn.__globals__,verify_probe_log=verifier,storage_state=Mock(
+                side_effect=[created,dict(resource=resource,absent=True)])):
+            self.assertEqual(fn(self.session,observer,{},self.stop),['fixture'])
+            self.session.sessions[0].request.assert_not_called()
+            observer.call.side_effect=ValueError('CONTROL_HTTP_404')
+            self.session.sessions[0].request.side_effect=TimeoutError()
+            self.assertEqual(fn(self.session,observer,{},self.stop),[])
+            self.session.sessions[0].request.assert_called_once()
+
     def test_storage_delete_is_generation_bound_and_never_replayed(self):
         from types import SimpleNamespace
         fixture=m['fixture_payload']()
@@ -920,7 +967,10 @@ class SigningBatchTest(unittest.TestCase):
         self.assertEqual(retire(),['fixture'])
         self.assertFalse(requests)
         state['generation']='82'
-        self.assertEqual(retire(),['fixture'])
+        # Both absence reads succeed immediately after the lost DELETE
+        # response. A second reconciliation must never send another DELETE.
+        self.assertEqual(retire(),[])
+        self.assertTrue((self.session.out/'retire-fixture.verified').exists())
         self.assertEqual(retire(),[])
         self.assertEqual(len(requests),1)
         self.assertTrue((self.session.out/'retire-fixture.verified').is_file())

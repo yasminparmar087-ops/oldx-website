@@ -961,11 +961,28 @@ class Owner:
         definitions,_=roles(self.reader,scope['roleSupport'])
         m['compile_changes'](self.plan,current,definitions,scope['start'],scope['end'])
 
+    def reviewed_preimage(self,resource,current):
+        # Compare the exact empty-policy transition from the pinned R2 rollback.
+        # Never substitute the old ETag in a write or in the live journal.
+        if (set(current)!={'etag','version'} or type(current['version']) is not int
+                or current['version']!=1 or not current['etag']
+                or self.scope.get('retainedBuild',{}).get('recoveredAttempt')!=RECOVERED_TIMEOUT):
+            return current
+        prior=self.folder/'live-a3k1e9ok'
+        restored=h['bound'](prior/'controls-revoked',
+            'b91fd1bbce8b7aa7ed70f2ff89fc00002e644a025ff606038eb87197ba15c8e4')['policies']
+        if restored.get(resource)!=current:return current
+        original=h['bound'](prior/'controls-admit',
+            '63a805316cc8d4151862d6359a26b6bd1b474cfbd181a865d1232193249e5353')['policies'][resource]
+        return original if set(original)=={'etag'} and original['etag'] else current
+
     def verify_off(self):
         live=verify_traffic(self.reader,self.plan,self.scope['baselines'])
         for role in ROLES:
             row=self.scope['baselines'][role]
-            need(live[role]==row['service'] and self.reader.policy(role)==row['policy'],'OFF_PREIMAGE')
+            resource=ROOT+'services/'+ROLES[role]
+            need(live[role]==row['service'] and
+                 self.reviewed_preimage(resource,self.reader.policy(role))==row['policy'],'OFF_PREIMAGE')
         return live
 
     def controls(self,phase):
@@ -980,7 +997,8 @@ class Owner:
         if phase=='revoked':
             need(all(m['restored_policy'](self.scope['policies'][k],v) for k,v in current.items()),'IAM_RECOVERY')
         elif phase!='readback':
-            need({k:digest(m['normalized'](v)) for k,v in current.items()}==expected,'POLICY_DRIFT')
+            need({k:digest(m['normalized'](self.reviewed_preimage(k,v))) for k,v in current.items()}==expected,
+                 'POLICY_DRIFT')
         save(self.out/('controls-'+phase),dict(identities=principals,policies=current,review=digest(review)))
         return current
 

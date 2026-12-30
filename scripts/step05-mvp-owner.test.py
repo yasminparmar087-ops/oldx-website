@@ -533,6 +533,32 @@ class TestOwner(unittest.TestCase):
         self.assertTrue(all(name.split('/')[-2] in {'marketplace'+k+'_v1' for k in docs.collections}
                             for name in docs.records))
 
+    def test_off_preimage_pinned_empty_policy(self):
+        from unittest.mock import Mock
+        owner=object.__new__(o['Owner'])
+        owner.folder=Path('/offline')
+        owner.reader=Mock()
+        owner.plan={}
+        original={o['ROOT']+'services/'+v:dict(etag='old-'+k) for k,v in o['ROLES'].items()}
+        restored={o['ROOT']+'services/'+v:dict(etag='new-'+k,version=1) for k,v in o['ROLES'].items()}
+        services={k:dict(uid=k) for k in o['ROLES']}
+        owner.scope=dict(retainedBuild=dict(recoveredAttempt=o['RECOVERED_TIMEOUT']),
+            baselines={k:dict(service=copy.deepcopy(v),policy=dict(etag='old-'+k)) for k,v in services.items()})
+        current=copy.deepcopy(restored)
+        owner.reader.policy.side_effect=lambda k:current[o['ROOT']+'services/'+o['ROLES'][k]]
+        def bound(path,pin):
+            return dict(policies={'controls-revoked':restored,'controls-admit':original}[path.name])
+        key=next(iter(current))
+        with patch.dict(o['h'],bound=bound),patch.dict(owner.verify_off.__globals__,verify_traffic=lambda *_:services):
+            self.assertEqual(owner.verify_off(),services)
+            self.assertEqual(current,restored)
+            for change in (dict(etag='unseen'),dict(version=3),dict(bindings=[dict(role='roles/run.invoker',
+                    members=['allUsers'])]),dict(auditConfigs=[{}])):
+                with patch.dict(current[key],change),self.assertRaisesRegex(ValueError,'OFF_PREIMAGE'):
+                    owner.verify_off()
+            with patch.dict(services['reader'],uid='different'),self.assertRaisesRegex(ValueError,'OFF_PREIMAGE'):
+                owner.verify_off()
+
     def test_staged_policy_coverage_and_drift(self):
         from unittest.mock import Mock
         plan,before,defs,start,end=fixture()

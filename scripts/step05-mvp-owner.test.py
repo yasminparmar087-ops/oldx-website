@@ -168,11 +168,19 @@ class TestOwner(unittest.TestCase):
             put('live-quota/unlinked.json',dict(projectId=o['P'],billingEnabled=False))
             stopped=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
                                  for f in [root/o['QUOTA_CLAIM'],*quota.iterdir()]})
+            prelink=root/'live-prelink'
+            prelink.mkdir()
+            put(o['PRELINK_CLAIM'],dict(prior=stopped,journal=str(prelink)))
+            put('live-prelink/billing-reconciled.json',dict(state=dict(projectId=o['P'],billingEnabled=False)))
+            recovered_prelink=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                                 for f in [root/o['PRELINK_CLAIM'],*prelink.iterdir()]})
             with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered,
+                            RECOVERED_PRELINK=recovered_prelink,
                             RECOVERED_EFFECTIVE=last,RENEWAL_PIN=renewed,RECOVERED_QUOTA=stopped):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)
+                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_prelink)
                 owner.scope=dict(recoverBy=until-o['dt'].timedelta(minutes=1))
                 proof=owner.retained_proof(owner.inputs['retainedBuild'])
                 self.assertTrue(owner.accept_changed_images(proof,images))

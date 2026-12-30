@@ -81,14 +81,30 @@ class TestOwner(unittest.TestCase):
             put('live-stopped/dns-restored.json',dict(state='DISABLED'))
             recovered=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
                                   for f in [root/'hosted.claim',*failed.iterdir()]})
-            with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered):
+            latest=root/'live-effective'
+            (latest/'troubleshooter').mkdir(parents=True)
+            put('final-hosted.claim',dict(prior=recovered,journal=str(latest)))
+            put('live-effective/unlinked.json',dict(projectId=o['P'],billingEnabled=False))
+            put('live-effective/dns-restored.json',dict(state='DISABLED'))
+            put('live-effective/troubleshooter/restored.json',dict(body=dict(state='DISABLED')))
+            last=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                             for f in [root/'final-hosted.claim',*latest.rglob('*')] if f.is_file()})
+            renewal=private/'renew-8216197491'
+            renewal.mkdir()
+            review=o['save'](renewal/'review.json',{})
+            (renewal/'review.json').chmod(0o600)
+            renewed=o['save'](renewal/'approval.json',dict(prior=g2,images=images,owner='owner',
+                decision='ACCEPT',maxRehearsals=1,executionAllowed=False,until=until.isoformat(),
+                review={},files={'review.json':review}))
+            with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered,
+                            RECOVERED_EFFECTIVE=last,RENEWAL_PIN=renewed):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)
                 owner.scope=dict(recoverBy=until-o['dt'].timedelta(minutes=1))
                 proof=owner.retained_proof(owner.inputs['retainedBuild'])
                 self.assertTrue(owner.accept_changed_images(proof,images))
-                self.assertEqual(owner.security,'security')
+                self.assertEqual(owner.security,renewed)
                 self.assertFalse((current/'submit.intent').exists())
                 with self.assertRaisesRegex(ValueError,'G2_IMAGES'):
                     owner.accept_changed_images(proof,dict(images,reader='other'))
@@ -98,7 +114,7 @@ class TestOwner(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'HOSTED_EVIDENCE_DRIFT'):gate(root)
                 put('live-stopped/candidate.claim',{})
                 with self.assertRaisesRegex(ValueError,'HOSTED_RECOVERY_DRIFT'):gate(root)
-                put('final-hosted.claim',{})
+                put(o['NEXT_CLAIM'],{})
                 with self.assertRaisesRegex(ValueError,'HOSTED_HOLD'):gate(root)
 
     def test_replacement_one_use_and_cost(self):

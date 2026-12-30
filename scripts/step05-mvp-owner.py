@@ -684,32 +684,45 @@ def replacement_inputs(folder):
 
 HOSTED_G2_PIN='a1e690af4b0692acc9ac1745fa84368469c26257097d355358a089663fa9109c'
 RECOVERED_HOSTED='d3abc727e05d8b83d79aaf64773bd2091e723aa7934693920eaa43aa689e5141'
+RECOVERED_EFFECTIVE='b331c2921c84ee9eaeeedc4ebc3e26be1659f4f47302c9afa5b1fec9efacbe17'
+RENEWAL_PIN='ce373fec5e3246afb74061c0c2ba507badd7212fe9d880bfd247a1f56b72e40c'
+NEXT_CLAIM='hosted-8216197491.claim'
 
 
-def recovered_hosted(folder):
-    claim=folder/'hosted.claim'
+def recovered_hosted(folder,latest=False):
+    claim=folder/('final-hosted.claim' if latest else 'hosted.claim')
     previous=json.loads(private(claim))
     journal=Path(previous['journal'])
     need(journal.parent==folder and journal.resolve()==journal and journal.name.startswith('live-')
-         and previous['prior']==HOSTED_G2_PIN and not (folder/'final-hosted.claim').exists(),
+         and previous['prior']==(RECOVERED_HOSTED if latest else HOSTED_G2_PIN),
          'CONSUMED_NO_REPLAY')
     files=[claim,*journal.rglob('*')]
+    pin=RECOVERED_EFFECTIVE if latest else RECOVERED_HOSTED
     need(not any(f.is_symlink() for f in files) and
-         digest({str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()})==RECOVERED_HOSTED
+         digest({str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()})==pin
+         and (not latest or read(journal/'troubleshooter/restored.json')['body']['state']=='DISABLED')
          and h['b']['off'](read(journal/'unlinked.json')) and read(journal/'dns-restored.json')['state']=='DISABLED'
          and not (journal/'candidate.claim').exists(),'HOSTED_RECOVERY_DRIFT')
-    return RECOVERED_HOSTED
+    return pin
 
 
 def hosted_inputs(folder):
-    need(not (folder/'final-hosted.claim').exists(),'HOSTED_HOLD')
-    previous=recovered_hosted(folder)
+    need(not (folder/NEXT_CLAIM).exists(),'HOSTED_HOLD')
+    recovered_hosted(folder)
+    previous=recovered_hosted(folder,latest=True)
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
         path=folder/name
         need(path.is_relative_to(folder) and sha(private(path))==pin,'HOSTED_EVIDENCE_DRIFT')
     inputs=json.loads(private(folder/'owner.json'))
+    renewal=h['bound'](root/'renew-8216197491'/'approval.json',RENEWAL_PIN)
+    need(renewal['prior']==HOSTED_G2_PIN and renewal['images']==evidence['images']
+         and renewal['owner']==inputs['operator'] and renewal['decision']=='ACCEPT'
+         and renewal['maxRehearsals']==1 and renewal['executionAllowed'] is False,'RENEWAL_HOLD')
+    for name,pin in renewal['files'].items():
+        need(sha(private(root/'renew-8216197491'/name))==pin,'RENEWAL_DRIFT')
+    inputs.update(review=renewal['review'],validThrough=renewal['until'])
     claim=read(folder/'build.claim')
     journal=Path(claim['journal'])
     need(journal.parent==folder and journal.resolve()==journal and
@@ -720,10 +733,10 @@ def hosted_inputs(folder):
          h['b']['off'](read(root/'remaining-188'/'unlinked.json')),'BUILD_RECOVERY')
     need(evidence['owner']==inputs['operator'] and evidence['decision']=='ACCEPT' and
          evidence['executionAllowed'] is False and set(evidence['images'])==set(ROLES)
-         and now()+dt.timedelta(minutes=195)<instant(evidence['until']),'G2_HOLD')
-    return dict(inputs,retainedBuild=dict(receipt=HOSTED_G2_PIN,job=evidence['job'],recoveredAttempt=previous,
+         and now()+dt.timedelta(minutes=195)<instant(renewal['until']),'G2_HOLD')
+    return dict(inputs,retainedBuild=dict(receipt=RENEWAL_PIN,job=evidence['job'],recoveredAttempt=previous,
         proof=evidence['files']['offline-8187806931/proof.json'],
-        images=evidence['images'],until=evidence['until'],security=evidence['security'],
+        images=evidence['images'],until=renewal['until'],security=RENEWAL_PIN,
         priorRecovery={k:evidence['files'][journal.name+'/'+k] for k in ('source.absent','builder-recovered')}))
 
 
@@ -825,7 +838,7 @@ class Owner:
             print('One no-build rehearsal. Setup 75 minutes, hosted 20, recovery 100.',
                   'USD 12 stop, USD 3 recovery reserve, USD 15 ceiling. Verify unlink and settle delayed charges.')
         print('Confirm only if the retained trial and rate remain conservative and the combined INR',
-              scope['cost']['forecastINR'],'covers all Dec 29 activity including delayed charges,',
+              scope['cost']['forecastINR'],'covers all prior attempts including delayed charges,',
               'this window and recovery. The earlier admission reserve remains separate.',
               'Confirm availability through recovery. If uncertain press Enter for HOLD.',flush=True)
         auth=x['approve'](self.out,'STEP05',decision,scope['start']+dt.timedelta(minutes=10))
@@ -833,8 +846,8 @@ class Owner:
         save(self.out/'approval.json',auth)
         need(digest(execution_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
         hosted='retainedBuild' in self.inputs
-        save(self.folder/('final-hosted.claim' if hosted else 'replacement.claim'),
-             dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=RECOVERED_HOSTED if hosted else PRIOR_ATTEMPT))
+        save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),
+             dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=RECOVERED_EFFECTIVE if hosted else PRIOR_ATTEMPT))
         scope.update(decisionHash=consent_pin,relayHash=digest(decision['resources']))
         self.session.connect()
         self.reader.connect()
@@ -890,7 +903,7 @@ class Owner:
         session.forward_guard=lambda:self.guard(scope['end'])
 
     def retained_proof(self,retained):
-        need(retained==self.inputs['retainedBuild'] and retained['receipt']==HOSTED_G2_PIN
+        need(retained==self.inputs['retainedBuild'] and retained['receipt']==RENEWAL_PIN
              and self.scope['recoverBy']<instant(retained['until']),'G2_REUSE')
         journal=Path(read(self.folder/'build.claim')['journal'])
         # Preserve original timestamps and explicitly attribute these G8 receipts to the prior build.
@@ -1236,7 +1249,10 @@ def main():
     with ExitStack() as stack:
         lock=stack.enter_context((folder/'owner.lock').open('a'))
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        claim=folder/'final-hosted.claim'
+        claim=folder/NEXT_CLAIM
+        if not claim.exists() and (folder/'final-hosted.claim').exists() and (
+                Path(read(folder/'final-hosted.claim')['journal'])/'awaiting-charges.json').exists():
+            claim=folder/'final-hosted.claim'
         if not claim.exists() and (folder/'hosted.claim').exists() and (
                 Path(read(folder/'hosted.claim')['journal'])/'awaiting-charges.json').exists():
             claim=folder/'hosted.claim'

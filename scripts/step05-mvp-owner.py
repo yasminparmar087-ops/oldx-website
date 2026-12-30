@@ -686,7 +686,9 @@ HOSTED_G2_PIN='a1e690af4b0692acc9ac1745fa84368469c26257097d355358a089663fa9109c'
 RECOVERED_HOSTED='d3abc727e05d8b83d79aaf64773bd2091e723aa7934693920eaa43aa689e5141'
 RECOVERED_EFFECTIVE='b331c2921c84ee9eaeeedc4ebc3e26be1659f4f47302c9afa5b1fec9efacbe17'
 RENEWAL_PIN='ce373fec5e3246afb74061c0c2ba507badd7212fe9d880bfd247a1f56b72e40c'
-NEXT_CLAIM='hosted-8216197491.claim'
+QUOTA_CLAIM='hosted-8216197491.claim'
+RECOVERED_QUOTA='b7430c4f05689f8e8af215c1b5bc248352fdf06fabfacd7a1314544d9e156981'
+NEXT_CLAIM='hosted-8218017559.claim'
 
 
 def recovered_hosted(folder,latest=False):
@@ -709,7 +711,18 @@ def recovered_hosted(folder,latest=False):
 def hosted_inputs(folder):
     need(not (folder/NEXT_CLAIM).exists(),'HOSTED_HOLD')
     recovered_hosted(folder)
-    previous=recovered_hosted(folder,latest=True)
+    recovered_hosted(folder,latest=True)
+    claim=folder/QUOTA_CLAIM
+    stopped=json.loads(private(claim))
+    journal=Path(stopped['journal'])
+    need(stopped['prior']==RECOVERED_EFFECTIVE and journal.parent==folder and journal.resolve()==journal
+         and journal.name.startswith('live-'),'QUOTA_CLAIM')
+    files=[claim,*journal.rglob('*')]
+    previous=digest({str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()})
+    need(previous==RECOVERED_QUOTA and not any(f.is_symlink() for f in files)
+         and h['b']['off'](read(journal/'unlinked.json'))
+         and not any((journal/k).exists() for k in ('dns-enable.intent','link.response','candidate.claim')),
+         'QUOTA_RECOVERY_DRIFT')
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -847,7 +860,8 @@ class Owner:
         need(digest(execution_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
         hosted='retainedBuild' in self.inputs
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),
-             dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=RECOVERED_EFFECTIVE if hosted else PRIOR_ATTEMPT))
+             dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=RECOVERED_QUOTA if hosted else PRIOR_ATTEMPT))
+        self.session.billing_dispatch=scope['dispatch']
         scope.update(decisionHash=consent_pin,relayHash=digest(decision['resources']))
         self.session.connect()
         self.reader.connect()
@@ -1187,11 +1201,25 @@ class LiveSession(h['Hosted']):
     forward_guard=None
     recovering=False
 
-    def recovery_billing_state(self,url):
-        # Only the idempotent billing read may back off. Never replay a PUT.
-        for attempt,delay in enumerate((65,130,None)):
-            need(now()+dt.timedelta(seconds=20)<self.recover_by,'RECOVERY_EXPIRED')
-            with self.sessions[0].get(url,allow_redirects=False,timeout=(5,15)) as response:
+    @staticmethod
+    def confirmed_off(state):
+        return h['b']['off'](state) and state.get('billingEnabled') is False
+
+    def recovery_billing_state(self,url,deadline=None):
+        return self.billing_request(url,None,deadline or self.recover_by)
+
+    def billing_request(self,url,body,deadline):
+        write=body is not None
+        linking=write and not self.recovering
+        if write:
+            need(body==dict(billingAccountName=self.account if linking else ''),'BILLING_SCOPE')
+        for attempt,delay in enumerate((65,None) if write else (65,130,None)):
+            if linking and self.forward_guard:self.forward_guard()
+            margin=60 if linking else 20
+            need(now()+dt.timedelta(seconds=margin)<deadline,'RECOVERY_EXPIRED')
+            transport=self.sessions[0]
+            options=dict(allow_redirects=False,timeout=(5,15))
+            with (transport.put(url,json=body,**options) if write else transport.get(url,**options)) as response:
                 if response.status_code!=429:
                     need(response.status_code==200,'CONTROL_HTTP_'+str(response.status_code))
                     return self.api['decode'](response.content)
@@ -1205,9 +1233,14 @@ class LiveSession(h['Hosted']):
                 except (ValueError,KeyError,TypeError,AttributeError):
                     quota={}
                 retry=response.headers.get('Retry-After','')
-            save(self.out/('billing-read-429-'+secrets.token_hex(8)+'.json'),
-                 dict(api='cloudbilling.googleapis.com',method='GetProjectBillingInfo',quota=quota,
-                      attempt=attempt+1,utc=now().isoformat()))
+            label=('link' if linking else 'unlink') if write else 'read'
+            save(self.out/('billing-'+label+'-429-'+secrets.token_hex(8)+'.json'),
+                 dict(api='cloudbilling.googleapis.com',method='UpdateProjectBillingInfo' if write else 'GetProjectBillingInfo',
+                      quota=quota,retryAfter=retry[:64],attempt=attempt+1,utc=now().isoformat()))
+            if delay is None and write and not linking:
+                state=self.recovery_billing_state(url,deadline)
+                save(self.out/'unlink-final-read.json',state)
+                if self.confirmed_off(state):return state
             need(delay is not None,'CONTROL_HTTP_429')
             if retry:
                 if re.fullmatch('[0-9]{1,8}',retry):
@@ -1215,10 +1248,24 @@ class LiveSession(h['Hosted']):
                 else:
                     from email.utils import parsedate_to_datetime
                     delay=max(delay,(parsedate_to_datetime(retry)-now()).total_seconds())
-            need(now()+dt.timedelta(seconds=delay+20)<self.recover_by,'RECOVERY_EXPIRED')
+            need(now()+dt.timedelta(seconds=delay+margin)<deadline,'RECOVERY_EXPIRED')
             time.sleep(delay)
+            if write:
+                # Only a definitive 429 permits one further PUT, and only
+                # after observing the original authorized preimage again.
+                state=self.recovery_billing_state(url,deadline)
+                save(self.out/(label+'-after-429.json'),state)
+                if not linking and self.confirmed_off(state):
+                    return state
+                need(self.confirmed_off(state) if linking else self.linked(state),'ACCOUNT_DRIFT')
+                if not linking:
+                    need(self.linked(self.recovery_billing_state(url,deadline)),'ACCOUNT_DRIFT')
+                save(self.out/(label+'-retry.intent'),dict(body=body,url=url,utc=now().isoformat()))
 
     def call(self,url,method='GET',body=None):
+        if method=='PUT' and url==h['b']['LINK']:
+            need(isinstance(body,dict),'BILLING_SCOPE')
+            return self.billing_request(url,body,self.recover_by if self.recovering else self.billing_dispatch)
         if self.recovering and method=='GET' and url==h['b']['LINK'] and body is None:
             return self.recovery_billing_state(url)
         if self.forward_guard:self.forward_guard()
@@ -1233,7 +1280,18 @@ class LiveSession(h['Hosted']):
         self.forward_guard=None
         self.recovering=True
         try:h['f']['restore'](self,self.out/'troubleshooter',scope['recoverBy'])
-        finally:super().recover(scope)
+        finally:
+            if ((self.out/'link.intent').exists() and not (self.out/'link.response').exists()
+                    and not (self.out/'unlinked.json').exists() and not (self.out/'dns-enable.intent').exists()):
+                # No response proves ownership. Never unlink a surprising account.
+                url=h['b']['LINK']
+                first=self.recovery_billing_state(url)
+                save(self.out/'billing-reconciled.json',dict(state=first,utc=now().isoformat()))
+                need(self.confirmed_off(first),'LINK_OUTCOME_UNCERTAIN')
+                state=self.recovery_billing_state(url)
+                need(self.confirmed_off(state),'LINK_OUTCOME_UNCERTAIN')
+                save(self.out/'unlinked.json',state)
+            super().recover(scope)
 
 
 def main():

@@ -38,11 +38,64 @@ class TestOwner(unittest.TestCase):
             session.recover_by=o['now']()+o['dt'].timedelta(seconds=75)
             with self.assertRaisesRegex(ValueError,'RECOVERY_EXPIRED'):session.call(link)
             with patch.object(o['h']['Hosted'],'call',side_effect=ValueError('CONTROL_HTTP_429')) as parent:
-                with self.assertRaisesRegex(ValueError,'CONTROL_HTTP_429'):session.call(link,'PUT',{})
+                session.account='billingAccounts/test'
+                with self.assertRaisesRegex(ValueError,'BILLING_SCOPE'):session.call(link,'PUT',{})
                 session.recovering=False
                 with self.assertRaisesRegex(ValueError,'CONTROL_HTTP_429'):session.call(link)
-                self.assertEqual(parent.call_count,2)
+                self.assertEqual(parent.call_count,1)
             self.assertEqual(sleep.call_count,4)
+
+    def test_billing_put_quota_reconciliation(self):
+        import json
+        from unittest.mock import MagicMock
+        s=object.__new__(o['LiveSession'])
+        s.api={'decode':json.loads}
+        t=MagicMock()
+        s.sessions=(t,)
+        s.account='billingAccounts/test'
+        link=o['h']['b']['LINK']
+        off=dict(projectId=o['P'],billingEnabled=False,billingAccountName='')
+        on=dict(off,billingEnabled=True,billingAccountName=s.account)
+        def reply(code,data):
+            obj=MagicMock()
+            obj.__enter__.return_value=SimpleNamespace(status_code=code,content=json.dumps(data).encode(),headers={})
+            return obj
+        for inverse,state,count in [(False,off,2),(False,on,1),(True,on,2),(True,off,1)]:
+            with tempfile.TemporaryDirectory() as tmp,patch.object(o['time'],'sleep') as sleep:
+                s.out=Path(tmp)
+                s.recovering=inverse
+                s.billing_dispatch=s.recover_by=o['now']()+o['dt'].timedelta(minutes=5)
+                t.reset_mock()
+                t.put.side_effect=[reply(429,{}),reply(200,off if inverse else on)]
+                t.get.return_value=reply(200,state)
+                body=dict(billingAccountName='' if inverse else s.account)
+                if not inverse and state==on:
+                    with self.assertRaisesRegex(ValueError,'ACCOUNT_DRIFT'):s.call(link,'PUT',body)
+                else:self.assertEqual(s.call(link,'PUT',body),off if inverse else on)
+                self.assertEqual(t.put.call_count,count)
+                sleep.assert_called_once_with(65)
+        with tempfile.TemporaryDirectory() as tmp:
+            s.out=Path(tmp)
+            (s.out/'link.intent').touch()
+            t.reset_mock()
+            t.get.return_value=reply(200,off)
+            s.recover(dict(recoverBy=s.recover_by))
+            self.assertEqual(o['read'](s.out/'unlinked.json'),off)
+            self.assertEqual(t.get.call_count,2)
+            t.put.assert_not_called()
+        with tempfile.TemporaryDirectory() as tmp,patch.object(o['time'],'sleep'):
+            s.out=Path(tmp)
+            t.put.side_effect=[reply(429,{}),reply(429,{})]
+            t.get.side_effect=[reply(200,on),reply(200,on),reply(200,off)]
+            self.assertEqual(s.call(link,'PUT',dict(billingAccountName='')),off)
+            self.assertEqual(t.put.call_count,2)
+        with tempfile.TemporaryDirectory() as tmp:
+            s.out=Path(tmp)
+            t.reset_mock()
+            t.put.side_effect=TimeoutError()
+            with self.assertRaises(TimeoutError):s.call(link,'PUT',dict(billingAccountName=''))
+            t.put.assert_called_once()
+            t.get.assert_not_called()
 
     def test_hosted_retained_receipts_no_replay(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -96,8 +149,14 @@ class TestOwner(unittest.TestCase):
             renewed=o['save'](renewal/'approval.json',dict(prior=g2,images=images,owner='owner',
                 decision='ACCEPT',maxRehearsals=1,executionAllowed=False,until=until.isoformat(),
                 review={},files={'review.json':review}))
+            quota=root/'live-quota'
+            quota.mkdir()
+            put(o['QUOTA_CLAIM'],dict(prior=last,journal=str(quota)))
+            put('live-quota/unlinked.json',dict(projectId=o['P'],billingEnabled=False))
+            stopped=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                                 for f in [root/o['QUOTA_CLAIM'],*quota.iterdir()]})
             with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered,
-                            RECOVERED_EFFECTIVE=last,RENEWAL_PIN=renewed):
+                            RECOVERED_EFFECTIVE=last,RENEWAL_PIN=renewed,RECOVERED_QUOTA=stopped):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)

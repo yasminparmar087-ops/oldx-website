@@ -330,13 +330,22 @@ class TestOwner(unittest.TestCase):
             put('live-storage/revocation-recovery/restored.json',dict(body=dict(state='DISABLED')))
             recovered_storage=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
                 for f in [root/o['STORAGE_CLAIM'],*storage.rglob('*')] if f.is_file()})
+            timeout=root/'live-timeout'
+            (timeout/'troubleshooter').mkdir(parents=True)
+            put(o['TIMEOUT_CLAIM'],dict(prior=recovered_storage,journal=str(timeout)))
+            put('live-timeout/unlinked.json',dict(projectId=o['P'],billingEnabled=False))
+            put('live-timeout/effective-revocation',dict(checks=list(range(19))))
+            put('live-timeout/troubleshooter/restored.json',dict(body=dict(state='DISABLED')))
+            recovered_timeout=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                for f in [root/o['TIMEOUT_CLAIM'],*timeout.rglob('*')] if f.is_file()})
             with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered,
+                            RECOVERED_TIMEOUT=recovered_timeout,
                             RECOVERED_PRELINK=recovered_prelink,RECOVERED_STORAGE=recovered_storage,
                             RECOVERED_EFFECTIVE=last,RENEWAL_PIN=renewed,RECOVERED_QUOTA=stopped):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)
-                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_storage)
+                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_timeout)
                 owner.scope=dict(recoverBy=until-o['dt'].timedelta(minutes=1))
                 proof=owner.retained_proof(owner.inputs['retainedBuild'])
                 self.assertTrue(owner.accept_changed_images(proof,images))

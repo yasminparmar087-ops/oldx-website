@@ -96,8 +96,8 @@ def endpoint(resource):
 def role_requirements(*,original_packet=False):
     # A preexisting role with exactly these permissions may be reused.
     # Custom-role availability and support require current provider verification.
-    # The retained build packet predates both sets of deleted role IDs.
-    prefix='Step05Pilot' if original_packet else 'Step05PilotR3'
+    # The retained build packet predates the deleted role IDs.
+    prefix='Step05Pilot' if original_packet else 'Step05PilotR4'
     return {kind:dict(suggestedRole=('roles/run.servicesInvoker' if kind=='Invoke'
                                     else PROJECT+'/roles/'+prefix+kind),
                        permissions=sorted(perms)) for kind,perms in ROLES.items()}

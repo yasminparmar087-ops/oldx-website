@@ -728,7 +728,9 @@ STORAGE_CLAIM='hosted-46cdbc67.claim'
 RECOVERED_STORAGE='70e4d6a17e964b7a9241ef72d11b02336016089178877ae0344f75fc2e41a8b3'
 TIMEOUT_CLAIM='hosted-5e5bc304.claim'
 RECOVERED_TIMEOUT='fca445cf91d1f63be8354101f939f7a36fba51ed70b108aef97eb87a9da62547'
-REHEARSAL_BASE='133c2de345caf9e9cf728bfe190be0d9c572a919'
+JOB_CLAIM='hosted-133c2de3.claim'
+RECOVERED_JOB='19186eb5423e86faffb5032b922081e0484cd8c8d9ffd8c8770b00fbc954abe7'
+REHEARSAL_BASE='938a6a29cffbb1c9a88467f5142e78beb1bf0750'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -776,7 +778,8 @@ def hosted_inputs(folder):
          and not (journal/'link.intent').exists(),'PRELINK_RECOVERY_DRIFT')
     for claim_name,pin,restoration in (
             (STORAGE_CLAIM,RECOVERED_STORAGE,'revocation-recovery'),
-            (TIMEOUT_CLAIM,RECOVERED_TIMEOUT,'troubleshooter')):
+            (TIMEOUT_CLAIM,RECOVERED_TIMEOUT,'troubleshooter'),
+            (JOB_CLAIM,RECOVERED_JOB,'recovery-only/troubleshooter')):
         claim=folder/claim_name
         stopped=json.loads(private(claim))
         journal=Path(stopped['journal'])
@@ -789,6 +792,9 @@ def hosted_inputs(folder):
              and len(set(read(journal/'effective-revocation')['checks']))==19
              and read(journal/restoration/'restored.json')['body']['state']=='DISABLED'
              and not (journal/'hosted-acceptance').exists(),'STORAGE_RECOVERY_DRIFT')
+    need(LiveSession.confirmed_off(read(journal/'recovery-only/unlinked.json'))
+         and read(journal/'probe-00-retired')['deleted'] is True
+         and read(journal/'retire-fixture.verified')['absent'] is True,'JOB_RECOVERY_DRIFT')
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -951,7 +957,7 @@ class Owner:
              accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_TIMEOUT,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_JOB,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):
@@ -962,15 +968,15 @@ class Owner:
         m['compile_changes'](self.plan,current,definitions,scope['start'],scope['end'])
 
     def reviewed_preimage(self,resource,current):
-        # Compare the exact empty-policy transition from the pinned R2 rollback.
+        # Compare the exact R3 rollback against the original empty policies.
         # Never substitute the old ETag in a write or in the live journal.
         if (set(current)!={'etag','version'} or type(current['version']) is not int
                 or current['version']!=1 or not current['etag']
-                or self.scope.get('retainedBuild',{}).get('recoveredAttempt')!=RECOVERED_TIMEOUT):
+                or self.scope.get('retainedBuild',{}).get('recoveredAttempt')!=RECOVERED_JOB):
             return current
         prior=self.folder/'live-a3k1e9ok'
-        restored=h['bound'](prior/'controls-revoked',
-            'b91fd1bbce8b7aa7ed70f2ff89fc00002e644a025ff606038eb87197ba15c8e4')['policies']
+        restored=h['bound'](self.folder/'live-e1c0sutv/controls-revoked',
+            '458f084f625780fc64fe12af0ac50e9aa8581bbbfbb3288ce93d01505530c7f3')['policies']
         if restored.get(resource)!=current:return current
         original=h['bound'](prior/'controls-admit',
             '63a805316cc8d4151862d6359a26b6bd1b474cfbd181a865d1232193249e5353')['policies'][resource]

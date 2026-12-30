@@ -338,14 +338,25 @@ class TestOwner(unittest.TestCase):
             put('live-timeout/troubleshooter/restored.json',dict(body=dict(state='DISABLED')))
             recovered_timeout=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
                 for f in [root/o['TIMEOUT_CLAIM'],*timeout.rglob('*')] if f.is_file()})
+            job=root/'live-job'
+            (job/'recovery-only/troubleshooter').mkdir(parents=True)
+            put(o['JOB_CLAIM'],dict(prior=recovered_timeout,journal=str(job)))
+            for name in ('unlinked.json','recovery-only/unlinked.json'):
+                put('live-job/'+name,dict(projectId=o['P'],billingEnabled=False))
+            put('live-job/effective-revocation',dict(checks=list(range(19))))
+            put('live-job/recovery-only/troubleshooter/restored.json',dict(body=dict(state='DISABLED')))
+            put('live-job/probe-00-retired',dict(deleted=True))
+            put('live-job/retire-fixture.verified',dict(absent=True))
+            recovered_job=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                for f in [root/o['JOB_CLAIM'],*job.rglob('*')] if f.is_file()})
             with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered,
-                            RECOVERED_TIMEOUT=recovered_timeout,
+                            RECOVERED_TIMEOUT=recovered_timeout,RECOVERED_JOB=recovered_job,
                             RECOVERED_PRELINK=recovered_prelink,RECOVERED_STORAGE=recovered_storage,
                             RECOVERED_EFFECTIVE=last,RENEWAL_PIN=renewed,RECOVERED_QUOTA=stopped):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)
-                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_timeout)
+                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_job)
                 owner.scope=dict(recoverBy=until-o['dt'].timedelta(minutes=1))
                 proof=owner.retained_proof(owner.inputs['retainedBuild'])
                 self.assertTrue(owner.accept_changed_images(proof,images))
@@ -542,7 +553,7 @@ class TestOwner(unittest.TestCase):
         original={o['ROOT']+'services/'+v:dict(etag='old-'+k) for k,v in o['ROLES'].items()}
         restored={o['ROOT']+'services/'+v:dict(etag='new-'+k,version=1) for k,v in o['ROLES'].items()}
         services={k:dict(uid=k) for k in o['ROLES']}
-        owner.scope=dict(retainedBuild=dict(recoveredAttempt=o['RECOVERED_TIMEOUT']),
+        owner.scope=dict(retainedBuild=dict(recoveredAttempt=o['RECOVERED_JOB']),
             baselines={k:dict(service=copy.deepcopy(v),policy=dict(etag='old-'+k)) for k,v in services.items()})
         current=copy.deepcopy(restored)
         owner.reader.policy.side_effect=lambda k:current[o['ROOT']+'services/'+o['ROLES'][k]]

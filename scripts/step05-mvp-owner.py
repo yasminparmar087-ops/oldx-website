@@ -1305,6 +1305,13 @@ class LiveSession(h['Hosted']):
     forward_guard=None
     recovering=False
 
+    def connect(self):
+        super().connect()
+        # The bundled SDK's with_quota_project copies the OAuth access token
+        # without its expiry. Restore the deadline before the first request
+        # so google-auth refreshes proactively, including during recovery.
+        self.quota.credentials.expiry=self.sessions[0].credentials.expiry
+
     def service_read(self,send,url,deadline):
         return bounded_read(send,self.out,'service-read',deadline,self.forward_guard,'GET '+url)
 

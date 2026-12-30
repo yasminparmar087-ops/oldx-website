@@ -8,6 +8,25 @@ o=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner.py')))
 m=o['m']
 fixture=runpy.run_path(str(Path(__file__).with_name('step05-mvp-candidate-iam.test.py')))['CandidateIamTest']().fixture
 class TestOwner(unittest.TestCase):
+    def test_quota_refresh_deadline(self):
+        from unittest.mock import Mock
+        s=object.__new__(o['LiveSession'])
+        owner=Mock(token='synthetic',expiry=o['now']())
+        scoped=owner.with_quota_project.return_value
+        scoped.expiry=None
+        auth,plain=Mock(credentials=owner),Mock()
+        s.operator='owner@example.invalid'
+        s.api=dict(sdk=lambda operator:(auth,plain))
+        transport=Mock()
+        transport.AuthorizedSession.return_value.credentials=scoped
+        with patch.dict('sys.modules',{'google.auth.transport.requests':transport}):
+            s.connect()
+        owner.with_quota_project.assert_called_once_with(o['P'])
+        self.assertEqual(scoped.expiry,owner.expiry)
+        transport.AuthorizedSession.assert_called_once_with(scoped,max_refresh_attempts=0)
+        self.assertEqual(s.sessions,(auth,plain,s.quota))
+        self.assertFalse(s.quota.trust_env)
+
     def test_no_build_read_timeouts(self):
         import json
         from unittest.mock import MagicMock

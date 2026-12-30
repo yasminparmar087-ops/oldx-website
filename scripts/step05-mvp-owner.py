@@ -730,7 +730,9 @@ TIMEOUT_CLAIM='hosted-5e5bc304.claim'
 RECOVERED_TIMEOUT='fca445cf91d1f63be8354101f939f7a36fba51ed70b108aef97eb87a9da62547'
 JOB_CLAIM='hosted-133c2de3.claim'
 RECOVERED_JOB='19186eb5423e86faffb5032b922081e0484cd8c8d9ffd8c8770b00fbc954abe7'
-REHEARSAL_BASE='938a6a29cffbb1c9a88467f5142e78beb1bf0750'
+REFRESH_CLAIM='hosted-938a6a29.claim'
+RECOVERED_REFRESH='e61950b8a688c88b1b6692f15b1e8f5a0d5c592a3d2bdbd3e1cf030defee484c'
+REHEARSAL_BASE='47012b878dba21a34dc869837b07140e9520d5a8'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -779,7 +781,8 @@ def hosted_inputs(folder):
     for claim_name,pin,restoration in (
             (STORAGE_CLAIM,RECOVERED_STORAGE,'revocation-recovery'),
             (TIMEOUT_CLAIM,RECOVERED_TIMEOUT,'troubleshooter'),
-            (JOB_CLAIM,RECOVERED_JOB,'recovery-only/troubleshooter')):
+            (JOB_CLAIM,RECOVERED_JOB,'recovery-only/troubleshooter'),
+            (REFRESH_CLAIM,RECOVERED_REFRESH,'troubleshooter/recovery-401')):
         claim=folder/claim_name
         stopped=json.loads(private(claim))
         journal=Path(stopped['journal'])
@@ -792,9 +795,12 @@ def hosted_inputs(folder):
              and len(set(read(journal/'effective-revocation')['checks']))==19
              and read(journal/restoration/'restored.json')['body']['state']=='DISABLED'
              and not (journal/'hosted-acceptance').exists(),'STORAGE_RECOVERY_DRIFT')
-    need(LiveSession.confirmed_off(read(journal/'recovery-only/unlinked.json'))
-         and read(journal/'probe-00-retired')['deleted'] is True
-         and read(journal/'retire-fixture.verified')['absent'] is True,'JOB_RECOVERY_DRIFT')
+        if claim_name==JOB_CLAIM:
+            need(LiveSession.confirmed_off(read(journal/'recovery-only/unlinked.json'))
+                 and read(journal/'probe-00-retired')['deleted'] is True
+                 and read(journal/'retire-fixture.verified')['absent'] is True,'JOB_RECOVERY_DRIFT')
+    need(LiveSession.confirmed_off(read(journal/'unlinked-401-confirm.json'))
+         and read(journal/'dns-restored.json')['state']=='DISABLED','REFRESH_RECOVERY_DRIFT')
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -957,7 +963,7 @@ class Owner:
              accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_JOB,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_REFRESH,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):
@@ -972,7 +978,7 @@ class Owner:
         # Never substitute the old ETag in a write or in the live journal.
         if (set(current)!={'etag','version'} or type(current['version']) is not int
                 or current['version']!=1 or not current['etag']
-                or self.scope.get('retainedBuild',{}).get('recoveredAttempt')!=RECOVERED_JOB):
+                or self.scope.get('retainedBuild',{}).get('recoveredAttempt')!=RECOVERED_REFRESH):
             return current
         prior=self.folder/'live-a3k1e9ok'
         restored=h['bound'](self.folder/'live-e1c0sutv/controls-revoked',

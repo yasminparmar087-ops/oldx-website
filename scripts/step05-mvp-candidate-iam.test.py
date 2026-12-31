@@ -285,6 +285,17 @@ class ProbeLifecycleTest(CandidateIamTest):
             reader.call=Mock(return_value=dict(nextPageToken='cycle'))
             with self.assertRaisesRegex(ValueError,'PROBE_LOG_PAGINATION'):
                 m['collect_probe_log'](reader,one,2,deadline)
+            from unittest.mock import patch
+            with patch('time.sleep') as wait:
+                reader.call=Mock(side_effect=[dict(nextPageToken='a'),{},logs])
+                self.assertEqual(m['collect_probe_log'](reader,one,3,deadline),receipt)
+                self.assertEqual(reader.call.call_args.args[2],original)
+                wait.assert_called_once_with(10)
+                reader.call=Mock(return_value={})
+                with self.assertRaisesRegex(ValueError,'PROBE_LOG_COVERAGE'):
+                    m['collect_probe_log'](reader,one,4,deadline,recovery=True)
+                self.assertEqual(reader.call.call_count,3)
+                self.assertFalse((Path(tmp)/'probe-04-log.verified').exists())
             self.assertFalse(receipt['independentStateVerified'])
             self.assertFalse(receipt['hostedJourneyVerified'])
             bad=copy.deepcopy(logs)
@@ -1025,6 +1036,46 @@ class SigningBatchTest(unittest.TestCase):
         self.assertEqual(retire(),[])
         self.assertEqual(len(requests),1)
         self.assertTrue((self.session.out/'retire-fixture.verified').is_file())
+
+    def test_lost_delete_response_reconciles_without_replay(self):
+        from unittest.mock import Mock
+        fixture=m['fixture_payload']()
+        (_,resource,_),=m['probe_cases'](self.target,'publisher','fixture-create')
+        created=dict(bucket=resource.split('/')[3],name=self.target['fixture'],generation='82',etag='owned')
+        row=dict(permission='storage.objects.create',outcome='OK',resource=resource,
+                 contentSha256=fixture['sha256'],generation='82')
+        log=dict(actor='publisher',mode='fixture-create',executionUid='exec',probeResultsVerified=True,
+                 result=dict(subject=self.target['uids']['publisher'],rows=[row]))
+        for name,value in [('before',{resource:dict(resource=resource,absent=True)}),
+                           ('after',{resource:created}),('log.verified',log)]:
+            m['h']['save'](self.session.out/('probe-00-'+name),value)
+        observer=Mock()
+        observer.call.side_effect=[created,created,ValueError('CONTROL_HTTP_404'),ValueError('CONTROL_HTTP_404')]
+        transport=Mock()
+        transport.request.side_effect=ConnectionError()
+        self.session.sessions=[transport]
+        args=(self.session,observer,dict(fixture=dict(generation='82',sha256=fixture['sha256'])),self.stop)
+        self.assertEqual(m['retire_objects'](*args),['fixture'])
+        self.assertIn('GENERATION_RETAINED',(self.session.out/'retire-fixture.failure').read_text())
+        self.assertFalse((self.session.out/'retire-fixture.verified').exists())
+        self.assertEqual(m['retire_objects'](*args),[])
+        transport.request.assert_called_once()
+
+        # Explicit HTTP rejection must retain status and fail closed.
+        from unittest.mock import MagicMock
+        rejected=self.session.out/'rejected'
+        rejected.mkdir()
+        for path in self.session.out.glob('probe-00-*'):
+            (rejected/path.name).write_bytes(path.read_bytes())
+        self.session.out=rejected
+        observer.call.side_effect=[created]
+        transport.request.side_effect=None
+        response=MagicMock(status_code=403)
+        response.__enter__.return_value=response
+        transport.request.return_value=response
+        self.assertEqual(m['retire_objects'](*args),['fixture'])
+        self.assertIn('403',(rejected/'retire-fixture.response').read_text())
+        self.assertFalse((rejected/'retire-fixture.verified').exists())
 
 if __name__=='__main__':
     unittest.main()

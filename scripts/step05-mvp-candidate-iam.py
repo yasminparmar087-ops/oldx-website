@@ -659,20 +659,34 @@ def verify_probe_log(settled,response):
 
 def collect_probe_log(session,settled,index,until,*,recovery=False):
     """Exhaust a bounded exact query without replaying a Job."""
+    import time
     gate(type(index)==int and 0<=index<99 and now()+timedelta(seconds=20)<until,'PROBE_LOG_WINDOW')
     label='probe-%02d-log'%index
     gate(not (session.out/(label+'.json')).exists(),'PROBE_LOG_ALREADY_RECORDED')
     query=probe_log_request(settled)
     entries=[]
     seen=set()
+    waits=iter((10,20,None))
     for page in range(12):
         gate(now()+timedelta(seconds=20)<until,'PROBE_LOG_WINDOW')
         raw=session.call('https://logging.googleapis.com/v2/entries:list','POST',query)
         h['save'](session.out/(label+('-recovery' if recovery else '')+'-page-%02d'%page),raw)
+        gate(isinstance(raw,dict) and isinstance(raw.get('entries',[]),list)
+             and 'error' not in raw,'PROBE_LOG_COVERAGE')
         entries.extend(raw.get('entries',[]))
         gate(len(entries)<=1,'PROBE_LOG_COVERAGE')
         token=raw.get('nextPageToken')
-        if not token:break
+        if not token:
+            if entries:break
+            # A completed task may precede stdout visibility. Only restart
+            # a fully exhausted, empty query, sharing the same 12-page cap.
+            delay=next(waits)
+            gate(delay is not None and page<11,'PROBE_LOG_COVERAGE')
+            gate(now()+timedelta(seconds=delay+20)<until,'PROBE_LOG_WINDOW')
+            time.sleep(delay)
+            query=probe_log_request(settled)
+            seen.clear()
+            continue
         gate(isinstance(token,str) and token not in seen,'PROBE_LOG_PAGINATION')
         seen.add(token)
         query=dict(query,pageToken=token)
@@ -1342,6 +1356,7 @@ def retire_objects(session,observer,objects,until):
     for kind,index in (('activation',1),('fixture',0)):
         prefix='probe-%02d-'%index
         if kind not in objects and not (session.out/(prefix+'run.intent')).exists():continue
+        phase='ownership'
         try:
             def load(suffix):
                 return json.loads((session.out/(prefix+suffix)).read_bytes())
@@ -1380,30 +1395,41 @@ def retire_objects(session,observer,objects,until):
             request=dict(url=url+'?generation='+generation+'&ifGenerationMatch='+generation,
                          method='DELETE',etag=created['etag'],execution=log['executionUid'])
             if not intent.exists():
+                phase='preimage'
                 gate(now()+timedelta(seconds=40)<until and storage_state(observer,resource)==created,'OBJECT_DRIFT')
                 h['save'](intent,request)
                 # Storage deletion returns an empty 204. Never retry a missing response.
+                phase='delete'
                 try:
                     with session.sessions[0].request('DELETE',request['url'],allow_redirects=False,timeout=(5,15)) as r:
-                        gate(r.status_code==204,'OBJECT_DELETE_UNKNOWN')
+                        status=r.status_code
                 except Exception as exc:
-                    if type(exc).__name__ not in ('ReadTimeout','TimeoutError'):raise
-                    # Fall through to the generation and replacement checks below.
-                else:h['save'](session.out/(label+'.response'),dict(status=204))
+                    h['save'](session.out/(label+'.transport'),dict(error=type(exc).__name__))
+                else:
+                    h['save'](session.out/(label+'.response'),dict(status=status))
+                    gate(status==204,'OBJECT_DELETE_UNKNOWN')
             else:
                 gate(json.loads(intent.read_bytes())==request,'OBJECT_DELETE_DRIFT')
+            # Reconcile an ambiguous transport outcome by reads only.
+            phase='generation'
             try:
-                observer.call(url+'?generation='+generation)
+                retained=observer.call(url+'?generation='+generation)
             except ValueError as exc:
-                gate(str(exc)=='CONTROL_HTTP_404','GENERATION_UNKNOWN')
+                if str(exc)!='CONTROL_HTTP_404':raise
             else:
+                gate(retained==created,'OBJECT_DRIFT')
                 raise ValueError('GENERATION_RETAINED')
+            phase='current'
             gate(storage_state(observer,resource)==initial,'OBJECT_REPLACED')
             result=session.out/(label+'.verified')
             if not result.exists():
                 h['save'](result,dict(bucket=bucket,object=target[kind],generation=generation,absent=True))
-        except Exception:
+        except Exception as exc:
             unresolved.append(kind)
+            failure=session.out/('retire-'+kind+'.failure')
+            if not failure.exists():
+                reason=str(exc) if isinstance(exc,ValueError) and re.fullmatch('[A-Z_0-9]{2,80}',str(exc)) else type(exc).__name__
+                h['save'](failure,dict(phase=phase,reason=reason))
     return unresolved
 
 

@@ -423,7 +423,14 @@ class TestOwner(unittest.TestCase):
             put('live-billing/repair-scope.json',dict(integration=dict(signerPins=['pin'])))
             recovered_billing=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
                 for f in [root/o['BILLING_CLAIM'],*billing.rglob('*')] if f.is_file()})
+            role=root/'live-role'
+            shutil.copytree(billing,role)
+            put(o['ROLE_CLAIM'],dict(prior=recovered_billing,journal=str(role)))
+            put('live-role/controls-postlink',{})
+            recovered_role=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                for f in [root/o['ROLE_CLAIM'],*role.rglob('*')] if f.is_file()})
             with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered,
+                            RECOVERED_ROLE=recovered_role,
                             RECOVERED_BILLING=recovered_billing,
                             RECOVERED_LOG=recovered_log,
                             RECOVERED_REFRESH=recovered_refresh,
@@ -433,7 +440,7 @@ class TestOwner(unittest.TestCase):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)
-                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_billing)
+                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_role)
                 owner.scope=dict(recoverBy=until-o['dt'].timedelta(minutes=1))
                 proof=owner.retained_proof(owner.inputs['retainedBuild'])
                 self.assertTrue(owner.accept_changed_images(proof,images))

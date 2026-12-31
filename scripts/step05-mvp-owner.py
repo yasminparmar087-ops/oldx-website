@@ -737,7 +737,9 @@ LOG_CLAIM='hosted-47012b87.claim'
 RECOVERED_LOG='bac8407609ee547ca6293cd2401c35663805ae2cb99f25cdfb67c666ff3e36be'
 BILLING_CLAIM='hosted-f9a9e068.claim'
 RECOVERED_BILLING='f74195cf2ba028287000822532356fd3f7cd5fc6690ebc3674e99763bdc2fca5'
-REHEARSAL_BASE='7091a4ea783ff999ec40634226c440eb1e3619b7'
+ROLE_CLAIM='hosted-7091a4ea.claim'
+RECOVERED_ROLE='a5420fcc6a0f3cbcef64ec1ef36775faab92559f1dfee840cc4fac1455925427'
+REHEARSAL_BASE='b3de68ef7e49ad737eb58fa2058c2507e8d78775'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -842,19 +844,23 @@ def hosted_inputs(folder,rollback=None):
             rollback_policies(journal,pins,rollback)
     # The post-link failure consumed its claim before DNS or IAM writes.
     # Keep the last authenticated policies and advance the recovery chain.
-    claim=folder/BILLING_CLAIM
-    stopped=json.loads(private(claim))
-    journal=Path(stopped['journal'])
-    need(stopped['prior']==previous and journal.parent==folder and journal.resolve()==journal
-         and journal.name.startswith('live-'),'BILLING_CLAIM_DRIFT')
-    files=[claim,*journal.rglob('*')]
-    previous=digest({str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()})
-    need(previous==RECOVERED_BILLING and not any(f.is_symlink() for f in files)
-         and LiveSession.confirmed_off(read(journal/'unlinked.json'))
-         and read(journal/'unlink.response')==read(journal/'unlinked.json')
-         and read(journal/'signers-retired')['pins']==read(journal/'repair-scope.json')['integration']['signerPins']
-         and not any((journal/k).exists() for k in ('dns-enable.intent','candidate.claim','controls-postlink'))
-         and not list(journal.glob('candidate-iam-*.intent')),'BILLING_RECOVERY_DRIFT')
+    for name,pin,postlink in ((BILLING_CLAIM,RECOVERED_BILLING,False),
+                              (ROLE_CLAIM,RECOVERED_ROLE,True)):
+        claim=folder/name
+        stopped=json.loads(private(claim))
+        journal=Path(stopped['journal'])
+        need(stopped['prior']==previous and journal.parent==folder and journal.resolve()==journal
+             and journal.name.startswith('live-'),'BILLING_CLAIM_DRIFT')
+        files=[claim,*journal.rglob('*')]
+        previous=digest({str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()})
+        need(previous==pin and not any(f.is_symlink() for f in files)
+             and LiveSession.confirmed_off(read(journal/'unlinked.json'))
+             and read(journal/'unlink.response')==read(journal/'unlinked.json')
+             and read(journal/'signers-retired')['pins']==read(journal/'repair-scope.json')['integration']['signerPins']
+             and not any((journal/k).exists() for k in ('dns-enable.intent','candidate.claim'))
+             and (journal/'controls-postlink').is_file()==postlink
+             and not list(journal.glob('role-*.intent'))
+             and not list(journal.glob('candidate-iam-*.intent')),'BILLING_RECOVERY_DRIFT')
     if rollback is not None:rollback['pin']=previous
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
@@ -1020,7 +1026,7 @@ class Owner:
              accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_BILLING,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_ROLE,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):

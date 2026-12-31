@@ -788,7 +788,9 @@ ACTIVATION_CLAIM='hosted-d030760b.claim'
 RECOVERED_ACTIVATION='0a7c21e64e4773d31cfe680c02048531b4f2e23adb14a3354f7f4d6bb89c1a79'
 POLICY_BASE='c338037bc943585fb03c21a90ba234501d4550e2'
 RECOVERED_POLICY='e55821f7deb60df86da0af344e3d03b1d6903d25f5167db6374c4c19873478a4'
-REHEARSAL_BASE='6830b864abd98b29e872c6f37c23dba2e04c668b'
+PUBLISHER_BASE='6830b864abd98b29e872c6f37c23dba2e04c668b'
+RECOVERED_PUBLISHER='d9645796b8182cb8ccfd2fd4aa2d89b1cd24c827ad9d51897746f4374abcdc0d'
+REHEARSAL_BASE='a7bcff2c72e37ec759fcb5aae870d5bed7e54efe'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -979,7 +981,27 @@ def hosted_inputs(folder,rollback=None):
          and LiveSession.confirmed_off(read(journal/'unlinked.json'))
          and read(journal/'unlink.response')==read(journal/'unlinked.json')
          and not (journal/'hosted-acceptance').exists(),'POLICY_RECOVERY_DRIFT')
-    if rollback is not None:rollback['pin']=previous
+    claim=folder/('hosted-'+PUBLISHER_BASE[:8]+'.claim')
+    stopped=json.loads(private(claim))
+    journal=Path(stopped['journal'])
+    need(stopped['prior']==previous and stopped['base']==PUBLISHER_BASE and journal.parent==folder
+         and journal.resolve()==journal and journal.name.startswith('live-'),'PUBLISHER_CLAIM_DRIFT')
+    files=[claim,*journal.rglob('*')]
+    pins={str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()}
+    previous=digest(pins)
+    recovery=journal/'recovery-only'
+    need(previous==RECOVERED_PUBLISHER and not any(f.is_symlink() for f in files)
+         and stopped['decision']==digest(read(journal/'repair-scope.json'))==read(journal/'approval.json')['scope']
+         and all(LiveSession.confirmed_off(read(p)) for p in (journal/'unlinked.json',recovery/'unlinked.json'))
+         and read(recovery/'retire-fixture.verified')['absent'] is True
+         and read(journal/'probe-00-retired')['deleted'] is True
+         and len(set(read(journal/'effective-revocation')['checks']))==19
+         and read(journal/'dns-restored.json')['state']=='DISABLED'
+         and read(journal/'troubleshooter/restored.json')['body']['state']=='DISABLED'
+         and not (journal/'hosted-acceptance').exists(),'PUBLISHER_RECOVERY_DRIFT')
+    if rollback is not None:
+        rollback_policies(journal,pins,rollback)
+        rollback['pin']=previous
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -1151,7 +1173,7 @@ class Owner:
              accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_POLICY,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_PUBLISHER,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):

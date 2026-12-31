@@ -80,6 +80,43 @@ class TestOwner(unittest.TestCase):
             with self.assertRaises(TimeoutError):s.call('https://example.invalid/commit','POST',{})
             auth.request.assert_called_once()
 
+    def test_policy_connection_loss_shares_read_budget_only(self):
+        import json
+        from unittest.mock import MagicMock,Mock
+        # The owner loads Requests from the Cloud SDK only after confirmation.
+        lost=type('ConnectionError',(Exception,),{'__module__':'requests.exceptions'})
+        tls=type('SSLError',(lost,),{'__module__':'requests.exceptions'})
+        s=object.__new__(o['LiveSession'])
+        s.api={'decode':json.loads}
+        s.stop=o['now']()+o['dt'].timedelta(minutes=5)
+        api=m['endpoint'](m['secret_parent']('trust'))
+        reply=MagicMock(status_code=200,content=b'{"etag":"current"}')
+        reply.__enter__.return_value=reply
+        with tempfile.TemporaryDirectory() as tmp,patch.object(o['time'],'sleep') as sleep:
+            s.out=Path(tmp)
+            for recovering in (False,True):
+                s.recovering=recovering
+                auth=Mock()
+                s.sessions=(auth,)
+                auth.request.side_effect=[TimeoutError(),lost(),reply]
+                self.assertEqual(m['policy_read'](s,dict(api=api)),{'etag':'current'})
+                self.assertEqual(auth.request.call_count,3)
+                self.assertEqual([c.args[0] for c in sleep.call_args_list],[5,15])
+                sleep.reset_mock()
+            record=o['read'](next(s.out.glob('provider-read-connection-*')))
+            self.assertEqual(record['endpoint'],'GET '+api['read'].split('?')[0])
+            self.assertEqual(record['attempt'],2)
+            for error,url,method,count in [(lost,api['read'],'GET',3),(tls,api['read'],'GET',1),
+                                           (lost,api['write'],'POST',1)]:
+                auth.request.reset_mock()
+                auth.request.side_effect=error()
+                with self.assertRaises(error):s.call(url,method)
+                self.assertEqual(auth.request.call_count,count)
+            s.stop=o['now']()+o['dt'].timedelta(seconds=21)
+            auth.request.reset_mock()
+            with self.assertRaisesRegex(ValueError,'READ_DEADLINE'):s.call(api['read'])
+            auth.request.assert_called_once()
+
     def test_cleanup_iam_deadline(self):
         import json
         from unittest.mock import MagicMock,Mock

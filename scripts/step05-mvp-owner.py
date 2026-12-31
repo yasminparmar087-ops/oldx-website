@@ -202,8 +202,14 @@ def bounded_read(send,out,label,until,guard=None,endpoint=None):
         try:
             response=send()
         except Exception as exc:
-            if type(exc).__name__ not in ('ReadTimeout','TimeoutError'):raise
-            save(out/(label+'-timeout-'+secrets.token_hex(6)),dict(attempt=attempt+1,utc=now().isoformat(),
+            # Requests also wraps exhausted transport errors in ConnectionError.
+            # Match the concrete SDK error, excluding TLS and proxy subclasses.
+            if type(exc).__name__ in ('ReadTimeout','TimeoutError'):
+                category='timeout'
+            elif (type(exc).__module__,type(exc).__name__)==('requests.exceptions','ConnectionError'):
+                category='connection'
+            else:raise
+            save(out/(label+'-'+category+'-'+secrets.token_hex(6)),dict(attempt=attempt+1,utc=now().isoformat(),
                  endpoint=endpoint,error=type(exc).__name__))
             if attempt==2:raise
             delay=(5,15)[attempt]

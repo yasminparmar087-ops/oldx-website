@@ -49,6 +49,11 @@ test('private health uses assigned actor metadata and exact origin',async()=>{
  assert.equal(out.independentObservationRequired,true);
  assert.equal(m.requests.length,3);
 });
+const billingFailure=fetcher=>async(...args)=>{
+ const response=await fetcher(...args);
+ return response.status===403?Response.json({error:{code:403,status:'PERMISSION_DENIED',
+  details:[{reason:'BILLING_DISABLED'}]}},{status:403}):response;
+};
 test('backend read probes are GET-only, reject 404 as proof',async()=>{
  const input={actor:'backend',target,objects,mode:'storage-read',deadline:now+60000};
  const m=transport('backend','storage-read');
@@ -56,6 +61,7 @@ test('backend read probes are GET-only, reject 404 as proof',async()=>{
  assert.equal(out.rows.filter(x=>x.outcome==='OK').length,2);
  assert.equal(out.rows.filter(x=>x.outcome==='PERMISSION_DENIED').length,4);
  assert.equal(out.writeProbesRun,false);
+ await assert.rejects(probe(input,billingFailure(transport('backend','storage-read').fetch),()=>now),/STORAGE_DENIAL_SHAPE/);
  await assert.rejects(probe(input,transport('backend','storage-read',404).fetch,()=>now),/STORAGE_NOT_DENIED/);
 });
 
@@ -93,7 +99,8 @@ test('exact synthetic create modes use generation-zero and reject ambiguous deni
  assert.equal((await probe(f,fake('publisher',200,'fixture'),()=>now)).rows[0].generation,'42');
  await assert.rejects(probe(f,fake('publisher',412,'fixture'),()=>now),/CREATE_READBACK/);
  await assert.rejects(probe({...f,publication},fake('publisher',200,'fixture'),()=>now),/FIXTURE_PIN/);
- assert.equal(posts,5);
+ await assert.rejects(probe(denial,billingFailure(fake('client',403)),()=>now),/STORAGE_CREATE_NOT_DENIED/);
+ assert.equal(posts,6);
 });
 
 test('internal journey keeps IAM, assertion and Firebase sessions separate and stops on ambiguous writes',async()=>{

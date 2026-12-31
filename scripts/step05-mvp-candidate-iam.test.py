@@ -774,11 +774,12 @@ class SigningBatchTest(unittest.TestCase):
         path=url[len(m['SECRET_API']):]
         if path in self.pre:
             return self.pre[path]
-        if path.endswith('/versions?pageSize=1'):
+        if path.endswith(('/versions?pageSize=1','/versions?pageSize=2')):
             return dict(versions=[v for k,v in self.live.items() if k.startswith(path.split('?')[0]+'/')])
         if path.endswith(':addVersion'):
             self.assertEqual(method,'POST')
-            name=path.split(':')[0]+'/versions/1'
+            parent=path.split(':')[0]
+            name=parent+'/versions/'+('2' if parent+'/versions/1' in self.live else '1')
             self.assertNotIn(name,self.live)
             self.calls.append(name)
             payload=body['payload']
@@ -799,6 +800,15 @@ class SigningBatchTest(unittest.TestCase):
         return obj
 
     def test_sign_attach_publish_and_retire(self):
+        self.sign_attach_publish_and_retire('1')
+
+    def test_replacement_signed_mounts(self):
+        self.session.mount_history={k:dict(name=m['secret_parent'](k)+'/versions/1',state='DISABLED',etag='prior')
+                                    for k in self.mounts}
+        self.live.update({v['name']:copy.deepcopy(v) for v in self.session.mount_history.values()})
+        self.sign_attach_publish_and_retire('2')
+
+    def sign_attach_publish_and_retire(self,version):
         import json,base64
         from cryptography.hazmat.primitives import hashes,serialization
         from cryptography.hazmat.primitives.asymmetric import rsa,padding
@@ -838,7 +848,7 @@ class SigningBatchTest(unittest.TestCase):
             return keys[role].sign(raw,padding.PKCS1v15(),hashes.SHA256())
         def attach(versions):
             order.append('attach')
-            self.assertEqual(versions,dict(config='1',trust='1',cursor='1'))
+            self.assertEqual(versions,dict.fromkeys(self.mounts,version))
             return {r:dict(serviceUid=baselines[r]['uid'],revision=name+'-p-'+run[1:],
                 readbackSha256=m['digest'](name),ingress='internal',invokerIamDisabled=False,
                 oldPercent=100,candidatePercent=0,oldRevision=name+'-off') for r,name in m['SERVICES'].items()}
@@ -849,10 +859,12 @@ class SigningBatchTest(unittest.TestCase):
         signed=m['signed_batch'](self.session,scope,fixture,sign,attach,publish)
         self.assertEqual(order,['controller','attach','observation','publish','lifecycle','lifecycle'])
         self.assertEqual(signed['lifecycle']['activation']['generation'],'34')
-        cursor=self.values[m['secret_parent']('cursor')+'/versions/1']
+        cursor=self.values[m['secret_parent']('cursor')+'/versions/'+version]
         self.assertEqual(len(cursor),32)
-        cfg=json.loads(self.values[m['secret_parent']('config')+'/versions/1'])
+        cfg=json.loads(self.values[m['secret_parent']('config')+'/versions/'+version])
         self.assertEqual(cfg['configuration'],signed['configuration'])
+        for role in signed['configuration']['roles'].values():
+            self.assertTrue(all(v.endswith('/versions/'+version) for v in role['attachments'].values()))
         journal=b''.join(f.read_bytes() for f in self.session.out.iterdir())
         self.assertNotIn(base64.b64encode(cursor),journal)
         self.assertNotIn(b'PUBLIC KEY',journal)
@@ -862,6 +874,22 @@ class SigningBatchTest(unittest.TestCase):
         self.assertEqual(m['disable_mounts'](self.session,self.mounts,self.stop),[])
         self.assertEqual(m['disable_mounts'](self.session,self.mounts,self.stop),[])
         self.assertEqual(len(self.calls),6)
+
+    def test_replacement_only_publishes_and_disables_new_versions(self):
+        from unittest.mock import patch
+        prior={k:dict(name=m['secret_parent'](k)+'/versions/1',state='DISABLED',etag='prior') for k in self.mounts}
+        self.session.mount_history=prior
+        self.live.update({v['name']:copy.deepcopy(v) for v in prior.values()})
+        for field,value in [('state','ENABLED'),('etag','drift')]:
+            with patch.dict(self.live[prior['trust']['name']],{field:value}):
+                with self.assertRaisesRegex(ValueError,'SECRET_OCCUPIED'):
+                    m['publish_mounts'](self.session,self.mounts,b'{}','a'*64)
+        self.assertFalse(self.calls)
+        self.assertEqual(m['publish_mounts'](self.session,self.mounts,b'{}','a'*64),dict.fromkeys(prior,'2'))
+        self.assertEqual(m['disable_mounts'](self.session,self.mounts,self.stop),[])
+        for key,item in prior.items():
+            self.assertEqual(self.live[item['name']],item)
+            self.assertEqual(self.live[m['secret_parent'](key)+'/versions/2']['state'],'DISABLED')
 
     def test_uncertain_secret_has_no_retry_or_retirement(self):
         def fail(*args):

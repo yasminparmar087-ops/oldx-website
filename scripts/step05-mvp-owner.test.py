@@ -438,7 +438,17 @@ class TestOwner(unittest.TestCase):
             put('live-fixture/recovery-only/retire-fixture.verified',dict(absent=True))
             recovered_fixture=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
                 for f in [root/o['FIXTURE_CLAIM'],*fixture_journal.rglob('*')] if f.is_file()})
+            activation=root/'live-activation'
+            shutil.copytree(fixture_journal,activation)
+            (activation/'revision-recovery').mkdir()
+            put(o['ACTIVATION_CLAIM'],dict(prior=recovered_fixture,journal=str(activation)))
+            put('live-activation/revision-recovery/after.json',dict(projectId=o['P'],billingEnabled=False))
+            put('live-activation/revision-recovery/activation-receipt-correction.json',dict(corrected=dict(absent=True)))
+            put('live-activation/probe-02-retired',dict(deleted=True))
+            recovered_activation=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                for f in [root/o['ACTIVATION_CLAIM'],*activation.rglob('*')] if f.is_file()})
             with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered,
+                            RECOVERED_ACTIVATION=recovered_activation,
                             RECOVERED_FIXTURE=recovered_fixture,
                             RECOVERED_ROLE=recovered_role,
                             RECOVERED_BILLING=recovered_billing,
@@ -450,7 +460,7 @@ class TestOwner(unittest.TestCase):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)
-                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_fixture)
+                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_activation)
                 owner.scope=dict(recoverBy=until-o['dt'].timedelta(minutes=1))
                 proof=owner.retained_proof(owner.inputs['retainedBuild'])
                 self.assertTrue(owner.accept_changed_images(proof,images))
@@ -754,6 +764,9 @@ class TestOwner(unittest.TestCase):
             r.__enter__.return_value=r
             return r
         for case,reason,count in [('ready',None,2),('wrong-project','CONTROL_HTTP_400',1),
+                ('403-ready',None,2),('403-other','CONTROL_HTTP_403',1),
+                ('403-service','CONTROL_HTTP_403',1),('403-iam','CONTROL_HTTP_403',1),
+                ('403-mixed','CONTROL_HTTP_403',1),('403-persistent','POLICY_BILLING_UNAVAILABLE',3),
                 ('unrelated','CONTROL_HTTP_400',1),('outside','CONTROL_HTTP_400',1),
                 ('drift','ACCOUNT_DRIFT',1),('expired','READ_DEADLINE',1),
                 ('persistent','POLICY_BILLING_UNAVAILABLE',3)]:
@@ -774,7 +787,16 @@ class TestOwner(unittest.TestCase):
                 if case=='unrelated':payload['error']['status']='INVALID_ARGUMENT'
                 auth=MagicMock()
                 reader.sessions=(auth,)
-                auth.request.side_effect=[reply(400,payload) for _ in range(3 if case=='persistent' else 1)]+[reply(200,before[key])]
+                if case.startswith('403-'):
+                    info={'@type':'type.googleapis.com/google.rpc.ErrorInfo','domain':'googleapis.com',
+                          'reason':'IAM_PERMISSION_DENIED' if case=='403-iam' else 'BILLING_DISABLED',
+                          'metadata':dict(consumer='projects/'+('other' if case=='403-other' else o['P']),
+                              containerInfo=o['P'],service='other' if case=='403-service' else 'secretmanager.googleapis.com')}
+                    details=[info,{'@type':'type.googleapis.com/google.rpc.Help'}]
+                    if case=='403-mixed':details.append(dict(info,reason='IAM_PERMISSION_DENIED'))
+                    payload=dict(error=dict(code=403,status='PERMISSION_DENIED',details=details))
+                auth.request.side_effect=[reply(payload['error']['code'],payload)
+                    for _ in range(3 if case.endswith('persistent') else 1)]+[reply(200,before[key])]
                 if reason:
                     with self.assertRaisesRegex(ValueError,reason):reader.call(url)
                 else:

@@ -235,7 +235,16 @@ def candidate_request(plan,role,baseline,live,versions,*,image=None):
     run=plan['target']['run']
     gate(re.fullmatch(r'r[a-f0-9]{24}',run) is not None,'CANDIDATE_RUN')
     spec=corrected(plan)['privateOff'][role]
-    rev=validate(spec,live)
+    if 'restoredRevision' in baseline:
+        validate(spec,live,require_ready=False)
+        rev=baseline['revision']
+        st=live['status']
+        gate(live==baseline['service'] and st['latestCreatedRevisionName']==baseline['restoredRevision']
+             and str(st['observedGeneration'])==str(live['metadata']['generation'])
+             and any(c['type']=='Ready' and c['status']=='True' for c in st['conditions'])
+             and traffic_facts(st['traffic'])==[(rev,100,'')],'CANDIDATE_OFF_DRIFT')
+    else:
+        rev=validate(spec,live)
     meta=live['metadata']
     gate(meta['uid']==baseline['uid'] and rev==baseline['revision']
          and live['spec']['traffic']==[dict(revisionName=rev,percent=100)],'CANDIDATE_OFF_DRIFT')

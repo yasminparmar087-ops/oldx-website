@@ -22,6 +22,9 @@ async function bounded(r,limit=1048576){
  return Buffer.concat(chunks);
 }
 export async function probe(input,transport=fetch,clock=Date.now){
+ const deniedByIam=e=>e?.code===403&&!e.details?.some(x=>x.reason==='BILLING_DISABLED')&&
+  !e.errors?.some(x=>x.reason==='accountDisabled')&&(e.status==='PERMISSION_DENIED'||
+   e.errors?.some(x=>x.reason==='forbidden'||x.reason==='insufficientPermissions'));
  const {actor,target,objects,mode,deadline,publication}=input;
  const writes=['fixture-create','activation-create','denied-create'];
  check(Object.hasOwn(names,actor)&&target.project===P&&target.number===N&&
@@ -69,8 +72,7 @@ export async function probe(input,transport=fetch,clock=Date.now){
   // No retry. External controller journals intent before starting the Job.
   const r=await request(url,{Authorization:'Bearer '+access,'Content-Type':type},raw);
   const response=await bounded(r,32768),value=JSON.parse(response);
-  if(denied){const e=value.error;check(r.status===403&&e?.code===403&&(e.status==='PERMISSION_DENIED'||
-   e.errors?.some(x=>x.reason==='forbidden'||x.reason==='insufficientPermissions')),'STORAGE_CREATE_NOT_DENIED');}
+  if(denied)check(r.status===403&&deniedByIam(value.error),'STORAGE_CREATE_NOT_DENIED');
   else check(r.status===200&&value.bucket===bucket&&value.name===name&&/^[1-9][0-9]{0,19}$/.test(value.generation)&&
    value.size===String(raw.length)&&value.contentType===type,'CREATE_READBACK');
   rows.push({permission:'storage.objects.create',resource:'projects/_/buckets/'+bucket+'/objects/'+name,http:r.status,
@@ -104,8 +106,7 @@ export async function probe(input,transport=fetch,clock=Date.now){
    else{
     check(r.status===403,'STORAGE_NOT_DENIED');
     const e=JSON.parse(raw).error;
-    check(e?.code===403&&(e.status==='PERMISSION_DENIED'||
-      e.errors?.some(x=>x.reason==='forbidden'||x.reason==='insufficientPermissions')),'STORAGE_DENIAL_SHAPE');
+    check(deniedByIam(e),'STORAGE_DENIAL_SHAPE');
    }
    rows.push({permission:c.list?'storage.objects.list':'storage.objects.get',
     resource:'projects/_/buckets/'+bucket(c.k)+(c.list?'':'/objects/'+object),

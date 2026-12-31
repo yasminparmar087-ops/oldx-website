@@ -608,7 +608,7 @@ def restore_revision(s,reader,role,baseline,until):
          candidate['name'].split('/')[-1]==rev and candidate['containers'][0]['image']==
          request['spec']['template']['spec']['containers'][0]['image'],'REVISION_IDENTITY')
     spec=copy.deepcopy(h['corrected'](s.plan)['privateOff'][role])
-    restore=name+'-r-'+s.plan['target']['run'][1:]
+    restore=baseline.get('nextRestore',name+'-r-'+s.plan['target']['run'][1:])
     spec['metadata']['resourceVersion']=current['metadata']['resourceVersion']
     spec['spec']['template']['metadata']['name']=restore
     spec['spec']['traffic']=[dict(revisionName=baseline['revision'],percent=100)]
@@ -625,6 +625,23 @@ def restore_revision(s,reader,role,baseline,until):
     m['job_operation'](s,op,until)
     wait_for(lambda:optional(reader,ref) is None,until,'REVISION_STILL_PRESENT')
     save(s.out/('retired-'+role),dict(uid=fresh['uid'],revision=rev,off=restore,absent=True))
+
+
+def replacement_baselines(original,rollback,attempt):
+    result=copy.deepcopy(original)
+    for role,base in result.items():
+        record=rollback['restored'][role]
+        live=record['service']
+        expected=copy.deepcopy(base['service']['spec'])
+        expected['template']['metadata']['name']=record['restore']['name'].split('/')[-1]
+        expected['traffic']=[dict(revisionName=base['revision'],percent=100)]
+        need(live['spec']==expected and live['metadata']['uid']==base['uid']
+             and record['original']['name'].split('/')[-1]==base['revision']
+             and h['traffic_facts'](live['status']['traffic'])==[(base['revision'],100,'')],
+             'RESTORED_BASELINE_DRIFT')
+        base.update(service=live,restoredRevision=expected['template']['metadata']['name'],
+                    nextRestore=ROLES[role]+'-r-'+attempt[:24])
+    return result
 
 
 def verify_traffic(reader,plan,baselines):
@@ -767,7 +784,9 @@ ROLE_CLAIM='hosted-7091a4ea.claim'
 RECOVERED_ROLE='a5420fcc6a0f3cbcef64ec1ef36775faab92559f1dfee840cc4fac1455925427'
 FIXTURE_CLAIM='hosted-b3de68ef.claim'
 RECOVERED_FIXTURE='43b168c19c57814ffe3186acb7c9c32c670947e49707ee6d784a7d4b9087993e'
-REHEARSAL_BASE='d030760bc2aefb80a878041fffc421815204a074'
+ACTIVATION_CLAIM='hosted-d030760b.claim'
+RECOVERED_ACTIVATION='0a7c21e64e4773d31cfe680c02048531b4f2e23adb14a3354f7f4d6bb89c1a79'
+REHEARSAL_BASE='c338037bc943585fb03c21a90ba234501d4550e2'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -910,7 +929,40 @@ def hosted_inputs(folder,rollback=None):
          and not (journal/'hosted-acceptance').exists(),'FIXTURE_RECOVERY_DRIFT')
     if rollback is not None:
         rollback_policies(journal,pins,rollback)
+    claim=folder/ACTIVATION_CLAIM
+    stopped=json.loads(private(claim))
+    journal=Path(stopped['journal'])
+    need(stopped['prior']==previous and journal.parent==folder and journal.resolve()==journal
+         and journal.name.startswith('live-'),'ACTIVATION_CLAIM_DRIFT')
+    files=[claim,*journal.rglob('*')]
+    pins={str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()}
+    previous=digest(pins)
+    final=journal/'revision-recovery'
+    need(previous==RECOVERED_ACTIVATION and not any(f.is_symlink() for f in files)
+         and LiveSession.confirmed_off(read(final/'after.json'))
+         and read(final/'activation-receipt-correction.json')['corrected']['absent'] is True
+         and read(journal/'retire-fixture.verified')['absent'] is True
+         and read(journal/'probe-02-retired')['deleted'] is True
+         and len(set(read(journal/'effective-revocation')['checks']))==19
+         and read(journal/'dns-restored.json')['state']=='DISABLED'
+         and read(journal/'troubleshooter/restored.json')['body']['state']=='DISABLED'
+         and not (journal/'hosted-acceptance').exists(),'ACTIVATION_RECOVERY_DRIFT')
+    if rollback is not None:
+        rollback_policies(journal,pins,rollback)
         rollback['pin']=previous
+        rollback['restored']={}
+        rollback['disabled']={}
+        def retained(name):
+            return h['bound'](journal/name,pins[journal.name+'/'+name])
+        for role in ROLES:
+            record=retained('revision-recovery/final-'+role)
+            need(retained('revision-recovery/retire-'+role+'.verified')['absent'] is True,'RETIREMENT_DRIFT')
+            rollback['restored'][role]=record
+        for key in m['MOUNTS']:
+            row=retained('mount-'+key+'-disable.response')
+            need(row['state']=='DISABLED' and row['etag'] and m['secret_name_matches'](row['name'],key,'/versions/1'),
+                 'MOUNT_RECOVERY_DRIFT')
+            rollback['disabled'][key]=row
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -1038,6 +1090,13 @@ class Owner:
         if 'retainedBuild' in self.inputs:
             print('One no-build rehearsal. Setup 75 minutes, hosted 20, recovery 100.',
                   'USD 12 stop, USD 3 recovery reserve, USD 15 ceiling. Verify unlink and settle delayed charges.')
+            cost=scope['cost']
+            total=sum(Decimal(str(cost[k])) for k in (gross_field(cost),'standbyAndLagINR','forecastINR'))
+            print('Retained INR gross',cost[gross_field(cost)],'plus prior lag reserve',cost['standbyAndLagINR'],
+                  'plus combined forecast',cost['forecastINR'],'=',total,
+                  '(USD %.2f at retained rate).'%(total/Decimal(str(cost['INRperUSD']))))
+            print('Check current gross before credits plus all unposted charges and remaining work',
+                  'against this allowance. Include the latest rehearsal and recovery relink exactly once.')
         print('Confirm only if the retained trial and rate remain conservative and the combined INR',
               scope['cost']['forecastINR'],'covers all prior attempts including delayed charges,',
               'this window and recovery. The earlier admission reserve remains separate.',
@@ -1075,7 +1134,7 @@ class Owner:
              accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_FIXTURE,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_ACTIVATION,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):
@@ -1177,7 +1236,7 @@ class Owner:
         m['empty_mounts'](self.reader,mounts)
         requests={}
         for role in ROLES:
-            versions={k:'1' for k in mounts if k!='cursor' or role=='backend'}
+            versions={k:s['mountVersions'][k] for k in mounts if k!='cursor' or role=='backend'}
             requests[role]=digest(h['candidate_request'](plan,role,s['baselines'][role],live[role],versions,image=s['images'][role]))
         s.update(mounts=mounts,requests=requests,definitions=defs,roleChangesHash=role_pin,policies=current,iamHash=digest(self.changes))
         s['signing'].update(proposal=proposal_for(s,s['decisionHash']),evidence=dict(
@@ -1415,6 +1474,10 @@ def configure(owner,job,off,subnet,work):
                  for entry in d['acceptedFindings'].values()),'FINDING_DISPOSITION')
     docs=Documents(s,owner.reader,scope)
     attempt=secrets.token_hex(16)
+    if reuse:
+        scope['baselines']=replacement_baselines(off['services'],owner.rollback,attempt)
+        s.mount_history=owner.reader.mount_history=owner.rollback['disabled']
+    scope['mountVersions']=m['next_mount_versions'](s)
     scope['integration']=dict(inputs=digest(d),operator=s.operator,account=s.account,runner=sha(Path(__file__).read_bytes()),
         builder=scope['builder'],cost=scope['cost'],dns=scope['temporaryDNS'],link=scope['link'],unlink=scope['unlink'],
         billingQuotaProject=P,
@@ -1422,7 +1485,8 @@ def configure(owner,job,off,subnet,work):
         controls=d['review'],signerPins=owner.signers.pins,isolatedWorkers=['controller','observation','lifecycle'],
         iam=packet['grants'],roleAttempt=attempt,roles=m['role_requirements'](attempt=attempt),baseline=packet['baseline'],
         candidates={r:name+'-p-'+run[1:] for r,name in ROLES.items()},
-        restoreOff={r:name+'-r-'+run[1:] for r,name in ROLES.items()},
+        restoreOff={r:scope['baselines'][r].get('nextRestore',name+'-r-'+run[1:]) for r,name in ROLES.items()},
+        mountVersions=scope['mountVersions'],offPreimages=digest(scope['baselines']),
         seed=docs.records,cleanupPrefix=docs.prefix,permanentLedgerReadOnly=docs.ledger,
         testJob=ROOT+'jobs/step05-probe-'+run,users=['synthetic-c2-'+run+'-'+k for k in ('seller','buyer')],
         recovery=d['recovery'],limits=packet['limits'],product=False,production=False)
@@ -1450,14 +1514,29 @@ class LiveSession(h['Hosted']):
         need(bool(getattr(self,'_role_attempt',None)),'ROLE_SCOPE')
         return self._role_attempt
 
-    def wait_for_policy_billing(self,url,raw):
+    def wait_for_policy_billing(self,url,raw,status):
         urls,owner,expiry,delays=self.billing_window
         if url not in urls or self.recovering or owner.recovering:return False
         try:
             error=json.loads(raw)['error']
-            if (error['code']!=400 or error['status']!='FAILED_PRECONDITION' or
-                error['details']!=[{'@type':'type.googleapis.com/google.rpc.PreconditionFailure',
-                    'violations':[dict(type='BILLING_DISABLED',subject=N)]}]):return False
+            if error['code']!=status:return False
+            if status==400:
+                if (error['status']!='FAILED_PRECONDITION' or
+                    error['details']!=[{'@type':'type.googleapis.com/google.rpc.PreconditionFailure',
+                        'violations':[dict(type='BILLING_DISABLED',subject=N)]}]):return False
+            elif status==403:
+                if error['status']!='PERMISSION_DENIED':return False
+                # Service Infrastructure can report billing propagation as
+                # ErrorInfo. Never infer it from a status or message alone.
+                info,=[v for v in error['details'] if v['@type'] not in (
+                    'type.googleapis.com/google.rpc.LocalizedMessage','type.googleapis.com/google.rpc.Help')]
+                meta=info['metadata']
+                if (info['@type']!='type.googleapis.com/google.rpc.ErrorInfo'
+                    or info['reason']!='BILLING_DISABLED' or info['domain']!='googleapis.com'
+                    or meta['consumer']!='projects/'+P or meta['containerInfo']!=P
+                    or meta['service']!='secretmanager.googleapis.com'
+                    or not url.startswith(m['SECRET_API']+'projects/'+P+'/secrets/')):return False
+            else:return False
         except (ValueError,KeyError,TypeError):return False
         until=min(self.stop,expiry)
         delay=next(delays,None)
@@ -1650,7 +1729,7 @@ class LiveSession(h['Hosted']):
                         g['save'](self.out/(label+'.raw'),raw)
                         save(self.out/(label+'.json'),dict(method=method,endpoint=url.split('?')[0],
                              request=digest([method,url,body]),status=code,response=sha(raw),utc=now().isoformat()))
-                if code==400 and eligible and self.wait_for_policy_billing(url,raw):continue
+                if code in (400,403) and eligible and self.wait_for_policy_billing(url,raw,code):continue
                 raise ValueError('CONTROL_HTTP_'+str(code))
         return super().call(url,method,body)
 

@@ -1072,8 +1072,18 @@ def secret_name_matches(name,key,version=''):
     return name in [secret_parent(key).replace(PROJECT,'projects/'+project)+version for project in (P,N)]
 
 
+def next_mount_versions(session):
+    history=getattr(session,'mount_history',{})
+    gate(not history or set(history)==set(MOUNTS),'MOUNT_HISTORY')
+    for key,row in history.items():
+        gate(secret_name_matches(row['name'],key,'/versions/1') and row['state']=='DISABLED'
+             and row['etag'],'MOUNT_HISTORY')
+    return dict.fromkeys(MOUNTS,'2' if history else '1')
+
+
 def empty_mounts(session,preimages):
-    """Only initial publication to the three already provisioned empty secrets."""
+    """Require zero active versions and exactly the authenticated history."""
+    expected=next_mount_versions(session)
     gate(set(preimages)==set(MOUNTS),'SECRET_COVERAGE')
     for key in MOUNTS:
         gate(now()+timedelta(seconds=30)<session.stop,'SECRET_WINDOW')
@@ -1083,9 +1093,10 @@ def empty_mounts(session,preimages):
         gate(secret_name_matches(secret['name'],key) and secret.get('etag') and digest(secret)==preimages[key]
              and len(replicas)==1 and replicas[0].get('location')=='asia-south1'
              and not secret.get('versionAliases'),'SECRET_DRIFT')
-        versions=session.call(url+'/versions?pageSize=1')
-        gate(not versions.get('versions') and not versions.get('nextPageToken') and
-             versions.get('totalSize',0)==0,'SECRET_OCCUPIED')
+        prior=[] if expected[key]=='1' else [session.mount_history[key]]
+        versions=session.call(url+'/versions?pageSize='+str(len(prior)+1))
+        gate(versions.get('versions',[])==prior and not versions.get('nextPageToken') and
+             versions.get('totalSize',len(prior))==len(prior),'SECRET_OCCUPIED')
 
 
 def payload_checksum(data):
@@ -1099,6 +1110,7 @@ def payload_checksum(data):
 
 def publish_mounts(session,preimages,config,trust):
     import secrets,base64
+    versions=next_mount_versions(session)
     gate(isinstance(config,bytes) and 0<len(config)<=65536 and re.fullmatch('[a-f0-9]{64}',trust),'MOUNT_SIZE')
     empty_mounts(session,preimages)
     gate(not any((session.out/('mount-'+k+'.intent')).exists() for k in MOUNTS),'MOUNT_NO_REPLAY')
@@ -1112,14 +1124,14 @@ def publish_mounts(session,preimages,config,trust):
                     preimage=preimages[key],run=session.plan['target']['run']))
         result=session.call(url+':addVersion','POST',dict(payload=dict(
             data=base64.b64encode(data).decode(),dataCrc32c=payload_checksum(data))))
-        gate(secret_name_matches(result['name'],key,'/versions/1') and result.get('etag') and
+        gate(secret_name_matches(result['name'],key,'/versions/'+versions[key]) and result.get('etag') and
              result.get('state')=='ENABLED' and result.get('clientSpecifiedPayloadChecksum') is True,
              'MOUNT_WRITE_UNCERTAIN')
         meta={k:result[k] for k in ('name','etag','state')}
         h['save'](session.out/(label+'.response'),meta)
-        live=session.call(url+'/versions/1')
+        live=session.call(url+'/versions/'+versions[key])
         gate(all(live.get(k)==v for k,v in meta.items()),'MOUNT_READBACK')
-    return dict.fromkeys(MOUNTS,'1')
+    return versions
 
 
 def disable_mounts(session,preimages,until):
@@ -1135,7 +1147,7 @@ def disable_mounts(session,preimages,until):
             gate(intent['run']==session.plan['target']['run'] and intent['parent']==secret_parent(key)
                  and intent['preimage']==preimages[key],'MOUNT_INTENT')
             post=json.loads((session.out/(label+'.response')).read_bytes())
-            gate(secret_name_matches(post['name'],key,'/versions/1') and post['etag']
+            gate(secret_name_matches(post['name'],key,'/versions/'+next_mount_versions(session)[key]) and post['etag']
                  and post['state']=='ENABLED','MOUNT_OWNERSHIP')
             url=SECRET_API+post['name']
             gate(now()+timedelta(seconds=30)<until,'MOUNT_RECOVERY_WINDOW')
@@ -1157,13 +1169,15 @@ def signed_batch(session,scope,fixture,sign,attach,publish):
     gate(fixture['object']==target['fixture'] and fixture['bucket']==P+'-step05-fixtures-'+N and
          fixture['sha256']=='22c3689729df208a89f4f7a2a845a8529578b3aba4f4ebda1bc3c9b95088e67c','FIXTURE_DRIFT')
     signed=scope['signing']
+    versions=next_mount_versions(session)
+    gate(scope.get('mountVersions',versions)==versions,'MOUNT_VERSION_DRIFT')
     facts={}
     for role,name in SERVICES.items():
         origin='https://'+name+'-'+N+'.asia-south1.run.app'
         facts[role]=dict(origin=origin,routeOrigin='https://'+h['PILOT_TAG']+'---'+origin[8:],
             principal=member(role).split(':')[1],uid=target['uids'][role],
             serviceUid=scope['baselines'][role]['uid'],revision=name+'-p-'+target['run'][1:],
-            image=scope['images'][role],attachments={k:secret_parent(k)+'/versions/1'
+            image=scope['images'][role],attachments={k:secret_parent(k)+'/versions/'+versions[k]
                 for k in MOUNTS if k!='cursor' or role=='backend'})
     inputs={k:signed[k] for k in ('publicKeys','signerPins','proposal','evidence','sourceRevision','managedPhotoId')}
     if 'repairRevision' in signed:

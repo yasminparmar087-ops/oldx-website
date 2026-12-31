@@ -399,7 +399,16 @@ class TestOwner(unittest.TestCase):
             put('live-refresh/troubleshooter/recovery-401/restored.json',dict(body=dict(state='DISABLED')))
             recovered_refresh=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
                 for f in [root/o['REFRESH_CLAIM'],*refresh.rglob('*')] if f.is_file()})
+            log=root/'live-log'
+            import shutil
+            shutil.copytree(job,log)
+            put(o['LOG_CLAIM'],dict(prior=recovered_refresh,journal=str(log)))
+            put('live-log/recovery-only/off-confirmed.json',dict(projectId=o['P'],billingEnabled=False))
+            put('live-log/dns-restored.json',dict(state='DISABLED'))
+            recovered_log=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                for f in [root/o['LOG_CLAIM'],*log.rglob('*')] if f.is_file()})
             with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered,
+                            RECOVERED_LOG=recovered_log,
                             RECOVERED_REFRESH=recovered_refresh,
                             RECOVERED_TIMEOUT=recovered_timeout,RECOVERED_JOB=recovered_job,
                             RECOVERED_PRELINK=recovered_prelink,RECOVERED_STORAGE=recovered_storage,
@@ -407,7 +416,7 @@ class TestOwner(unittest.TestCase):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)
-                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_refresh)
+                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_log)
                 owner.scope=dict(recoverBy=until-o['dt'].timedelta(minutes=1))
                 proof=owner.retained_proof(owner.inputs['retainedBuild'])
                 self.assertTrue(owner.accept_changed_images(proof,images))
@@ -604,22 +613,66 @@ class TestOwner(unittest.TestCase):
         original={o['ROOT']+'services/'+v:dict(etag='old-'+k) for k,v in o['ROLES'].items()}
         restored={o['ROOT']+'services/'+v:dict(etag='new-'+k,version=1) for k,v in o['ROLES'].items()}
         services={k:dict(uid=k) for k in o['ROLES']}
-        owner.scope=dict(retainedBuild=dict(recoveredAttempt=o['RECOVERED_REFRESH']),
+        owner.scope=dict(retainedBuild=dict(recoveredAttempt=o['RECOVERED_LOG']),
             baselines={k:dict(service=copy.deepcopy(v),policy=dict(etag='old-'+k)) for k,v in services.items()})
         current=copy.deepcopy(restored)
         owner.reader.policy.side_effect=lambda k:current[o['ROOT']+'services/'+o['ROLES'][k]]
-        def bound(path,pin):
-            return dict(policies={'controls-revoked':restored,'controls-admit':original}[path.name])
+        owner.rollback=dict(original=original,latest=restored,pin=o['RECOVERED_LOG'])
         key=next(iter(current))
-        with patch.dict(o['h'],bound=bound),patch.dict(owner.verify_off.__globals__,verify_traffic=lambda *_:services):
+        with patch.dict(owner.verify_off.__globals__,verify_traffic=lambda *_:services):
             self.assertEqual(owner.verify_off(),services)
             self.assertEqual(current,restored)
-            for change in (dict(etag='unseen'),dict(version=3),dict(bindings=[dict(role='roles/run.invoker',
+            for change in (dict(etag='unseen'),dict(version=True),dict(version=3),dict(bindings=[dict(role='roles/run.invoker',
                     members=['allUsers'])]),dict(auditConfigs=[{}])):
                 with patch.dict(current[key],change),self.assertRaisesRegex(ValueError,'OFF_PREIMAGE'):
                     owner.verify_off()
             with patch.dict(services['reader'],uid='different'),self.assertRaisesRegex(ValueError,'OFF_PREIMAGE'):
                 owner.verify_off()
+
+    def test_successive_authenticated_rollbacks(self):
+        owner=object.__new__(o['Owner'])
+        owner.rollback={}
+        key=o['ROOT']+'services/'+o['ROLES']['reader']
+        original=before=dict(etag='initial')
+        journal=Path('/offline/live-test')
+        collect=o['rollback_policies']
+        for tag in ('first','second','third'):
+            after=dict(etag=tag,version=1)
+            files={'controls-admit':dict(policies={key:before}),
+                   'candidate-iam-00.intent':{},
+                   'candidate-iam-00-undo.intent':dict(url=m['endpoint'](key)['write']),
+                   'candidate-iam-00-undo.response':after,'candidate-iam-00.restored':after}
+            if tag=='first':files['controls-revoked']=dict(policies={key:after})
+            raw={k:o['encode'](v) for k,v in files.items()}
+            pins={journal.name+'/'+k:o['sha'](v) for k,v in raw.items()}
+            with patch.dict(collect.__globals__,private=lambda p:raw[p.name]):
+                collect(journal,pins,owner.rollback)
+                raw['controls-admit']=b'{}'
+                with self.assertRaisesRegex(ValueError,'ROLLBACK_RECEIPT_DRIFT'):
+                    collect(journal,pins,owner.rollback)
+            owner.rollback['pin']=o['digest'](pins)
+            owner.scope=dict(retainedBuild=dict(recoveredAttempt=owner.rollback['pin']))
+            self.assertEqual(owner.reviewed_preimage(key,after),original)
+            self.assertEqual(after['etag'],tag)
+            for stale in (original,before):
+                with self.assertRaisesRegex(ValueError,'OFF_PREIMAGE'):
+                    owner.reviewed_preimage(key,stale)
+            before=after
+
+        plan,live,defs,start,end=fixture()
+        live[key]=after
+        owner.rollback['original']={**live,key:original}
+        owner.rollback['latest']=live
+        owner.scope['recoverBy']=end
+        owner.inputs,owner.plan,owner.session,owner.reader={},plan,SimpleNamespace(operator='owner'),None
+        pins={k:o['digest'](m['normalized'](v)) for k,v in owner.rollback['original'].items()}
+        with tempfile.TemporaryDirectory() as tmp,patch.dict(owner.controls.__globals__,
+                reviewed=lambda *_:dict(policies=pins),verify_principals=lambda *_:{},policies=lambda *_:live):
+            owner.out=Path(tmp)
+            current=owner.controls('admit')
+            self.assertEqual(o['read'](owner.out/'controls-admit')['policies'][key],after)
+            change=m['compile_changes'](plan,current,defs,start,end)[key]
+            self.assertEqual(change['writeBody']['policy']['etag'],'third')
 
     def test_staged_policy_coverage_and_drift(self):
         from unittest.mock import Mock

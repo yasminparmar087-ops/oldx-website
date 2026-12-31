@@ -732,7 +732,9 @@ JOB_CLAIM='hosted-133c2de3.claim'
 RECOVERED_JOB='19186eb5423e86faffb5032b922081e0484cd8c8d9ffd8c8770b00fbc954abe7'
 REFRESH_CLAIM='hosted-938a6a29.claim'
 RECOVERED_REFRESH='e61950b8a688c88b1b6692f15b1e8f5a0d5c592a3d2bdbd3e1cf030defee484c'
-REHEARSAL_BASE='47012b878dba21a34dc869837b07140e9520d5a8'
+LOG_CLAIM='hosted-47012b87.claim'
+RECOVERED_LOG='bac8407609ee547ca6293cd2401c35663805ae2cb99f25cdfb67c666ff3e36be'
+REHEARSAL_BASE='f9a9e06861384eadbf53457ff1b86c3b1477de5e'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -753,7 +755,35 @@ def recovered_hosted(folder,latest=False):
     return pin
 
 
-def hosted_inputs(folder):
+def rollback_policies(journal,pins,chain):
+    # Only consume bytes authenticated by the enclosing recovery digest.
+    def load(name):
+        raw=private(journal/name)
+        need(sha(raw)==pins[journal.name+'/'+name],'ROLLBACK_RECEIPT_DRIFT')
+        return json.loads(raw)
+    admitted=load('controls-admit')['policies']
+    if chain:
+        need(encode(admitted)==encode(chain['latest']),'ROLLBACK_CHAIN_DRIFT')
+    final=admitted.copy()
+    for index,key in enumerate(sorted(admitted)):
+        label='candidate-iam-%02d'%index
+        if journal.name+'/'+label+'.intent' not in pins:continue
+        if journal.name+'/'+label+'.noeffect' in pins:
+            need(encode(load(label+'.noeffect'))==encode(admitted[key]),'ROLLBACK_NOEFFECT')
+            continue
+        restored=load(label+'.restored')
+        need(load(label+'-undo.intent')['url']==m['endpoint'](key)['write']
+             and encode(restored)==encode(load(label+'-undo.response'))
+             and isinstance(restored.get('etag'),str) and restored['etag']
+             and m['restored_policy'](admitted[key],restored),'ROLLBACK_POLICY_DRIFT')
+        final[key]=restored
+    if journal.name+'/controls-revoked' in pins:
+        need(encode(load('controls-revoked')['policies'])==encode(final),'ROLLBACK_READBACK_DRIFT')
+    chain.setdefault('original',admitted)
+    chain['latest']=final
+
+
+def hosted_inputs(folder,rollback=None):
     need(not (folder/NEXT_CLAIM).exists(),'HOSTED_HOLD')
     recovered_hosted(folder)
     recovered_hosted(folder,latest=True)
@@ -782,25 +812,32 @@ def hosted_inputs(folder):
             (STORAGE_CLAIM,RECOVERED_STORAGE,'revocation-recovery'),
             (TIMEOUT_CLAIM,RECOVERED_TIMEOUT,'troubleshooter'),
             (JOB_CLAIM,RECOVERED_JOB,'recovery-only/troubleshooter'),
-            (REFRESH_CLAIM,RECOVERED_REFRESH,'troubleshooter/recovery-401')):
+            (REFRESH_CLAIM,RECOVERED_REFRESH,'troubleshooter/recovery-401'),
+            (LOG_CLAIM,RECOVERED_LOG,'recovery-only/troubleshooter')):
         claim=folder/claim_name
         stopped=json.loads(private(claim))
         journal=Path(stopped['journal'])
         need(stopped['prior']==previous and journal.parent==folder and journal.resolve()==journal
              and journal.name.startswith('live-'),'STORAGE_CLAIM')
         files=[claim,*journal.rglob('*')]
-        previous=digest({str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()})
+        pins={str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()}
+        previous=digest(pins)
         need(previous==pin and not any(f.is_symlink() for f in files)
              and LiveSession.confirmed_off(read(journal/'unlinked.json'))
              and len(set(read(journal/'effective-revocation')['checks']))==19
              and read(journal/restoration/'restored.json')['body']['state']=='DISABLED'
              and not (journal/'hosted-acceptance').exists(),'STORAGE_RECOVERY_DRIFT')
-        if claim_name==JOB_CLAIM:
+        if claim_name in (JOB_CLAIM,LOG_CLAIM):
             need(LiveSession.confirmed_off(read(journal/'recovery-only/unlinked.json'))
                  and read(journal/'probe-00-retired')['deleted'] is True
                  and read(journal/'retire-fixture.verified')['absent'] is True,'JOB_RECOVERY_DRIFT')
-    need(LiveSession.confirmed_off(read(journal/'unlinked-401-confirm.json'))
-         and read(journal/'dns-restored.json')['state']=='DISABLED','REFRESH_RECOVERY_DRIFT')
+        if claim_name in (REFRESH_CLAIM,LOG_CLAIM):
+            confirm='unlinked-401-confirm.json' if claim_name==REFRESH_CLAIM else 'recovery-only/off-confirmed.json'
+            need(LiveSession.confirmed_off(read(journal/confirm))
+                 and read(journal/'dns-restored.json')['state']=='DISABLED','REFRESH_RECOVERY_DRIFT')
+        if rollback is not None:
+            rollback_policies(journal,pins,rollback)
+            rollback['pin']=previous
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -963,7 +1000,7 @@ class Owner:
              accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_REFRESH,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_LOG,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):
@@ -974,19 +1011,18 @@ class Owner:
         m['compile_changes'](self.plan,current,definitions,scope['start'],scope['end'])
 
     def reviewed_preimage(self,resource,current):
-        # Compare the exact R3 rollback against the original empty policies.
-        # Never substitute the old ETag in a write or in the live journal.
-        if (set(current)!={'etag','version'} or type(current['version']) is not int
-                or current['version']!=1 or not current['etag']
-                or self.scope.get('retainedBuild',{}).get('recoveredAttempt')!=RECOVERED_REFRESH):
-            return current
-        prior=self.folder/'live-a3k1e9ok'
-        restored=h['bound'](self.folder/'live-e1c0sutv/controls-revoked',
-            '458f084f625780fc64fe12af0ac50e9aa8581bbbfbb3288ce93d01505530c7f3')['policies']
-        if restored.get(resource)!=current:return current
-        original=h['bound'](prior/'controls-admit',
-            '63a805316cc8d4151862d6359a26b6bd1b474cfbd181a865d1232193249e5353')['policies'][resource]
-        return original if set(original)=={'etag'} and original['etag'] else current
+        # Comparison only. controls() journals and returns the live policy.
+        retained=self.scope.get('retainedBuild')
+        if not retained:return current
+        chain=self.rollback
+        need(chain['pin']==retained['recoveredAttempt'],'ROLLBACK_CHAIN_DRIFT')
+        original=chain['original'][resource]
+        if set(original)!={'etag'} or not original['etag']:return current
+        need(encode(current)==encode(chain['latest'][resource])
+             and set(current) in ({'etag'},{'etag','version'})
+             and type(current.get('version',1)) is int and current.get('version',1)==1,
+             'OFF_PREIMAGE')
+        return original
 
     def verify_off(self):
         live=verify_traffic(self.reader,self.plan,self.scope['baselines'])
@@ -1546,7 +1582,8 @@ def main():
             finish(out,dict(target=dict(project=P)))
             print('G8 evidence reconciled. Review required. Product and Production OFF.')
             return
-        inputs=execution_inputs(folder)
+        rollback={}
+        inputs=hosted_inputs(folder,rollback) if (folder/'build.claim').exists() else replacement_inputs(folder)
         need(subprocess.check_output(['node','-v'],timeout=10).strip()==b'v24.22.3','NODE_VERSION')
         journal,job,plan,operator,request,_,op=x['prior'](home)
         trial,_=h['retained'](journal,op)
@@ -1571,6 +1608,7 @@ def main():
         signers=Signers()
         stack.callback(signers.close)
         owner=Owner(session,reader,folder,inputs,signers)
+        owner.rollback=rollback
         work=Path(stack.enter_context(tempfile.TemporaryDirectory(dir='/var/tmp')))
         scope=configure(owner,job,off,subnet,work)
         print('Private journal',out,flush=True)

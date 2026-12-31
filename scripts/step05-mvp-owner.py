@@ -1041,7 +1041,16 @@ class Owner:
         expected=review['policies']
         if phase=='prelink':
             expected={k:pin for k,pin in expected.items() if '/cryptoKeys/' not in k and '/secrets/' not in k}
-        current=policies(self.reader,expected)
+        if phase=='postlink':
+            # Billing admission and the downstream service's billing view
+            # can disagree. Only the four deferred reads may wait for it.
+            deferred={m['endpoint'](k)['read'] for k in expected
+                      if '/cryptoKeys/' in k or '/secrets/' in k}
+            self.reader.billing_window=(deferred,self.session,scope['buildExpiry'],iter((65,130)))
+        try:
+            current=policies(self.reader,expected)
+        finally:
+            if phase=='postlink':self.reader.billing_window=None
         if phase=='revoked':
             need(all(m['restored_policy'](self.scope['policies'][k],v) for k,v in current.items()),'IAM_RECOVERY')
         elif phase!='readback':
@@ -1346,6 +1355,33 @@ def configure(owner,job,off,subnet,work):
 class LiveSession(h['Hosted']):
     forward_guard=None
     recovering=False
+    billing_window=None
+
+    def wait_for_policy_billing(self,url,raw):
+        urls,owner,expiry,delays=self.billing_window
+        if url not in urls or self.recovering or owner.recovering:return False
+        try:
+            error=json.loads(raw)['error']
+            if (error['code']!=400 or error['status']!='FAILED_PRECONDITION' or
+                error['details']!=[{'@type':'type.googleapis.com/google.rpc.PreconditionFailure',
+                    'violations':[dict(type='BILLING_DISABLED',subject=N)]}]):return False
+        except (ValueError,KeyError,TypeError):return False
+        until=min(self.stop,expiry)
+        delay=next(delays,None)
+        need(delay is not None,'POLICY_BILLING_UNAVAILABLE')
+        need(owner.out==self.out and owner.linked(read(self.out/'link.verified'))
+             and (self.out/'alert.verified').is_file() and not (self.out/'unlink.intent').exists(),
+             'BILLING_SCOPE')
+        for wait in (delay,0):
+            owner.forward_guard()
+            need(now()+dt.timedelta(seconds=wait+45)<until,'READ_DEADLINE')
+            state=owner.billing_request(h['b']['LINK'],None,until)
+            need(owner.linked(state),'ACCOUNT_DRIFT')
+            if wait:
+                need(now()+dt.timedelta(seconds=wait+45)<until,'READ_DEADLINE')
+                time.sleep(wait)
+        owner.forward_guard()
+        return True
 
     def connect(self):
         super().connect()
@@ -1508,12 +1544,21 @@ class LiveSession(h['Hosted']):
             # explicit user project for DNS, Service Usage and Budgets.
             transport=self.quota if dns or url.startswith((h['b']['SERVICE'],h['b']['BUDGET'])) else self.sessions[0]
             send=lambda:transport.request(method,url,json=body,timeout=(5,15),allow_redirects=False)
-            with bounded_read(send,self.out,'provider-read',self.stop,self.forward_guard,
-                              method+' '+url.split('?')[0]) as response:
-                if response.status_code!=200 and response.status_code!=404:
-                    g['save'](self.out/('provider-error-'+secrets.token_hex(6)+'.raw'),response.content)
-                need(response.status_code==200,'CONTROL_HTTP_'+str(response.status_code))
-                return self.api['decode'](response.content)
+            while True:
+                window=self.billing_window
+                eligible=window and method=='GET' and body is None and url in window[0]
+                with bounded_read(send,self.out,'provider-read',min(self.stop,window[2]) if eligible else self.stop,
+                                  window[1].forward_guard if eligible else self.forward_guard,
+                                  method+' '+url.split('?')[0]) as response:
+                    code,raw=response.status_code,response.content
+                    if code==200:return self.api['decode'](raw)
+                    if code!=404:
+                        label='provider-error-'+secrets.token_hex(6)
+                        g['save'](self.out/(label+'.raw'),raw)
+                        save(self.out/(label+'.json'),dict(method=method,endpoint=url.split('?')[0],
+                             request=digest([method,url,body]),status=code,response=sha(raw),utc=now().isoformat()))
+                if code==400 and eligible and self.wait_for_policy_billing(url,raw):continue
+                raise ValueError('CONTROL_HTTP_'+str(code))
         return super().call(url,method,body)
 
     def arm_cleanup_deadline(self,until,*,services=False):

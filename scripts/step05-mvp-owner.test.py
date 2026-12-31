@@ -706,9 +706,55 @@ class TestOwner(unittest.TestCase):
                         if key in deferred:owner.verify_linked_policies()
                         else:owner.controls('prelink')
 
+    def test_deferred_policy_billing_propagation(self):
+        import json
+        from unittest.mock import MagicMock
+        plan,before,*_=fixture()
+        key=next(k for k in before if '/secrets/' in k)
+        url=m['endpoint'](key)['read']
+        error=dict(error=dict(code=400,status='FAILED_PRECONDITION',details=[
+            {'@type':'type.googleapis.com/google.rpc.PreconditionFailure',
+             'violations':[dict(type='BILLING_DISABLED',subject=o['N'])]}]))
+        def reply(code,value):
+            r=MagicMock(status_code=code,content=o['encode'](value))
+            r.__enter__.return_value=r
+            return r
+        for case,reason,count in [('ready',None,2),('wrong-project','CONTROL_HTTP_400',1),
+                ('unrelated','CONTROL_HTTP_400',1),('outside','CONTROL_HTTP_400',1),
+                ('drift','ACCOUNT_DRIFT',1),('expired','READ_DEADLINE',1),
+                ('persistent','POLICY_BILLING_UNAVAILABLE',3)]:
+            with self.subTest(case=case),tempfile.TemporaryDirectory() as tmp,patch.object(o['time'],'sleep') as sleep:
+                reader,owner=[object.__new__(o['LiveSession']) for _ in range(2)]
+                reader.out=owner.out=Path(tmp)
+                owner.account='billingAccounts/test'
+                state=dict(projectId=o['P'],billingAccountName=owner.account,billingEnabled=True)
+                o['save'](owner.out/'link.verified',state)
+                o['save'](owner.out/'alert.verified',{})
+                owner.forward_guard=MagicMock()
+                owner.billing_request=MagicMock(return_value={} if case=='drift' else state)
+                reader.api=dict(decode=json.loads)
+                reader.stop=o['now']()+o['dt'].timedelta(seconds=50 if case=='expired' else 600)
+                reader.billing_window=({url},owner,reader.stop,iter((65,130))) if case!='outside' else None
+                payload=copy.deepcopy(error)
+                if case=='wrong-project':payload['error']['details'][0]['violations'][0]['subject']='other'
+                if case=='unrelated':payload['error']['status']='INVALID_ARGUMENT'
+                auth=MagicMock()
+                reader.sessions=(auth,)
+                auth.request.side_effect=[reply(400,payload) for _ in range(3 if case=='persistent' else 1)]+[reply(200,before[key])]
+                if reason:
+                    with self.assertRaisesRegex(ValueError,reason):reader.call(url)
+                else:
+                    self.assertEqual(reader.call(url),before[key])
+                    self.assertEqual(owner.billing_request.call_count,2)
+                self.assertEqual(auth.request.call_count,count)
+                self.assertEqual(sleep.call_count,count-1)
+                meta=o['read'](next(reader.out.glob('provider-error-*.json')))
+                self.assertEqual(meta['endpoint'],url.split('?')[0])
+                self.assertEqual(meta['response'],o['sha'](o['encode'](payload)))
+
     def test_linked_check_precedes_dns_and_rolls_back(self):
         from unittest.mock import Mock
-        for failure in (None,'POLICY_DRIFT','READ_DENIED','CONTROL_HTTP_429'):
+        for failure in (None,'POLICY_DRIFT','READ_DENIED','CONTROL_HTTP_429','POLICY_BILLING_UNAVAILABLE'):
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as tmp:
                 calls=[]
                 session,owner=Mock(),Mock()

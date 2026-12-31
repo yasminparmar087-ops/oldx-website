@@ -440,12 +440,15 @@ def job_operation(session,operation,until):
     name=operation['name']
     gate(re.fullmatch(r'projects/(?:'+P+'|'+N+r')/locations/asia-south1/operations/[A-Za-z0-9._-]+',name),
          'JOB_OPERATION_SCOPE')
-    for i in range(60):
+    # Inspect the initial operation and every response, including poll 60.
+    for i in range(61):
         if operation.get('done'):
             gate('error' not in operation and 'response' in operation,'JOB_OPERATION_FAILED')
             return operation['response']
-        gate(now()+timedelta(seconds=25)<until,'JOB_OPERATION_PENDING')
-        time.sleep(3)
+        # Allow slower Job starts without more requests or a later deadline.
+        delay=3 if i<30 else 6
+        gate(i<60 and now()+timedelta(seconds=22+delay)<until,'JOB_OPERATION_PENDING')
+        time.sleep(delay)
         operation=session.call(RUN_V2+name)
         gate(operation['name']==name,'JOB_OPERATION_DRIFT')
     raise ValueError('JOB_OPERATION_PENDING')
@@ -1410,6 +1413,19 @@ def retire_objects(session,observer,objects,until):
                 return json.loads((session.out/(prefix+suffix)).read_bytes())
             (_,resource,_),=probe_cases(target,'publisher',kind+'-create')
             initial=load('before')[resource]
+            if kind not in objects and not (session.out/(prefix+'after')).exists() and (session.out/(prefix+'recovery')).exists():
+                # A cancelled execution can still have written the object.
+                # Only confirmed absence after retirement closes this branch.
+                recovered=load('recovery')
+                ex=recovered['execution']
+                gate(initial==dict(resource=resource,absent=True) and recovered['acceptance'] is False
+                     and ex.get('completionTime') and not ex.get('runningCount',0)
+                     and load('retired')==dict(uid=recovered['job']['uid'],deleted=True),'OBJECT_SCOPE')
+                phase='current'
+                gate(storage_state(observer,resource)==initial,'OBJECT_OWNERSHIP')
+                h['save'](session.out/('retire-'+kind+'.verified'),
+                          dict(resource=resource,absent=True,deleted=False,execution=ex['uid']))
+                continue
             created=load('after')[resource]
             if kind not in objects:
                 # A successful create may have failed at log collection before

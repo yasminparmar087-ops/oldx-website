@@ -994,6 +994,42 @@ class SigningBatchTest(unittest.TestCase):
                 m['reconcile_roles'](session,scope)
         self.assertEqual(len(state),15)
 
+    def test_last_poll_and_deadline(self):
+        from unittest.mock import Mock,patch
+        op=dict(name=PROJECT+'/locations/asia-south1/operations/job-1')
+        with patch('time.sleep'):
+            for done in (True,False):
+                reader=Mock()
+                reader.call.side_effect=[op]*59+[dict(op,done=done,response={'ok':True})]
+                if done:
+                    self.assertTrue(m['job_operation'](reader,op,self.stop)['ok'])
+                else:
+                    with self.assertRaisesRegex(ValueError,'JOB_OPERATION_PENDING'):
+                        m['job_operation'](reader,op,self.stop)
+                self.assertEqual(reader.call.call_count,60)
+            reader=Mock()
+            with self.assertRaisesRegex(ValueError,'JOB_OPERATION_PENDING'):
+                m['job_operation'](reader,op,m['now']()+timedelta(seconds=20))
+            reader.call.assert_not_called()
+
+    def test_cancelled_publisher_requires_absence_after_retirement(self):
+        from unittest.mock import Mock
+        (_,resource,_),=m['probe_cases'](self.target,'publisher','fixture-create')
+        for key,value in [('run.intent',{}),('before',{resource:dict(resource=resource,absent=True)}),
+                          ('recovery',dict(acceptance=False,job=dict(uid='job'),
+                             execution=dict(uid='ex',completionTime='end',cancelledCount=1))),
+                          ('retired',dict(uid='job',deleted=True))]:
+            m['h']['save'](self.session.out/('probe-00-'+key),value)
+        self.session.write=Mock()
+        observer=Mock()
+        observer.call.side_effect=[ValueError('CONTROL_HTTP_403'),
+            dict(bucket=resource.split('/')[3],name=self.target['fixture'],etag='x',generation='1'),
+            ValueError('CONTROL_HTTP_404')]
+        for expected in (['fixture'],['fixture'],[]):
+            self.assertEqual(m['retire_objects'](self.session,observer,{},self.stop),expected)
+            self.assertEqual((self.session.out/'retire-fixture.verified').exists(),not expected)
+        self.session.write.assert_not_called()
+
     def test_unregistered_create_requires_verified_execution_log(self):
         import json
         from unittest.mock import Mock,patch

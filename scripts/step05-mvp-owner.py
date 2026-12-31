@@ -796,7 +796,9 @@ POLICY_BASE='c338037bc943585fb03c21a90ba234501d4550e2'
 RECOVERED_POLICY='e55821f7deb60df86da0af344e3d03b1d6903d25f5167db6374c4c19873478a4'
 PUBLISHER_BASE='6830b864abd98b29e872c6f37c23dba2e04c668b'
 RECOVERED_PUBLISHER='d9645796b8182cb8ccfd2fd4aa2d89b1cd24c827ad9d51897746f4374abcdc0d'
-REHEARSAL_BASE='a7bcff2c72e37ec759fcb5aae870d5bed7e54efe'
+READBACK_BASE='a7bcff2c72e37ec759fcb5aae870d5bed7e54efe'
+RECOVERED_READBACK='1d5b80162b3b4836c432c70e1d9b78b76c8f7811a08daf3e07e19c964e0bf5b5'
+REHEARSAL_BASE='fcdf6307c89b42ffb763adf5d4563a8aca63e8f8'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -834,8 +836,17 @@ def rollback_policies(journal,pins,chain):
             need(encode(load(label+'.noeffect'))==encode(admitted[key]),'ROLLBACK_NOEFFECT')
             continue
         restored=load(label+'.restored')
-        need(load(label+'-undo.intent')['url']==m['endpoint'](key)['write']
-             and encode(restored)==encode(load(label+'-undo.response'))
+        intent=load(label+'-undo.intent')
+        response=label+'-undo.response'
+        if journal.name+'/'+response not in pins:
+            retry=load('recovery-continuation/undo.intent')
+            need(all(retry[k]==intent[k] for k in ('url','method','body'))
+                 and retry['body']==m['inverse'](dict(before=admitted[key],api=m['endpoint'](key),
+                     after=load(label+'.response')),load(label+'.verified'),load('recovery-continuation/trust-0')),
+                 'ROLLBACK_CONTINUATION_DRIFT')
+            response='recovery-continuation/undo.response'
+        need(intent['url']==m['endpoint'](key)['write']
+             and encode(restored)==encode(load(response))
              and isinstance(restored.get('etag'),str) and restored['etag']
              and m['restored_policy'](admitted[key],restored),'ROLLBACK_POLICY_DRIFT')
         final[key]=restored
@@ -1008,6 +1019,27 @@ def hosted_inputs(folder,rollback=None):
     if rollback is not None:
         rollback_policies(journal,pins,rollback)
         rollback['pin']=previous
+    claim=folder/('hosted-'+READBACK_BASE[:8]+'.claim')
+    stopped=json.loads(private(claim))
+    journal=Path(stopped['journal'])
+    need(stopped['prior']==previous and stopped['base']==READBACK_BASE and journal.parent==folder
+         and journal.resolve()==journal and journal.name.startswith('live-'),'READBACK_CLAIM_DRIFT')
+    files=[claim,*journal.rglob('*')]
+    pins={str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()}
+    previous=digest(pins)
+    recovery=journal/'recovery-continuation'
+    need(previous==RECOVERED_READBACK and not any(f.is_symlink() for f in files)
+         and stopped['decision']==digest(read(journal/'repair-scope.json'))==read(journal/'approval.json')['scope']
+         and LiveSession.confirmed_off(read(recovery/'unlinked.json'))
+         and read(recovery/'roles.json')['unresolved']==[]
+         and len(set(read(journal/'effective-revocation')['checks']))==19
+         and read(journal/'dns-restored.json')['state']=='DISABLED'
+         and read(recovery/'troubleshooter/restored.json')['body']['state']=='DISABLED'
+         and not (journal/'hosted-acceptance').exists(),'READBACK_RECOVERY_DRIFT')
+    if rollback is not None:
+        rollback_policies(journal,pins,rollback)
+        rollback['pin']=previous
+    prior_cost=h['bound'](recovery/'cost.json',pins[journal.name+'/recovery-continuation/cost.json'])
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -1015,6 +1047,13 @@ def hosted_inputs(folder,rollback=None):
         need(path.is_relative_to(folder) and sha(private(path))==pin,'HOSTED_EVIDENCE_DRIFT')
     inputs=json.loads(private(folder/'owner.json'))
     renewal=h['bound'](root/'renew-8216197491'/'approval.json',RENEWAL_PIN)
+    # Keep the entire reconciled allowance. Budget one further full gross
+    # plus the rounded relay cap for this window including its recovery.
+    gross=Decimal(prior_cost['gross'])
+    inputs['cost'].update(reportedGrossINR=str(gross),
+        standbyAndLagINR=str(Decimal(prior_cost['upper'])-gross),
+        forecastINR=str(gross+Decimal(prior_cost['relay'])))
+    validated_cost(inputs['cost'],inputs['packet'])
     need(renewal['prior']==HOSTED_G2_PIN and renewal['images']==evidence['images']
          and renewal['owner']==inputs['operator'] and renewal['decision']=='ACCEPT'
          and renewal['maxRehearsals']==1 and renewal['executionAllowed'] is False,'RENEWAL_HOLD')
@@ -1137,14 +1176,13 @@ class Owner:
                   'USD 12 stop, USD 3 recovery reserve, USD 15 ceiling. Verify unlink and settle delayed charges.')
             cost=scope['cost']
             total=sum(Decimal(str(cost[k])) for k in (gross_field(cost),'standbyAndLagINR','forecastINR'))
-            print('Retained INR gross',cost[gross_field(cost)],'plus prior lag reserve',cost['standbyAndLagINR'],
-                  'plus combined forecast',cost['forecastINR'],'=',total,
+            print('Reported INR gross',cost[gross_field(cost)],'plus prior lag and recovery allowance',cost['standbyAndLagINR'],
+                  'plus window and recovery forecast',cost['forecastINR'],'=',total,
                   '(USD %.2f at retained rate).'%(total/Decimal(str(cost['INRperUSD']))))
             print('Check current gross before credits plus all unposted charges and remaining work',
-                  'against this allowance. Include the latest rehearsal and recovery relink exactly once.')
-        print('Confirm only if the retained trial and rate remain conservative and the combined INR',
-              scope['cost']['forecastINR'],'covers all prior attempts including delayed charges,',
-              'this window and recovery. The earlier admission reserve remains separate.',
+                  'against this allowance. Include prior runs and both recovery relinks exactly once.')
+        print('Confirm only if the trial and rate remain conservative, prior costs including lag fit',
+              'the retained allowances and INR',scope['cost']['forecastINR'],'covers this window and recovery.',
               'Confirm availability through recovery. If uncertain press Enter for HOLD.',flush=True)
         auth=x['approve'](self.out,'STEP05',decision,scope['start']+dt.timedelta(minutes=10))
         need(auth['scope']==consent_pin,'OWNER_AUTHORITY')
@@ -1179,7 +1217,7 @@ class Owner:
              accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_PUBLISHER,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_READBACK,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):

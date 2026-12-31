@@ -1348,6 +1348,40 @@ def fixture_payload():
     return dict(base64=base64.b64encode(data).decode(),sha256=pin)
 
 
+def delete_generation(session,observer,label,request,url,created,resource,until):
+    # A prior intent is always read-only. Only a timeout witnessed here can
+    # permit a single conditional continuation in this same cleanup window.
+    path=session.out/(label+'.intent')
+    send=not path.exists()
+    if not send:
+        gate(json.loads(path.read_bytes())==request,'OBJECT_DELETE_DRIFT')
+    for attempt in range(2):
+        timed_out=False
+        if send:
+            gate(now()+timedelta(seconds=100)<until,'OBJECT_WINDOW')
+            gate(storage_state(observer,resource)==created,'OBJECT_DRIFT')
+            gate(now()+timedelta(seconds=80)<until,'OBJECT_WINDOW')
+            name=label+('-continuation' if attempt else '')
+            h['save'](session.out/(name+'.intent'),request)
+            try:
+                with session.sessions[0].request('DELETE',request['url'],allow_redirects=False,timeout=(5,45)) as r:
+                    status=r.status_code
+            except Exception as exc:
+                timed_out=type(exc).__name__ in ('ReadTimeout','TimeoutError')
+                h['save'](session.out/(name+'.transport'),dict(error=type(exc).__name__))
+            else:
+                h['save'](session.out/(name+'.response'),dict(status=status))
+                gate(status==204,'OBJECT_DELETE_UNKNOWN')
+        try:
+            retained=observer.call(url+'?generation='+created['generation'])
+        except ValueError as exc:
+            if str(exc)!='CONTROL_HTTP_404':raise
+            return
+        gate(retained==created,'OBJECT_DRIFT')
+        gate(timed_out and attempt==0,'GENERATION_RETAINED')
+        h['save'](session.out/(label+'.retained'),retained)
+
+
 def retire_objects(session,observer,objects,until):
     """Only the two reconciled Publisher generations from this attempt."""
     from urllib.parse import quote
@@ -1391,34 +1425,10 @@ def retire_objects(session,observer,objects,until):
             bucket=resource.split('/')[3]
             url='https://storage.googleapis.com/storage/v1/b/'+bucket+'/o/'+quote(target[kind],safe='')
             label='retire-'+kind
-            intent=session.out/(label+'.intent')
             request=dict(url=url+'?generation='+generation+'&ifGenerationMatch='+generation,
                          method='DELETE',etag=created['etag'],execution=log['executionUid'])
-            if not intent.exists():
-                phase='preimage'
-                gate(now()+timedelta(seconds=40)<until and storage_state(observer,resource)==created,'OBJECT_DRIFT')
-                h['save'](intent,request)
-                # Storage deletion returns an empty 204. Never retry a missing response.
-                phase='delete'
-                try:
-                    with session.sessions[0].request('DELETE',request['url'],allow_redirects=False,timeout=(5,15)) as r:
-                        status=r.status_code
-                except Exception as exc:
-                    h['save'](session.out/(label+'.transport'),dict(error=type(exc).__name__))
-                else:
-                    h['save'](session.out/(label+'.response'),dict(status=status))
-                    gate(status==204,'OBJECT_DELETE_UNKNOWN')
-            else:
-                gate(json.loads(intent.read_bytes())==request,'OBJECT_DELETE_DRIFT')
-            # Reconcile an ambiguous transport outcome by reads only.
             phase='generation'
-            try:
-                retained=observer.call(url+'?generation='+generation)
-            except ValueError as exc:
-                if str(exc)!='CONTROL_HTTP_404':raise
-            else:
-                gate(retained==created,'OBJECT_DRIFT')
-                raise ValueError('GENERATION_RETAINED')
+            delete_generation(session,observer,label,request,url,created,resource,until)
             phase='current'
             gate(storage_state(observer,resource)==initial,'OBJECT_REPLACED')
             result=session.out/(label+'.verified')
@@ -1753,14 +1763,6 @@ def candidate_batch(session,observer,owner,*,linked=None):
              signed['lifecycle']['activation']['sha256']==objects['activation']['sha256'],'ACTIVATION_DRIFT')
         accepted=json.loads((session.out/'repair-accepted').read_bytes())
         gate(accepted['packet']==scope['repairPacket'] and accepted['images']==scope['images'],'REPAIR_ADMISSION')
-        import time
-        relay_type=runpy.run_path(str(Path(__file__).with_name('step05-mvp-relay.py')))['Relay']
-        relay=relay_type(globals(),session,scope,owner)
-        launch=scope['dispatch']-timedelta(minutes=5)
-        while now()<launch:
-            relay.guard()
-            time.sleep(min(15,max(0,(launch-now()).total_seconds())))
-        relay.start()
         probe('client','denied-create')
         for actor in (*SERVICES,'publisher'):
             probe(actor,'storage-read')
@@ -1768,6 +1770,11 @@ def candidate_batch(session,observer,owner,*,linked=None):
         evidence=dict(readback=readback,storage=dict(observations=observations,hash=digest(observations)))
         verified=a['c']['access'](target,evidence)['results']['storage']
         h['save'](session.out/'verified-storage',verified)
+        # The bridge accepts only one job and its listener is time limited.
+        # Finish all storage probes before starting its approved lease.
+        relay_type=runpy.run_path(str(Path(__file__).with_name('step05-mvp-relay.py')))['Relay']
+        relay=relay_type(globals(),session,scope,owner)
+        relay.start()
         owner.before_dispatch(signed,verified)
         gate(scope['dispatch']<=now()<scope['end'],'DISPATCH_WINDOW')
         dispatch=runpy.run_path(str(Path(__file__).with_name('step05-mvp-owner-channel.py')))['dispatch']
@@ -1822,13 +1829,15 @@ def recover_candidates(session,observer,owner,scope,linked,relay,jobs,pending,ch
     retirement_error=None
     try:owner.retire_candidates_and_data(session)
     except Exception as exc:retirement_error=exc
-    generations=retire_objects(session,observer,objects,scope['recoverBy'])
+    object_deadline=scope['recoverBy']-timedelta(minutes=20) if linked is not None else scope['recoverBy']
+    generations=retire_objects(session,observer,objects,object_deadline)
     mounts=disable_mounts(session,scope.get('mounts',{}),scope['recoverBy'])
     policies=restore_policies(session,changes,scope['iamHash'],scope['recoverBy'])
     roles=retire_roles(session,scope['recoverBy']) if not policies else ['IAM_UNRESOLVED']
-    if generations or mounts or policies or roles:
+    if generations or mounts or policies or roles or retirement_error or user_hold or relay_hold:
         h['save'](session.out/'unresolved-recovery.json',dict(
-            generations=generations,mounts=mounts,policies=policies,roles=roles))
+            generations=generations,mounts=mounts,policies=policies,roles=roles,
+            retirement=bool(retirement_error),users=user_hold,relay=relay_hold))
     if linked is not None and not policies and not roles:owner.revocation()
     gate(not generations and not mounts and not policies and not roles,'UNRESOLVED_RECOVERY')
     if retirement_error:raise retirement_error

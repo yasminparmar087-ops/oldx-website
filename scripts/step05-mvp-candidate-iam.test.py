@@ -1037,6 +1037,32 @@ class SigningBatchTest(unittest.TestCase):
         self.assertEqual(len(requests),1)
         self.assertTrue((self.session.out/'retire-fixture.verified').is_file())
 
+    def test_timeout_continuation_requires_both_generation_and_current(self):
+        from unittest.mock import MagicMock,Mock,patch
+        state=dict(generation='82',etag='owned')
+        url='https://example.invalid/o/test'
+        request=dict(url=url+'?generation=82&ifGenerationMatch=82',method='DELETE',etag='owned')
+        for case in ('retained','replaced','expired','lost'):
+            with self.subTest(case=case):
+                observer=Mock()
+                transport=MagicMock()
+                self.session.sessions=[transport]
+                done=MagicMock(status_code=204)
+                done.__enter__.return_value=done
+                transport.request.side_effect=[TimeoutError(),done]
+                missing=ValueError('CONTROL_HTTP_404')
+                observer.call.side_effect=[state,missing] if case=='lost' else [state,state,dict(state,etag='other') if case=='replaced' else state,missing]
+                deadline=m['now']()+timedelta(seconds=70) if case=='expired' else self.stop
+                args=(self.session,observer,case,request,url,state,'resource',deadline)
+                with patch.dict(m['delete_generation'].__globals__,storage_state=lambda obs,r:obs.call(r)):
+                    if case in ('expired','replaced'):
+                        with self.assertRaisesRegex(ValueError,'OBJECT_WINDOW|OBJECT_DRIFT'):
+                            m['delete_generation'](*args)
+                    else:m['delete_generation'](*args)
+                self.assertEqual(transport.request.call_count,dict(expired=0,replaced=1,lost=1,retained=2)[case])
+                for call in transport.request.call_args_list:
+                    self.assertEqual(call.args,('DELETE',request['url']))
+
     def test_lost_delete_response_reconciles_without_replay(self):
         from unittest.mock import Mock
         fixture=m['fixture_payload']()

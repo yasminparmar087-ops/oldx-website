@@ -561,6 +561,32 @@ def verify_principals(reader,target):
     return observed
 
 
+def verified_off_restore(spec,live,baseline,candidate,restored):
+    # A zero-traffic restore can be Ready while the service still names
+    # the previous latestReadyRevision. Check the exact revision directly.
+    h['validate'](spec,live,require_ready=False)
+    meta,st=live['metadata'],live['status']
+    expected=spec['spec']['template']['metadata']['name']
+    route=[(baseline['revision'],100,'')]
+    need(meta['uid']==baseline['uid'] and str(st['observedGeneration'])==str(meta['generation'])
+         and any(c['type']=='Ready' and c['status']=='True' for c in st['conditions'])
+         and st['latestCreatedRevisionName']==live['spec']['template']['metadata']['name']==expected
+         and h['traffic_facts'](live['spec']['traffic'])==h['traffic_facts'](st['traffic'])==route,
+         'RESTORE_TRAFFIC')
+    need(st['latestReadyRevisionName']==expected or
+         (st['latestReadyRevisionName']==candidate and any(c['type']=='ConfigurationsReady'
+          and c['status']=='True' and c.get('reason')=='Retired' for c in st['conditions'])),
+         'RESTORE_STATUS')
+    template=spec['spec']['template']['spec']
+    need(restored['name']==ROOT+'services/'+meta['name']+'/revisions/'+expected
+         and restored.get('uid') and not restored.get('deleteTime')
+         and restored['containers'][0]['image']==template['containers'][0]['image']
+         and restored['serviceAccount']==template['serviceAccountName']
+         and not restored.get('volumes') and not restored['containers'][0].get('volumeMounts')
+         and any(c['type']=='Ready' and c['state']=='CONDITION_SUCCEEDED' for c in restored['conditions']),
+         'RESTORE_REVISION')
+
+
 def restore_revision(s,reader,role,baseline,until):
     # Cloud Run cannot delete the latest revision. Restore the OFF template
     # first, keeping traffic pinned to the original revision throughout.
@@ -590,9 +616,9 @@ def restore_revision(s,reader,role,baseline,until):
     need(now()+dt.timedelta(seconds=60)<until,'RESTORE_WINDOW')
     s.write('restore-off-'+role,url,'PUT',spec)
     live=s.wait_ready(url,baseline['uid'],baseline['revision'],rev)
-    h['validate'](spec,live,require_ready=False)
-    need(live['status']['latestReadyRevisionName']==live['status']['latestCreatedRevisionName']==restore and
-         h['traffic_facts'](live['status']['traffic'])==[(baseline['revision'],100,'')],'RESTORE_TRAFFIC')
+    restored=reader.call(ref.rsplit('/',1)[0]+'/'+restore)
+    verified_off_restore(spec,live,baseline,rev,restored)
+    save(s.out/('restore-off-'+role+'.verified'),dict(service=live,revision=restored))
     fresh=reader.call(ref)
     need(fresh['uid']==candidate['uid'] and fresh['etag']==candidate['etag'],'REVISION_REPLACED')
     op=s.write('retire-'+role,ref+'?etag='+quote(fresh['etag'],safe=''),'DELETE',None)
@@ -739,7 +765,9 @@ BILLING_CLAIM='hosted-f9a9e068.claim'
 RECOVERED_BILLING='f74195cf2ba028287000822532356fd3f7cd5fc6690ebc3674e99763bdc2fca5'
 ROLE_CLAIM='hosted-7091a4ea.claim'
 RECOVERED_ROLE='a5420fcc6a0f3cbcef64ec1ef36775faab92559f1dfee840cc4fac1455925427'
-REHEARSAL_BASE='b3de68ef7e49ad737eb58fa2058c2507e8d78775'
+FIXTURE_CLAIM='hosted-b3de68ef.claim'
+RECOVERED_FIXTURE='43b168c19c57814ffe3186acb7c9c32c670947e49707ee6d784a7d4b9087993e'
+REHEARSAL_BASE='d030760bc2aefb80a878041fffc421815204a074'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -861,7 +889,28 @@ def hosted_inputs(folder,rollback=None):
              and (journal/'controls-postlink').is_file()==postlink
              and not list(journal.glob('role-*.intent'))
              and not list(journal.glob('candidate-iam-*.intent')),'BILLING_RECOVERY_DRIFT')
-    if rollback is not None:rollback['pin']=previous
+    claim=folder/FIXTURE_CLAIM
+    stopped=json.loads(private(claim))
+    journal=Path(stopped['journal'])
+    need(stopped['prior']==previous and journal.parent==folder and journal.resolve()==journal
+         and journal.name.startswith('live-'),'FIXTURE_CLAIM_DRIFT')
+    files=[claim,*journal.rglob('*')]
+    pins={str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()}
+    previous=digest(pins)
+    recovery=journal/'recovery-only'
+    need(previous==RECOVERED_FIXTURE and not any(f.is_symlink() for f in files)
+         and all(LiveSession.confirmed_off(read(p)) for p in
+                 (journal/'unlinked.json',recovery/'unlinked.json',recovery/'off-confirmed.json'))
+         and read(recovery/'delete.response')['status']==204
+         and read(recovery/'retire-fixture.verified')['absent'] is True
+         and read(journal/'probe-00-retired')['deleted'] is True
+         and len(set(read(journal/'effective-revocation')['checks']))==19
+         and read(journal/'dns-restored.json')['state']=='DISABLED'
+         and read(journal/'troubleshooter/restored.json')['body']['state']=='DISABLED'
+         and not (journal/'hosted-acceptance').exists(),'FIXTURE_RECOVERY_DRIFT')
+    if rollback is not None:
+        rollback_policies(journal,pins,rollback)
+        rollback['pin']=previous
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -1026,7 +1075,7 @@ class Owner:
              accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_ROLE,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_FIXTURE,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):
@@ -1234,13 +1283,18 @@ class Owner:
     def retire_candidates_and_data(self,session):
         # Independent inverses can proceed once Jobs have settled and all tags are removed.
         pending=[]
+        reasons={}
         try:self.documents.cleanup()
-        except Exception:pending.append('documents')
+        except Exception as exc:
+            pending.append('documents')
+            reasons['documents']=type(exc).__name__
         for role,base in self.scope['baselines'].items():
             try:restore_revision(session,self.reader,role,base,self.scope['recoverBy'])
-            except Exception:pending.append(role)
+            except Exception as exc:
+                pending.append(role)
+                reasons[role]=str(exc) if isinstance(exc,ValueError) and re.fullmatch('[A-Z_0-9]{2,80}',str(exc)) else type(exc).__name__
         if pending:
-            save(self.out/'retirement-hold',dict(unresolved=pending))
+            save(self.out/'retirement-hold',dict(unresolved=pending,reasons=reasons))
             raise ValueError('RETIREMENT_INCOMPLETE')
         save(self.out/'traffic-final',verify_traffic(self.reader,self.plan,self.scope['baselines']))
 

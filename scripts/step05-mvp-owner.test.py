@@ -429,7 +429,17 @@ class TestOwner(unittest.TestCase):
             put('live-role/controls-postlink',{})
             recovered_role=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
                 for f in [root/o['ROLE_CLAIM'],*role.rglob('*')] if f.is_file()})
+            fixture_journal=root/'live-fixture'
+            shutil.copytree(log,fixture_journal)
+            (fixture_journal/'troubleshooter').mkdir(exist_ok=True)
+            put(o['FIXTURE_CLAIM'],dict(prior=recovered_role,journal=str(fixture_journal)))
+            put('live-fixture/troubleshooter/restored.json',dict(body=dict(state='DISABLED')))
+            put('live-fixture/recovery-only/delete.response',dict(status=204))
+            put('live-fixture/recovery-only/retire-fixture.verified',dict(absent=True))
+            recovered_fixture=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                for f in [root/o['FIXTURE_CLAIM'],*fixture_journal.rglob('*')] if f.is_file()})
             with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered,
+                            RECOVERED_FIXTURE=recovered_fixture,
                             RECOVERED_ROLE=recovered_role,
                             RECOVERED_BILLING=recovered_billing,
                             RECOVERED_LOG=recovered_log,
@@ -440,7 +450,7 @@ class TestOwner(unittest.TestCase):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)
-                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_role)
+                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_fixture)
                 owner.scope=dict(recoverBy=until-o['dt'].timedelta(minutes=1))
                 proof=owner.retained_proof(owner.inputs['retainedBuild'])
                 self.assertTrue(owner.accept_changed_images(proof,images))
@@ -838,6 +848,30 @@ class TestOwner(unittest.TestCase):
         with patch.dict(o['reviewed'].__globals__,receipt=lambda ref:o['encode'](review)):
             with self.assertRaisesRegex(ValueError,'INDIRECT_CONTROL'):
                 o['reviewed'](dict(review={}),plan,'uid',end)
+
+    def test_inactive_restore_requires_exact_ready_revision_and_original_traffic(self):
+        check=o['verified_off_restore']
+        template=dict(metadata=dict(name='off'),spec=dict(serviceAccountName='sa',containers=[dict(image='digest')]))
+        spec=dict(spec=dict(template=template))
+        routes=[dict(revisionName='original',percent=100)]
+        live=dict(metadata=dict(uid='uid',name='service',generation=3),
+                  spec=dict(template=template,traffic=routes),
+                  status=dict(observedGeneration=3,traffic=copy.deepcopy(routes),
+                              latestCreatedRevisionName='off',latestReadyRevisionName='candidate',
+                              conditions=[dict(type='Ready',status='True'),
+                                          dict(type='ConfigurationsReady',status='True',reason='Retired')]))
+        restored=dict(name=o['ROOT']+'services/service/revisions/off',uid='off-uid',
+                      serviceAccount='sa',containers=[dict(image='digest')],
+                      conditions=[dict(type='Ready',state='CONDITION_SUCCEEDED')])
+        base=dict(uid='uid',revision='original')
+        with patch.dict(o['h'],validate=lambda *args,**kwargs:None):
+            check(spec,live,base,'candidate',restored)
+            for obj,change in [(restored,dict(deleteTime='pending')),(restored,dict(conditions=[])),
+                               (restored,dict(name='other')),(live['status'],dict(latestReadyRevisionName='other')),
+                               (live['status']['traffic'][0],dict(percent=99)),
+                               (live['status']['conditions'][1],dict(reason='unknown'))]:
+                with patch.dict(obj,change),self.assertRaises(ValueError):
+                    check(spec,live,base,'candidate',restored)
 
     def test_retire_independent_after_data_error(self):
         from unittest.mock import Mock

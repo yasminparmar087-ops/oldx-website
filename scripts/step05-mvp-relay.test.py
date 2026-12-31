@@ -130,16 +130,29 @@ class RelayTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             session=SimpleNamespace(operator='owner',plan=dict(target=self.target),call=call,write=write,out=Path(tmp))
             lease=relay['Relay'](api,session,self.scope,None)
-            lease.now=lambda:self.at-dt.timedelta(minutes=4)
+            lease.now=lambda:self.at+dt.timedelta(seconds=79)
             lease.guard=lambda:None
             lease.tunnel=lambda _:None
             lease.start()
+            self.assertEqual(lease.connect_by,lease.now()+dt.timedelta(minutes=5))
             self.assertEqual(lease.host,'10.32.0.4')
             lease.close()
             self.assertEqual(list(state),['policy'])
             self.assertEqual(state['policy']['bindings'],[])
             self.assertEqual(calls,['relay-vm','relay-iap-fw','relay-job-fw','relay-iap','relay-iap-restore',
                                     'relay-job-fw-remove','relay-iap-fw-remove','relay-vm-remove'])
+
+    def test_launch_never_extends_approved_end(self):
+        s=SimpleNamespace(operator='owner',plan=dict(target=self.target))
+        lease=relay['Relay'](api,s,self.scope,None)
+        lease.guard=lambda:None
+        for when in (self.at-dt.timedelta(seconds=301),self.scope['end']):
+            lease.now=lambda:when
+            with self.assertRaisesRegex(ValueError,'RELAY_LAUNCH'):lease.start()
+        lease.now=lambda:self.scope['end']-dt.timedelta(seconds=10)
+        s.call=lambda *_:dict(ipCidrRange='drift')
+        with self.assertRaisesRegex(ValueError,'RELAY_SUBNET_DRIFT'):lease.start()
+        self.assertEqual(lease.connect_by,self.scope['end'])
 
     def test_restore_and_drift(self):
         for drift in [False,True]:

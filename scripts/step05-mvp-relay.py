@@ -88,7 +88,8 @@ def plan(target,operator,scope):
         role=dict(roleId=role,role=dict(title=role,includedPermissions=[SIGN],stage='GA')),
         signing=binding('sign','projects/'+P+'/roles/'+role,start),
         tunnel=binding('iap',TUNNEL,launch,' && destination.port == 8443'),
-        createAfter=stamp(launch),expires=stamp(expiry),capUSD='0.10',
+        createAfter=stamp(launch),launchBefore=stamp(end),afterVerifiedStorage=True,
+        expires=stamp(expiry),capUSD='0.10',
         cleanup=['close-tunnel','remove-owned-bindings','retire-owned-role','delete-firewalls',
                  'delete-instance','verify-disk-absent','verify-owner-signing-restored'])
 
@@ -215,7 +216,11 @@ class Relay:
 
     def start(self):
         self.guard()
-        need(self.scope['dispatch']-dt.timedelta(minutes=5)<=self.now()<self.scope['dispatch'],'RELAY_LAUNCH')
+        # Dispatch opens the journey window. A later launch consumes that
+        # same window without shifting any IAM, VM, or recovery deadline.
+        at=self.now()
+        need(self.scope['dispatch']-dt.timedelta(minutes=5)<=at<self.scope['end'],'RELAY_LAUNCH')
+        self.connect_by=min(at+dt.timedelta(minutes=5),self.scope['end'])
         need(self.s.call(SUB)['ipCidrRange']==self.scope['subnetCIDR'],'RELAY_SUBNET_DRIFT')
         vm=self.p['vm']
         name=vm['name']
@@ -254,7 +259,8 @@ class Relay:
              '--account='+self.s.operator,'--local-host-port=127.0.0.1:'+str(local[1]),'--quiet',
              '--iap-tunnel-disable-connection-check']
         self.process=subprocess.Popen(cmd,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        while self.now()<self.scope['dispatch']:
+        while self.now()<self.connect_by:
+            self.guard()
             need(self.process.poll() is None,'IAP_CLOSED')
             try:
                 self.conn=socket.create_connection(local,timeout=5)

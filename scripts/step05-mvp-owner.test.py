@@ -272,7 +272,14 @@ class TestOwner(unittest.TestCase):
         s.sessions=(transport,)
         s.forward_guard=MagicMock()
         s.billing_dispatch=o['now']()+o['dt'].timedelta(minutes=8)
-        role=m['role_requirements']()['ObjectCreate']['suggestedRole']
+        attempt='a'*32
+        rows=m['role_requirements'](attempt=attempt)
+        decision=dict(integration=dict(roleAttempt=attempt,roles=rows))
+        pin=o['digest'](decision)
+        with self.assertRaisesRegex(ValueError,'ROLE_APPROVAL_DRIFT'):
+            s.bind_roles(dict(integration=dict(roleAttempt='b'*32,roles=rows)),pin)
+        s.bind_roles(decision,pin)
+        role=rows['ObjectCreate']['suggestedRole']
         live=dict(name=role,etag='created')
         body=dict(etag='initial',bindings=[dict(role=role)])
         def response(code,data):
@@ -407,7 +414,17 @@ class TestOwner(unittest.TestCase):
             put('live-log/dns-restored.json',dict(state='DISABLED'))
             recovered_log=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
                 for f in [root/o['LOG_CLAIM'],*log.rglob('*')] if f.is_file()})
+            billing=root/'live-billing'
+            billing.mkdir()
+            put(o['BILLING_CLAIM'],dict(prior=recovered_log,journal=str(billing)))
+            for name in ('unlinked.json','unlink.response'):
+                put('live-billing/'+name,dict(projectId=o['P'],billingEnabled=False))
+            put('live-billing/signers-retired',dict(pins=['pin']))
+            put('live-billing/repair-scope.json',dict(integration=dict(signerPins=['pin'])))
+            recovered_billing=o['digest']({str(f.relative_to(root)):o['sha'](f.read_bytes())
+                for f in [root/o['BILLING_CLAIM'],*billing.rglob('*')] if f.is_file()})
             with patch.dict(gate.__globals__,HOSTED_G2_PIN=g2,RECOVERED_HOSTED=recovered,
+                            RECOVERED_BILLING=recovered_billing,
                             RECOVERED_LOG=recovered_log,
                             RECOVERED_REFRESH=recovered_refresh,
                             RECOVERED_TIMEOUT=recovered_timeout,RECOVERED_JOB=recovered_job,
@@ -416,7 +433,7 @@ class TestOwner(unittest.TestCase):
                 owner=object.__new__(o['Owner'])
                 owner.folder,owner.out=root,current
                 owner.inputs=o['execution_inputs'](root)
-                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_log)
+                self.assertEqual(owner.inputs['retainedBuild']['recoveredAttempt'],recovered_billing)
                 owner.scope=dict(recoverBy=until-o['dt'].timedelta(minutes=1))
                 proof=owner.retained_proof(owner.inputs['retainedBuild'])
                 self.assertTrue(owner.accept_changed_images(proof,images))

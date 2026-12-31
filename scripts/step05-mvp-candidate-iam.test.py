@@ -603,6 +603,7 @@ class IntegratedCandidateTest(CandidateIamTest):
                     m['h']['save'](self.out/(label+'.response'),after)
                     return after
             session=Fake()
+            session.role_attempt=None
             session.plan=plan
             session.stop=end
             q={k:v['url'] for k,v in m['a']['scope'](plan,session.account).items()}
@@ -614,14 +615,15 @@ class IntegratedCandidateTest(CandidateIamTest):
             with self.assertRaisesRegex(ValueError,'DNS_DRIFT'):
                 m['candidate_dns'](session)
             session.state[q['policies']]={}
+            observer=SimpleNamespace(stop=end)
             with self.assertRaisesRegex(ValueError,'ACCESS_OR_STORAGE_MISMATCH'):
-                m['candidate_batch'](session,None,owner)
+                m['candidate_batch'](session,observer,owner)
             self.assertEqual(len(session.writes),22)
             self.assertEqual(steps,['recipients','link','alert','settle','retire','unlink'])
             for row in changes.values():
                 self.assertTrue(m['restored_policy'](row['before'],session.state[row['api']['read']]))
             with self.assertRaises(FileExistsError):
-                m['candidate_batch'](session,None,owner)
+                m['candidate_batch'](session,observer,owner)
             self.assertEqual(len(session.writes),22)
 
     def test_packaged_routes(self):
@@ -866,6 +868,7 @@ class SigningBatchTest(unittest.TestCase):
 
 
     def test_role_creation_and_inverse_preserve_existing(self):
+        self.session.role_attempt=None
         _,_,defs,start,end=CandidateIamTest().fixture()
         api=m['ROLE_API']
         missing='SecretRead'
@@ -903,6 +906,54 @@ class SigningBatchTest(unittest.TestCase):
         self.assertEqual(m['retire_roles'](self.session,end),[])
         self.assertEqual(m['retire_roles'](self.session,end),[])
         self.assertEqual(writes,['POST','DELETE'])
+
+    def test_successive_scoped_role_lifecycles(self):
+        from types import SimpleNamespace
+        base=m['role_requirements'](original_packet=True)
+        support={p:'SUPPORTED' for row in base.values() for p in row['permissions']}
+        api=m['ROLE_API']
+        invoker=base['Invoke']['suggestedRole']
+        state={invoker:dict(name=invoker,stage='GA',includedPermissions=base['Invoke']['permissions'])}
+        def call(url):
+            if url[len(api):] not in state:raise ValueError('CONTROL_HTTP_404')
+            return copy.deepcopy(state[url[len(api):]])
+        def write(label,url,method,body):
+            m['h']['save'](session.out/(label+'.intent'),dict(url=url,method=method,body=body))
+            if method=='POST':
+                name=m['PROJECT']+'/roles/'+body['roleId']
+                self.assertNotIn(name,state)
+                state[name]=dict(body['role'],name=name,etag='owned')
+            else:
+                name=url[len(api):].split('?')[0]
+                self.assertEqual(url,api+name+'?etag=owned')
+                self.assertIn(name,names)
+                state[name]['deleted']=True
+            m['h']['save'](session.out/(label+'.response'),state[name])
+            return copy.deepcopy(state[name])
+        for attempt in ('a'*32,'b'*32):
+            session=SimpleNamespace(role_attempt=attempt,out=self.session.out/attempt,call=call,write=write)
+            session.out.mkdir()
+            rows=m['role_requirements'](attempt=attempt)
+            self.assertEqual(rows['Invoke'],base['Invoke'])
+            names={v['suggestedRole'] for k,v in rows.items() if k!='Invoke'}
+            self.assertEqual(len(names),7)
+            self.assertFalse(names.intersection(state))
+            inventory={n:None for n in names}
+            inventory[invoker]=state[invoker]
+            requests=m['role_create_requests'](support,inventory,attempt=attempt)
+            defs={k:dict(name=v['suggestedRole'],stage='GA',includedPermissions=base[k]['permissions'])
+                  for k,v in rows.items()}
+            for k,request in requests.items():
+                self.assertEqual(request['body']['role']['includedPermissions'],base[k]['permissions'])
+            scope=dict(dispatch=self.stop,definitions=defs,roleSupport=support,roleChangesHash=m['digest'](requests))
+            m['reconcile_roles'](session,scope)
+            with self.assertRaisesRegex(ValueError,'ROLE_ID_OCCUPIED'):
+                m['reconcile_roles'](session,scope)
+            self.assertEqual(m['retire_roles'](session,self.stop),[])
+            self.assertTrue(all(state[n]['deleted'] for n in names))
+            with self.assertRaisesRegex(ValueError,'ROLE_ID_OCCUPIED'):
+                m['reconcile_roles'](session,scope)
+        self.assertEqual(len(state),15)
 
     def test_unregistered_create_requires_verified_execution_log(self):
         import json

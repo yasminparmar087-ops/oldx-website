@@ -263,9 +263,10 @@ def policies(reader,resources):
 
 
 def roles(reader,support):
-    requirements=m['role_requirements']()
+    attempt=reader.role_attempt
+    requirements=m['role_requirements'](attempt=attempt)
     existing={r['suggestedRole']:optional(reader,IAM+r['suggestedRole']) for r in requirements.values()}
-    create=m['role_create_requests'](support,existing)
+    create=m['role_create_requests'](support,existing,attempt=attempt)
     definitions={kind:existing[d['suggestedRole']] or dict(create[kind]['body']['role'],name=d['suggestedRole'])
                  for kind,d in requirements.items()}
     m['validate_roles'](definitions)
@@ -734,7 +735,9 @@ REFRESH_CLAIM='hosted-938a6a29.claim'
 RECOVERED_REFRESH='e61950b8a688c88b1b6692f15b1e8f5a0d5c592a3d2bdbd3e1cf030defee484c'
 LOG_CLAIM='hosted-47012b87.claim'
 RECOVERED_LOG='bac8407609ee547ca6293cd2401c35663805ae2cb99f25cdfb67c666ff3e36be'
-REHEARSAL_BASE='f9a9e06861384eadbf53457ff1b86c3b1477de5e'
+BILLING_CLAIM='hosted-f9a9e068.claim'
+RECOVERED_BILLING='f74195cf2ba028287000822532356fd3f7cd5fc6690ebc3674e99763bdc2fca5'
+REHEARSAL_BASE='7091a4ea783ff999ec40634226c440eb1e3619b7'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -837,7 +840,22 @@ def hosted_inputs(folder,rollback=None):
                  and read(journal/'dns-restored.json')['state']=='DISABLED','REFRESH_RECOVERY_DRIFT')
         if rollback is not None:
             rollback_policies(journal,pins,rollback)
-            rollback['pin']=previous
+    # The post-link failure consumed its claim before DNS or IAM writes.
+    # Keep the last authenticated policies and advance the recovery chain.
+    claim=folder/BILLING_CLAIM
+    stopped=json.loads(private(claim))
+    journal=Path(stopped['journal'])
+    need(stopped['prior']==previous and journal.parent==folder and journal.resolve()==journal
+         and journal.name.startswith('live-'),'BILLING_CLAIM_DRIFT')
+    files=[claim,*journal.rglob('*')]
+    previous=digest({str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()})
+    need(previous==RECOVERED_BILLING and not any(f.is_symlink() for f in files)
+         and LiveSession.confirmed_off(read(journal/'unlinked.json'))
+         and read(journal/'unlink.response')==read(journal/'unlinked.json')
+         and read(journal/'signers-retired')['pins']==read(journal/'repair-scope.json')['integration']['signerPins']
+         and not any((journal/k).exists() for k in ('dns-enable.intent','candidate.claim','controls-postlink'))
+         and not list(journal.glob('candidate-iam-*.intent')),'BILLING_RECOVERY_DRIFT')
+    if rollback is not None:rollback['pin']=previous
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
@@ -972,6 +990,8 @@ class Owner:
         auth=x['approve'](self.out,'STEP05',decision,scope['start']+dt.timedelta(minutes=10))
         need(auth['scope']==consent_pin,'OWNER_AUTHORITY')
         save(self.out/'approval.json',auth)
+        for client in (self.session,self.reader):
+            client.bind_roles(decision,consent_pin)
         need(digest(execution_inputs(self.folder))==decision['integration']['inputs'],'INPUT_DRIFT')
         self.pending_claim=(pin,consent_pin,decision['integration']['inputs'])
         self.session.billing_dispatch=scope['dispatch']
@@ -1000,7 +1020,7 @@ class Owner:
              accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_LOG,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_BILLING,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):
@@ -1334,12 +1354,13 @@ def configure(owner,job,off,subnet,work):
                  instant(entry['until'])>=scope['end'] and set(entry['roles'])<=set(m['REPAIR_ROLES'])
                  for entry in d['acceptedFindings'].values()),'FINDING_DISPOSITION')
     docs=Documents(s,owner.reader,scope)
+    attempt=secrets.token_hex(16)
     scope['integration']=dict(inputs=digest(d),operator=s.operator,account=s.account,runner=sha(Path(__file__).read_bytes()),
         builder=scope['builder'],cost=scope['cost'],dns=scope['temporaryDNS'],link=scope['link'],unlink=scope['unlink'],
         billingQuotaProject=P,
         policyTroubleshooter='enable only if disabled and restore without dependent disable',
         controls=d['review'],signerPins=owner.signers.pins,isolatedWorkers=['controller','observation','lifecycle'],
-        iam=packet['grants'],roles=m['role_requirements'](),baseline=packet['baseline'],
+        iam=packet['grants'],roleAttempt=attempt,roles=m['role_requirements'](attempt=attempt),baseline=packet['baseline'],
         candidates={r:name+'-p-'+run[1:] for r,name in ROLES.items()},
         restoreOff={r:name+'-r-'+run[1:] for r,name in ROLES.items()},
         seed=docs.records,cleanupPrefix=docs.prefix,permanentLedgerReadOnly=docs.ledger,
@@ -1356,6 +1377,18 @@ class LiveSession(h['Hosted']):
     forward_guard=None
     recovering=False
     billing_window=None
+
+    def bind_roles(self,decision,pin):
+        integration=decision['integration']
+        attempt=integration['roleAttempt']
+        need(not hasattr(self,'_role_attempt') and digest(decision)==pin and attempt
+             and integration['roles']==m['role_requirements'](attempt=attempt),'ROLE_APPROVAL_DRIFT')
+        self._role_attempt=attempt
+
+    @property
+    def role_attempt(self):
+        need(bool(getattr(self,'_role_attempt',None)),'ROLE_SCOPE')
+        return self._role_attempt
 
     def wait_for_policy_billing(self,url,raw):
         urls,owner,expiry,delays=self.billing_window
@@ -1509,7 +1542,7 @@ class LiveSession(h['Hosted']):
                 need(attempt<2 and code in (400,429),'CONTROL_HTTP_'+str(code))
                 if code==400:
                     message=response.json().get('error',{}).get('message','')
-                    role=next((k for k,v in m['role_requirements']().items() if k in ('ObjectCreate','ObjectGet')
+                    role=next((k for k,v in m['role_requirements'](attempt=self.role_attempt).items() if k in ('ObjectCreate','ObjectGet')
                         and message=="Role ("+v['suggestedRole']+") does not exist in the resource's hierarchy."
                         and any(b['role']==v['suggestedRole'] for b in body['bindings'])),None)
                     need(role and (self.out/('role-'+role+'.verified')).is_file(),'CONTROL_HTTP_400')
@@ -1628,7 +1661,8 @@ def main():
             print('G8 evidence reconciled. Review required. Product and Production OFF.')
             return
         rollback={}
-        inputs=hosted_inputs(folder,rollback) if (folder/'build.claim').exists() else replacement_inputs(folder)
+        need((folder/'build.claim').is_file(),'RETAINED_BUILD_REQUIRED')
+        inputs=hosted_inputs(folder,rollback)
         need(subprocess.check_output(['node','-v'],timeout=10).strip()==b'v24.22.3','NODE_VERSION')
         journal,job,plan,operator,request,_,op=x['prior'](home)
         trial,_=h['retained'](journal,op)

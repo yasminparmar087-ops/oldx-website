@@ -93,11 +93,11 @@ def endpoint(resource):
     return dict(read=url+':getIamPolicy?options.requestedPolicyVersion=3',readMethod='GET',readBody=None,
                 write=url+':setIamPolicy',writeMethod='POST')
 
-def role_requirements(*,original_packet=False):
-    # A preexisting role with exactly these permissions may be reused.
-    # Custom-role availability and support require current provider verification.
-    # The retained build packet predates the deleted role IDs.
-    prefix='Step05Pilot' if original_packet else 'Step05PilotR4'
+def role_requirements(*,attempt=None,original_packet=False):
+    # The immutable build packet uses the unsuffixed permission template.
+    gate(attempt is None or (not original_packet and isinstance(attempt,str)
+         and re.fullmatch('[0-9a-f]{32}',attempt)),'ROLE_ATTEMPT')
+    prefix='Step05Pilot'+(attempt or '')
     return {kind:dict(suggestedRole=('roles/run.servicesInvoker' if kind=='Invoke'
                                     else PROJECT+'/roles/'+prefix+kind),
                        permissions=sorted(perms)) for kind,perms in ROLES.items()}
@@ -275,20 +275,21 @@ def restore_policies(session,changes,approved_sha,recover_by):
     return unresolved
 
 
-def role_create_requests(support, existing):
+def role_create_requests(support, existing, *, attempt=None):
     """Prepare only missing definitions, based on current authenticated inventory.
 
     support: permission -> explicit normalized provider custom-role support.
     existing: suggested role name -> authenticated Role, or None for confirmed absence.
     No calls here and no inference of absence from a denied read.
     """
-    wanted=role_requirements()
+    wanted=role_requirements(attempt=attempt)
     gate(set(existing)=={x['suggestedRole'] for x in wanted.values()},'ROLE_INVENTORY')
     result={}
     for kind,row in wanted.items():
         name=row['suggestedRole']
         actual=existing[name]
         if actual is not None:
+            gate(attempt is None or kind=='Invoke','ROLE_ID_OCCUPIED')
             gate(actual['name']==name and actual.get('deleted',False) is False
                  and actual.get('stage') in ('GA','BETA')
                  and sorted(actual['includedPermissions'])==row['permissions'],'IAM_ROLE_DRIFT')
@@ -1197,7 +1198,8 @@ ROLE_API='https://iam.googleapis.com/v1/'
 def reconcile_roles(session,scope):
     names=validate_roles(scope['definitions'])
     existing={}
-    for kind,row in role_requirements().items():
+    attempt=session.role_attempt
+    for kind,row in role_requirements(attempt=attempt).items():
         name=row['suggestedRole']
         gate(names[kind]==name and now()+timedelta(seconds=30)<scope['dispatch'],'ROLE_SCOPE')
         try:
@@ -1205,7 +1207,7 @@ def reconcile_roles(session,scope):
         except ValueError as exc:
             gate(str(exc)=='CONTROL_HTTP_404' and kind!='Invoke','ROLE_UNKNOWN')
             existing[name]=None
-    requests=role_create_requests(scope['roleSupport'],existing)
+    requests=role_create_requests(scope['roleSupport'],existing,attempt=attempt)
     gate(digest(requests)==scope['roleChangesHash'],'ROLE_APPROVAL_DRIFT')
     for kind,req in requests.items():
         label='role-'+kind
@@ -1215,7 +1217,7 @@ def reconcile_roles(session,scope):
         name=names[kind]
         gate(result.get('name')==name and result.get('etag'),'ROLE_OUTCOME_UNKNOWN')
         live=session.call(ROLE_API+name)
-        gate(live.get('etag')==result['etag'],'ROLE_ETAG')
+        gate(live.get('name')==name and live.get('etag')==result['etag'],'ROLE_ETAG')
         existing[name]=live
         h['save'](session.out/(label+'.verified'),live)
     validate_roles({kind:existing[name] for kind,name in names.items()})
@@ -1224,7 +1226,7 @@ def reconcile_roles(session,scope):
 def retire_roles(session,until):
     from urllib.parse import quote
     unresolved=[]
-    for kind,row in role_requirements().items():
+    for kind,row in role_requirements(attempt=session.role_attempt).items():
         label='role-'+kind
         path=session.out/(label+'.intent')
         if not path.exists():
@@ -1240,7 +1242,8 @@ def retire_roles(session,until):
             url=ROLE_API+name
             live=session.call(url)
             if not (session.out/(label+'-delete.intent')).exists():
-                gate(live['name']==name and live['etag']==response['etag'] and not live.get('deleted') and
+                gate(live['name']==name and live['etag']==response['etag'] and not live.get('deleted')
+                     and live.get('stage')=='GA' and
                      sorted(live['includedPermissions'])==row['permissions'],'ROLE_DRIFT')
                 session.write(label+'-delete',url+'?etag='+quote(live['etag'],safe=''),'DELETE',None)
                 live=session.call(url)

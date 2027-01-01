@@ -1601,6 +1601,13 @@ def collect_repair_evidence(session,release,build,base,check):
             f.write(result.stdout)
 
 
+def window_packet(packet,pin,cost,retained):
+    # Keep the original hash and all resource, quota and alert bindings.
+    if not a['c']['amended'](cost,pin):return packet
+    gate(retained and retained.get('spendingApproval')==a['c']['SPENDING_PIN']
+         and digest(packet)==pin,'SPENDING_SCOPE')
+    return dict(packet,limits=dict(packet['limits'],**a['c']['SPENDING_LIMITS']))
+
 def relay_decision(session,packet,pin,proposal,subnet):
     # Compile the one immutable decision before invoking the owner's authority boundary.
     from decimal import Decimal
@@ -1655,6 +1662,7 @@ def live_batch(session,observer,owner,folder,pin,*,proposal=None):
     proof_api=runpy.run_path(str(Path(__file__).with_name('step05-mvp-provenance.py')))
     base=proof_api['pinned'](job/'base-manifest.json',proof_api['BASE_PINS']['manifest.json'])
     # The offline packet alone never supplies execution authority.
+    packet=window_packet(packet,pin,proposal['cost'],retained)
     decision=relay_decision(session,packet,pin,proposal,subnet)
     consent_pin=h['save'](session.out/'repair-scope.json',decision)
     scope=owner.authorize_repair(packet,pin,copy.deepcopy(decision),consent_pin)
@@ -1841,7 +1849,7 @@ def candidate_batch(session,observer,owner,*,linked=None):
             except BaseException as exc:
                 record_failure(session,'service-recovery',exc)
                 raise
-    a['c']['verify_close'](plan,owner.settlement())
+    a['c']['verify_close'](plan,owner.settlement(),spending=scope['cost'].get('spendingApproval'))
     return dict(status='REVIEW_REQUIRED',executionAllowed=False)
 
 

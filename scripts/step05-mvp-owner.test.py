@@ -962,6 +962,26 @@ class TestOwner(unittest.TestCase):
             settled=False,sameTrial=True,alertsVerified=True,unlinkAuthority=True,
             carryForward=dict(admission='a'*64,limitINR='279.97'))
 
+    def test_amended_no_build_limits(self):
+        c=o['c']
+        pin=c['SPENDING_PACKET']
+        row=dict(self.carry_cost(),reportedGrossINR='300',standbyAndLagINR='600',
+                 forecastINR='699.99',trialRemainingINR='1699.99',spendingApproval=c['SPENDING_PIN'])
+        with patch.dict(c['cost'].__globals__,CARRY_SCOPE=o['digest'](['a'*64,pin])):
+            o['validated_cost'](row,pin)
+            for change in (dict(forecastINR='700'),dict(trialRemainingINR='1699.98'),
+                           dict(spendingApproval='0'*64)):
+                with self.assertRaises(ValueError):o['validated_cost'](dict(row,**change),pin)
+            with self.assertRaises(ValueError):o['validated_cost'](row,'other')
+        event=dict(project='p',billingEnabled=False,billingAccountName='',pending=0,
+                   settled=True,finalGrossUSD='25')
+        event.update({k:o['digest'](k) for k in [*o['G8_FILES'],'laggedCharges']})
+        plan=dict(target=dict(project='p'))
+        c['verify_close'](plan,event,spending=c['SPENDING_PIN'])
+        with self.assertRaises(ValueError):c['verify_close'](plan,event)
+        with self.assertRaises(ValueError):
+            c['verify_close'](plan,dict(event,finalGrossUSD='25.01'),spending=c['SPENDING_PIN'])
+
     def test_carry_scope_and_limits(self):
         row=self.carry_cost()
         scope=o['digest'](['a'*64,'pin'])

@@ -769,7 +769,7 @@ def replacement_inputs(folder):
 HOSTED_G2_PIN='a1e690af4b0692acc9ac1745fa84368469c26257097d355358a089663fa9109c'
 RECOVERED_HOSTED='d3abc727e05d8b83d79aaf64773bd2091e723aa7934693920eaa43aa689e5141'
 RECOVERED_EFFECTIVE='b331c2921c84ee9eaeeedc4ebc3e26be1659f4f47302c9afa5b1fec9efacbe17'
-RENEWAL_PIN='ce373fec5e3246afb74061c0c2ba507badd7212fe9d880bfd247a1f56b72e40c'
+RENEWAL_PIN='aba80a05b5dad8daf9b887bd78efd8c72f9e84e8a60c6352e50cc4678603065a'
 QUOTA_CLAIM='hosted-8216197491.claim'
 RECOVERED_QUOTA='b7430c4f05689f8e8af215c1b5bc248352fdf06fabfacd7a1314544d9e156981'
 PRELINK_CLAIM='hosted-8218017559.claim'
@@ -798,7 +798,9 @@ PUBLISHER_BASE='6830b864abd98b29e872c6f37c23dba2e04c668b'
 RECOVERED_PUBLISHER='d9645796b8182cb8ccfd2fd4aa2d89b1cd24c827ad9d51897746f4374abcdc0d'
 READBACK_BASE='a7bcff2c72e37ec759fcb5aae870d5bed7e54efe'
 RECOVERED_READBACK='1d5b80162b3b4836c432c70e1d9b78b76c8f7811a08daf3e07e19c964e0bf5b5'
-REHEARSAL_BASE='fcdf6307c89b42ffb763adf5d4563a8aca63e8f8'
+PENDING_BASE='fcdf6307c89b42ffb763adf5d4563a8aca63e8f8'
+RECOVERED_PENDING='6c827aea70b152570b0e0c540550c3a9abb650a73a03739d9e04c44e648dacd5'
+REHEARSAL_BASE='a93f08f3236ee85baee4d1be34c961b0c9fef6b3'
 NEXT_CLAIM='hosted-'+REHEARSAL_BASE[:8]+'.claim'
 
 
@@ -1039,26 +1041,54 @@ def hosted_inputs(folder,rollback=None):
     if rollback is not None:
         rollback_policies(journal,pins,rollback)
         rollback['pin']=previous
-    prior_cost=h['bound'](recovery/'cost.json',pins[journal.name+'/recovery-continuation/cost.json'])
+    claim=folder/('hosted-'+PENDING_BASE[:8]+'.claim')
+    stopped=json.loads(private(claim))
+    journal=Path(stopped['journal'])
+    need(stopped['prior']==previous and stopped['base']==PENDING_BASE and journal.parent==folder
+         and journal.resolve()==journal and journal.name=='live-8hf83j9p','PENDING_CLAIM_DRIFT')
+    files=[claim,*journal.rglob('*')]
+    pins={str(f.relative_to(folder)):sha(private(f)) for f in files if f.is_file()}
+    previous=digest(pins)
+    need(previous==RECOVERED_PENDING and not any(f.is_symlink() for f in files)
+         and stopped['decision']==digest(read(journal/'repair-scope.json'))==read(journal/'approval.json')['scope']
+         and LiveSession.confirmed_off(read(journal/'unlinked.json'))
+         and read(journal/'unlink.response')==read(journal/'unlinked.json')
+         and read(journal/'retire-fixture.verified')['absent'] is True
+         and read(journal/'probe-00-retired')['deleted'] is True
+         and len(set(read(journal/'effective-revocation')['checks']))==19
+         and read(journal/'dns-restored.json')['state']=='DISABLED'
+         and read(journal/'troubleshooter/restored.json')['body']['state']=='DISABLED'
+         and not (journal/'hosted-acceptance').exists(),'PENDING_RECOVERY_DRIFT')
+    if rollback is not None:
+        rollback_policies(journal,pins,rollback)
+        rollback['pin']=previous
     root=folder/'offline-8187806931'
     evidence=h['bound'](root/'coverage-8188982896'/'hosted-g2.json',HOSTED_G2_PIN)
     for name,pin in evidence['files'].items():
         path=folder/name
         need(path.is_relative_to(folder) and sha(private(path))==pin,'HOSTED_EVIDENCE_DRIFT')
     inputs=json.loads(private(folder/'owner.json'))
-    renewal=h['bound'](root/'renew-8216197491'/'approval.json',RENEWAL_PIN)
-    # Keep the entire reconciled allowance. Budget one further full gross
-    # plus the rounded relay cap for this window including its recovery.
-    gross=Decimal(prior_cost['gross'])
-    inputs['cost'].update(reportedGrossINR=str(gross),
-        standbyAndLagINR=str(Decimal(prior_cost['upper'])-gross),
-        forecastINR=str(gross+Decimal(prior_cost['relay'])))
+    renewed=root/'renew-8285033668'
+    renewal=h['bound'](renewed/'approval.json',RENEWAL_PIN)
+    spend=h['bound'](renewed/'spending-amendment.json',c['SPENDING_PIN'])
+    need(spend['g2']==RENEWAL_PIN and spend['prior']==previous==renewal['priorRecovery']
+         and spend['base']==REHEARSAL_BASE and spend['packet']==inputs['packet']
+         and spend['limits']==dict(renewal['limits'],**c['SPENDING_LIMITS'])
+         and spend['INRperUSD']==inputs['cost']['INRperUSD']
+         and spend['maxRehearsals']==1 and spend['privateConfirmationRequired']
+         and spend['noBuild'] and not spend['executionAllowed'],'SPENDING_SCOPE')
+    # Owner verified the same free trial on 1 January at 22:33 IST.
+    inputs['cost'].update({k:spend[k] for k in ('reportedGrossINR','standbyAndLagINR','forecastINR')})
+    inputs['cost'].update(spendingApproval=c['SPENDING_PIN'],trialRemainingINR='28297',
+        trialVerified='2027-01-01T17:03:00Z',trialExpiry='2027-02-10')
+    need(instant(inputs['cost']['trialVerified'])<=now() and
+         instant(renewal['until'])<instant('2027-02-09T18:30:00Z'),'TRIAL_WINDOW')
     validated_cost(inputs['cost'],inputs['packet'])
     need(renewal['prior']==HOSTED_G2_PIN and renewal['images']==evidence['images']
          and renewal['owner']==inputs['operator'] and renewal['decision']=='ACCEPT'
          and renewal['maxRehearsals']==1 and renewal['executionAllowed'] is False,'RENEWAL_HOLD')
     for name,pin in renewal['files'].items():
-        need(sha(private(root/'renew-8216197491'/name))==pin,'RENEWAL_DRIFT')
+        need(sha(private(renewed/name))==pin,'RENEWAL_DRIFT')
     inputs.update(review=renewal['review'],validThrough=renewal['until'])
     claim=read(folder/'build.claim')
     journal=Path(claim['journal'])
@@ -1071,7 +1101,7 @@ def hosted_inputs(folder,rollback=None):
     need(evidence['owner']==inputs['operator'] and evidence['decision']=='ACCEPT' and
          evidence['executionAllowed'] is False and set(evidence['images'])==set(ROLES)
          and now()+dt.timedelta(minutes=195)<instant(renewal['until']),'G2_HOLD')
-    return dict(inputs,retainedBuild=dict(receipt=RENEWAL_PIN,job=evidence['job'],recoveredAttempt=previous,
+    return dict(inputs,retainedBuild=dict(spendingApproval=c['SPENDING_PIN'],receipt=RENEWAL_PIN,job=evidence['job'],recoveredAttempt=previous,
         proof=evidence['files']['offline-8187806931/proof.json'],
         images=evidence['images'],until=renewal['until'],security=RENEWAL_PIN,
         priorRecovery={k:evidence['files'][journal.name+'/'+k] for k in ('source.absent','builder-recovered')}))
@@ -1157,7 +1187,7 @@ class Owner:
             update=json.loads(private(path))
             need(update['decision']==self.scope['decisionHash'],'COST_UPDATE')
             fresh=validated_cost(update['cost'],self.pin)
-            need(fresh.get('carryForward')==row.get('carryForward'),'CARRY_DRIFT')
+            need(fresh.get('spendingApproval')==row.get('spendingApproval') and fresh.get('carryForward')==row.get('carryForward'),'CARRY_DRIFT')
             for k in (gross_field(row),'standbyAndLagINR','forecastINR','relayGrossAndRemainingUSD'):
                 need(Decimal(str(fresh[k]))>=Decimal(str(row[k])),'COST_DECREASE')
             need(fresh['INRperUSD']==row['INRperUSD'],'RATE_DRIFT')
@@ -1173,7 +1203,7 @@ class Owner:
         print('One staging batch. Monitor gross and create STOP in',self.out,'on drift. Product/Production OFF.')
         if 'retainedBuild' in self.inputs:
             print('One no-build rehearsal. Setup 75 minutes, hosted 20, recovery 100.',
-                  'USD 12 stop, USD 3 recovery reserve, USD 15 ceiling. Verify unlink and settle delayed charges.')
+                  'USD 20 stop, USD 5 recovery reserve, USD 25 ceiling. Verify unlink and settle delayed charges.')
             cost=scope['cost']
             total=sum(Decimal(str(cost[k])) for k in (gross_field(cost),'standbyAndLagINR','forecastINR'))
             print('Reported INR gross',cost[gross_field(cost)],'plus prior lag and recovery allowance',cost['standbyAndLagINR'],
@@ -1217,7 +1247,7 @@ class Owner:
              accountOpen=True,billingEnabled=False,quotaProject=P))
         hosted='retainedBuild' in self.inputs
         record=dict(packet=pin,decision=consent_pin,journal=str(self.out),prior=PRIOR_ATTEMPT)
-        if hosted:record.update(prior=RECOVERED_READBACK,base=REHEARSAL_BASE)
+        if hosted:record.update(prior=RECOVERED_PENDING,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
     def verify_linked_policies(self):
@@ -1492,7 +1522,10 @@ def finish(out,plan):
     event=dict(project=state['projectId'],billingEnabled=state['billingEnabled'],
                billingAccountName=state.get('billingAccountName',''),pending=row['pending'],settled=row['settled'],
                finalGrossUSD=str(total),laggedCharges=digest(row),**{k:digest(v) for k,v in journal['files'].items()})
-    c['verify_close'](plan,event)
+    need(cost.get('spendingApproval')==approved.get('spendingApproval'),'SPENDING_SCOPE')
+    if c['amended'](cost,journal['packet']):
+        need(all(decision['limits'][k]==v for k,v in c['SPENDING_LIMITS'].items()),'SPENDING_SCOPE')
+    c['verify_close'](plan,event,spending=cost.get('spendingApproval'))
     save(out/'settlement.json',event)
     return event
 
@@ -1514,6 +1547,7 @@ def configure(owner,job,off,subnet,work):
     owner.report=h['bound'](job.parent/'g2-review-4pd8kp07.json',g['REPORT'])
     db=d['database']
     reuse=d.get('retainedBuild')
+    packet=owner.packet=m['window_packet'](packet,owner.pin,d['cost'],reuse)
     if reuse:
         import pwd
         from types import SimpleNamespace

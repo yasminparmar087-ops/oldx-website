@@ -114,7 +114,19 @@ CARRY_SCOPE='918f47dca0e0239d1f00f57dae93683c440134b3a949945fa2dae976cb3b75bf'
 CARRY_LIMIT=Decimal('279.97')
 
 
+# One owner amendment, scoped to the recovered no-build window only.
+SPENDING_PIN='889c25eb0758c53b5ae952b2aa8e10f2ecb5799e7a7c3118a005624dadf45fc9'
+SPENDING_PACKET='0f901a7bfc45ee40730956fd281b44490cb639d6142a807db49f1e9eda9d6a8a'
+SPENDING_LIMITS=dict(stopUSD=20,reserveUSD=5,ceilingUSD=25)
+
+def amended(row,packet):
+    if 'spendingApproval' not in row:return False
+    gate(row['spendingApproval']==SPENDING_PIN and packet==SPENDING_PACKET
+         and 'carryForward' in row,'SPENDING_SCOPE')
+    return True
+
 def cost(row,*,repair_packet=None):
+    stop,reserve=(20,5) if amended(row,repair_packet) else (12,3)
     gross_key='settledGrossINR'
     if 'carryForward' in row:
         carry=row['carryForward']
@@ -128,7 +140,7 @@ def cost(row,*,repair_packet=None):
     values=[Decimal(str(row[k])) for k in (gross_key,'standbyAndLagINR','forecastINR','INRperUSD','trialRemainingINR')]
     gross,lag,forecast,rate,trial=values
     gate(all(v.is_finite() and v>=0 for v in values) and min(rate,forecast)>0
-         and gross+lag+forecast<12*rate and trial>=forecast+lag+3*rate
+         and gross+lag+forecast<stop*rate and trial>=forecast+lag+reserve*rate
          and all(row[k] is True for k in ('sameTrial','alertsVerified','unlinkAuthority')),'COST_HOLD')
     if 'carryForward' in row:
         # Reserve the entire approved prior lag inside the existing lag bound.
@@ -190,10 +202,12 @@ def verify_results(plan,results):
     gate(results['counters']['requests']>=len(plan['journey'])+len(plan['negatives']),'REQUEST_COUNT')
 
 
-def verify_close(plan,event):
+def verify_close(plan,event,*,spending=None):
+    gate(spending in (None,SPENDING_PIN),'SPENDING_SCOPE')
+    ceiling=25 if spending else 15
     gate(event['project']==plan['target']['project'] and event['billingEnabled'] is False and
          event['billingAccountName']=='' and event['pending']==0 and event['settled'] is True
-         and Decimal('0')<=Decimal(str(event['finalGrossUSD']))<=15,'SETTLEMENT')
+         and Decimal('0')<=Decimal(str(event['finalGrossUSD']))<=ceiling,'SETTLEMENT')
     hashes=set()
     for k in ('ledger','traffic','iam','candidatesAbsent','objectsAbsent','usersAbsent','documentsAbsent',
               'signersRevoked','pilotSecretsRetired','effectiveRevocation','billingReadback','laggedCharges'):

@@ -1250,10 +1250,27 @@ class Owner:
         if hosted:record.update(prior=RECOVERED_PENDING,base=REHEARSAL_BASE)
         save(self.folder/(NEXT_CLAIM if hosted else 'replacement.claim'),record)
 
+    def verify_probe_capacity(self):
+        # One Direct VPC /28 allocation plus the later relay NIC. A count
+        # alone cannot prove block availability or reserve future capacity.
+        live=self.reader.call(vm['SUB']+'?views=WITH_UTILIZATION')
+        save(self.out/'probe-subnet-readback.json',live)
+        expected=self.scope['probeSubnet']
+        need(live.get('id')==expected['id'] and live.get('selfLink')==expected['selfLink']
+             and live.get('network')==expected['network']
+             and live.get('ipCidrRange')==self.scope['subnetCIDR']
+             and live.get('privateIpGoogleAccess') is True,'PROBE_SUBNET_DRIFT')
+        ranges=live.get('utilizationDetails',{}).get('ipv4Utilizations',[])
+        primary=[row for row in ranges if not row.get('rangeName')]
+        need(len(primary)==1 and re.fullmatch(r'[0-9]+',str(primary[0].get('totalFreeIp'))),
+             'PROBE_SUBNET_UTILIZATION_UNKNOWN')
+        need(int(primary[0]['totalFreeIp'])>=16+1,'PROBE_SUBNET_IP_CAPACITY')
+
     def verify_linked_policies(self):
         scope=self.scope
         self.guard(scope['buildExpiry'])
         current=self.controls('postlink')
+        if 'retainedBuild' in scope:self.verify_probe_capacity()
         definitions,_=roles(self.reader,scope['roleSupport'])
         m['compile_changes'](self.plan,current,definitions,scope['start'],scope['end'])
 
@@ -1608,6 +1625,8 @@ def configure(owner,job,off,subnet,work):
         testJob=ROOT+'jobs/step05-probe-'+run,users=['synthetic-c2-'+run+'-'+k for k in ('seller','buyer')],
         recovery=d['recovery'],limits=packet['limits'],product=False,production=False)
     if reuse:
+        scope['probeSubnet']=scope['integration']['probeSubnet']={
+            k:subnet[k] for k in ('id','selfLink','network','ipCidrRange')}
         scope['retainedBuild']=scope['integration']['retainedBuild']=reuse
     else:
         scope['integration']['replacement']=d['replacement']

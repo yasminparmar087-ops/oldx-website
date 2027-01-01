@@ -761,6 +761,32 @@ class TestOwner(unittest.TestCase):
             change=m['compile_changes'](plan,current,defs,start,end)[key]
             self.assertEqual(change['writeBody']['policy']['etag'],'third')
 
+    def test_publisher_subnet_capacity_before_roles(self):
+        from unittest.mock import Mock
+        subnet=dict(id='123',selfLink=o['vm']['SUB'],network=o['vm']['NET'],ipCidrRange='10.46.0.0/26')
+        owner=object.__new__(o['Owner'])
+        owner.scope=dict(retainedBuild={},probeSubnet=subnet,subnetCIDR=subnet['ipCidrRange'],
+                         buildExpiry=o['now'](),roleSupport={})
+        owner.guard=Mock()
+        owner.controls=Mock()
+        owner.reader=Mock()
+        for free,code in [('0','IP_CAPACITY'),('16','IP_CAPACITY'),('17',None),
+                          (None,'UTILIZATION_UNKNOWN'),('drift','SUBNET_DRIFT')]:
+            with self.subTest(free=free),tempfile.TemporaryDirectory() as tmp:
+                owner.out=Path(tmp)
+                rows=[dict(rangeName='secondary',totalFreeIp='1024')]
+                if free is not None:rows.append(dict(totalFreeIp=free))
+                live=dict(subnet,privateIpGoogleAccess=True,utilizationDetails=dict(ipv4Utilizations=rows))
+                if free=='drift':live['id']='456'
+                owner.reader.call=Mock(return_value=live)
+                if code:
+                    with patch.dict(owner.verify_linked_policies.__globals__,roles=Mock()) as env:
+                        with self.assertRaisesRegex(ValueError,code):owner.verify_linked_policies()
+                        env['roles'].assert_not_called()
+                else:owner.verify_probe_capacity()
+                owner.reader.call.assert_called_once_with(o['vm']['SUB']+'?views=WITH_UTILIZATION')
+                self.assertEqual(o['read'](owner.out/'probe-subnet-readback.json'),live)
+
     def test_staged_policy_coverage_and_drift(self):
         from unittest.mock import Mock
         plan,before,defs,start,end=fixture()

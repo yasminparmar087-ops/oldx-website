@@ -435,23 +435,34 @@ def execution_readback(request,execution,job=None):
     execution_task(request,execution,job)
     return execution
 
+def probe_read(session,until,url,*args):
+    # Bound even the transport's internal retries by the probe deadline.
+    read=getattr(type(session),'probe_read',None)
+    return read(session,until,url,*args) if read else session.call(url,*args)
+
+def poll_operation(session,name,until):
+    import time
+    reply=probe_read(session,until,RUN_V2+name)
+    h['save'](session.out/('job-poll-'+str(time.time_ns())),reply)
+    gate(reply['name']==name,'JOB_OPERATION_DRIFT')
+    return reply
+
 def job_operation(session,operation,until):
+    """Read-only continuation from the original journaled .response."""
     import time
     name=operation['name']
     gate(re.fullmatch(r'projects/(?:'+P+'|'+N+r')/locations/asia-south1/operations/[A-Za-z0-9._-]+',name),
          'JOB_OPERATION_SCOPE')
-    # Inspect the initial operation and every response, including poll 60.
-    for i in range(61):
-        if operation.get('done'):
-            gate('error' not in operation and 'response' in operation,'JOB_OPERATION_FAILED')
-            return operation['response']
-        # Allow slower Job starts without more requests or a later deadline.
-        delay=3 if i<30 else 6
-        gate(i<60 and now()+timedelta(seconds=22+delay)<until,'JOB_OPERATION_PENDING')
-        time.sleep(delay)
-        operation=session.call(RUN_V2+name)
-        gate(operation['name']==name,'JOB_OPERATION_DRIFT')
-    raise ValueError('JOB_OPERATION_PENDING')
+    delay=3
+    while not operation.get('done'):
+        remaining=(until-now()).total_seconds()-22
+        gate(remaining>0,'JOB_OPERATION_PENDING')
+        time.sleep(min(delay,remaining))
+        gate(now()+timedelta(seconds=20)<until,'JOB_OPERATION_PENDING')
+        operation=poll_operation(session,name,until)
+        delay=min(15,delay*2)
+    gate('error' not in operation and 'response' in operation,'JOB_OPERATION_FAILED')
+    return operation['response']
 
 def job_write(session,label,url,method,body,until):
     gate(re.fullmatch(r'probe-[0-9]{2}-(create|patch|run|cancel|delete)',label)
@@ -672,7 +683,7 @@ def collect_probe_log(session,settled,index,until,*,recovery=False):
     waits=iter((10,20,None))
     for page in range(12):
         gate(now()+timedelta(seconds=20)<until,'PROBE_LOG_WINDOW')
-        raw=session.call('https://logging.googleapis.com/v2/entries:list','POST',query)
+        raw=probe_read(session,until,'https://logging.googleapis.com/v2/entries:list','POST',query)
         h['save'](session.out/(label+('-recovery' if recovery else '')+'-page-%02d'%page),raw)
         gate(isinstance(raw,dict) and isinstance(raw.get('entries',[]),list)
              and 'error' not in raw,'PROBE_LOG_COVERAGE')
@@ -718,8 +729,7 @@ def recover_probe_job(session,request,index,until):
     gate(re.fullmatch(r'projects/(?:'+P+'|'+N+r')/locations/asia-south1/operations/[A-Za-z0-9._-]+',op),
          'JOB_OPERATION_SCOPE')
     if not operation.get('done'):
-        operation=session.call(RUN_V2+op)
-        gate(operation['name']==op,'JOB_OPERATION_DRIFT')
+        operation=poll_operation(session,op,until)
     ref=operation.get('response') or operation.get('metadata') or {}
     ename=ref.get('name','')
     gate(re.fullmatch(re.escape(name)+r'/executions/[a-z0-9-]+',

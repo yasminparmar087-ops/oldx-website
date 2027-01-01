@@ -75,6 +75,12 @@ class TestOwner(unittest.TestCase):
             sdk.request.side_effect=[TimeoutError(),response()]
             o['h']['f']['call'](s,s.out,'test-service',o['h']['f']['SERVICE'],deadline=s.stop)
             self.assertEqual(sdk.request.call_count,4)
+            auth.request.reset_mock()
+            auth.request.side_effect=[TimeoutError(),response()]
+            with self.assertRaisesRegex(ValueError,'READ_DEADLINE'):
+                s.probe_read(o['now']()+o['dt'].timedelta(seconds=23),
+                             m['RUN_V2']+'projects/test/locations/asia-south1/operations/mock')
+            auth.request.assert_called_once()
             auth.request.side_effect=TimeoutError()
             auth.reset_mock()
             with self.assertRaises(TimeoutError):s.call('https://example.invalid/commit','POST',{})

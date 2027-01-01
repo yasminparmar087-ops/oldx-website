@@ -1779,7 +1779,12 @@ class LiveSession(h['Hosted']):
             need(current.get('etag') and current['etag']==body['etag'],'IAM_PREIMAGE_DRIFT')
             save(path.with_suffix('.retry-intent'),dict(request=digest(body),preimage=digest(current)))
 
-    def call(self,url,method='GET',body=None):
+    def probe_read(self,until,url,method='GET',body=None):
+        need((method=='GET' and body is None and url.startswith(m['RUN_V2'])) or
+             (method=='POST' and url=='https://logging.googleapis.com/v2/entries:list'),'PROBE_READ_SCOPE')
+        return self.call(url,method,body,read_until=until)
+
+    def call(self,url,method='GET',body=None,*,read_until=None):
         if method=='PUT' and url==h['b']['LINK']:
             need(isinstance(body,dict),'BILLING_SCOPE')
             return self.billing_request(url,body,self.recover_by if self.recovering else self.billing_dispatch)
@@ -1802,7 +1807,8 @@ class LiveSession(h['Hosted']):
             while True:
                 window=self.billing_window
                 eligible=window and method=='GET' and body is None and url in window[0]
-                with bounded_read(send,self.out,'provider-read',min(self.stop,window[2]) if eligible else self.stop,
+                deadline=min(self.stop,read_until) if read_until else self.stop
+                with bounded_read(send,self.out,'provider-read',min(deadline,window[2]) if eligible else deadline,
                                   window[1].forward_guard if eligible else self.forward_guard,
                                   method+' '+url.split('?')[0]) as response:
                     code,raw=response.status_code,response.content

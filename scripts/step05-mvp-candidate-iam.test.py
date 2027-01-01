@@ -997,20 +997,32 @@ class SigningBatchTest(unittest.TestCase):
     def test_last_poll_and_deadline(self):
         from unittest.mock import Mock,patch
         op=dict(name=PROJECT+'/locations/asia-south1/operations/job-1')
-        with patch('time.sleep'):
-            for done in (True,False):
-                reader=Mock()
-                reader.call.side_effect=[op]*59+[dict(op,done=done,response={'ok':True})]
-                if done:
-                    self.assertTrue(m['job_operation'](reader,op,self.stop)['ok'])
-                else:
-                    with self.assertRaisesRegex(ValueError,'JOB_OPERATION_PENDING'):
-                        m['job_operation'](reader,op,self.stop)
-                self.assertEqual(reader.call.call_count,60)
-            reader=Mock()
+        poll=m['job_operation']
+        reader=Mock(out=Path(self.folder.name))
+        start=m['now']()
+        clock=[start]
+        def advance(seconds):
+            self.assertLessEqual(seconds,15)
+            clock[0]+=timedelta(seconds=seconds)
+        terminal=dict(op,done=True,response={'ok':True})
+        with patch('time.sleep',advance),patch.dict(poll.__globals__,now=lambda:clock[0]):
+            reader.call.side_effect=[op]*60+[terminal]
+            self.assertTrue(poll(reader,op,start+timedelta(minutes=20))['ok'])
+            self.assertEqual(reader.call.call_count,61)
+            reader.call.side_effect=[op,TimeoutError()]
+            with self.assertRaises(TimeoutError):
+                poll(reader,op,clock[0]+timedelta(seconds=60))
+            import json
+            saved=json.loads(max(reader.out.glob('job-poll-*')).read_bytes())
+            self.assertEqual(saved,op)
+            reader.call.side_effect=[terminal]
+            self.assertTrue(poll(reader,saved,clock[0]+timedelta(seconds=24))['ok'])
+            reader.call.assert_called_with(m['RUN_V2']+op['name'])
+            reader.write.assert_not_called()
+            reader.call.side_effect=[op]
             with self.assertRaisesRegex(ValueError,'JOB_OPERATION_PENDING'):
-                m['job_operation'](reader,op,m['now']()+timedelta(seconds=20))
-            reader.call.assert_not_called()
+                poll(reader,op,clock[0]+timedelta(seconds=24))
+            self.assertEqual(reader.call.call_count,65)
 
     def test_cancelled_publisher_requires_absence_after_retirement(self):
         from unittest.mock import Mock
